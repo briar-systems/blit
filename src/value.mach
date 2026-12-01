@@ -19,8 +19,9 @@
 # decimals of the value at the press or of the speed, whichever has more, so
 # dragging 1.5 by 0.01 a pixel lands on 1.6, never on 1.6000000000000003. a
 # value shows as the shortest text that reads back as exactly that value of
-# its kind, and typed text is read exactly, so a value typed back as it is
-# shown is unchanged. typed text that is not a number of the kind leaves the
+# its kind, unless its editor asks for fixed decimals or a unit (see Show),
+# and typed text is read exactly, so a value typed back as it is shown while
+# typing is unchanged. typed text that is not a number of the kind leaves the
 # value as it was, and a number beyond the editor's bounds or its type's is
 # clamped to them.
 #
@@ -251,17 +252,59 @@ fun add_int(k: u8, v: Num, n: i64) Num {
     ret clamp(k, r, type_lo(k), type_hi(k));
 }
 
-# what an editor's values may be: its kind, its speed and its bounds
+# how an editor shows its value while it is not being typed into
+#
+# zeroed, it shows the shortest text that reads back as the exact value. the
+# text a double click opens for typing is always the exact value, without
+# the unit.
+# ---
+# fixed:  true to round a float to places decimals, padded with zeros
+# places: decimals a fixed float shows, at most 15
+# unit:   text drawn after the value and a space, nil for none
+pub rec Show {
+    fixed:  bool;
+    places: u8;
+    unit:   str;
+}
+
+# what an editor's values may be: its kind, its speed and its bounds, and how
+# it shows them
 # ---
 # kind:  I8 to F64
 # speed: the change for each pixel dragged
 # lo:    least value, the type's when the bounds were not ordered
 # hi:    greatest value, the type's when the bounds were not ordered
+# show:  how the value shows while not typed into
 pub rec Spec {
     kind:  u8;
     speed: f64;
     lo:    Num;
     hi:    Num;
+    show:  Show;
+}
+
+# the exact text of a value, with no unit
+# ---
+# ret: the zeroed Show
+pub fun exact() Show {
+    ret Show{};
+}
+
+# a float rounded to a count of decimals, then a unit
+# ---
+# places: decimals shown, at most 15
+# unit:   text after the value, nil for none
+# ret:    the Show
+pub fun rounded(places: u8, unit: str) Show {
+    ret Show{fixed: true, places: places, unit: unit};
+}
+
+# the exact text of a value, then a unit
+# ---
+# unit: text after the value, nil for none
+# ret:  the Show
+pub fun with_unit(unit: str) Show {
+    ret Show{fixed: false, places: 0, unit: unit};
 }
 
 # a Spec, with unordered bounds taken as the type's range
@@ -500,6 +543,55 @@ fun round_to(v: f64, d: i64) f64 {
 fun most(a: i64, b: i64) i64 {
     if (a > b) { ret a; }
     ret b;
+}
+
+# v rounded to places decimals and written with exactly that many, into s
+fun put_fixed(s: *Sink, v: f64, places: u8) {
+    var p: u8 = places;
+    if (p > 15) { p = 15; }
+    var r: f64 = round_to(v, p::i64);
+    # no negative zero for a value that rounds away
+    if (r == 0.0) { r = 0.0; }
+    val at0: usize = s.len;
+    put_f64(s, r);
+    var dot: usize = s.len;
+    var i:   usize = at0;
+    for (i < s.len) {
+        if (s.buf[i] == 'e' || s.buf[i] == 'n' || s.buf[i] == 'i') { ret; }
+        if (s.buf[i] == '.')                                       { dot = i; }
+        i = i + 1;
+    }
+    if (p == 0) {
+        s.len        = dot;
+        s.buf[s.len] = 0;
+        ret;
+    }
+    if (dot == s.len) { put(s, '.'); }
+    for (s.len - dot - 1 < p::usize) { put(s, '0'); }
+}
+
+# the text an editor shows for v of kind k as sh asks
+# ---
+# k:   I8 to F64
+# v:   the value
+# sh:  how it shows, the shortest exact text when zeroed
+# out: TEXT_CAP bytes for the text
+# ret: the text, in out
+pub fun shown(k: u8, v: Num, sh: Show, out: *u8) str {
+    var s: Sink = Sink{buf: out, cap: TEXT_CAP, len: 0};
+    out[0] = 0;
+    val fixed: bool = sh.fixed && float(k);
+    if (fixed)                             { put_fixed(?s, v.f, sh.places); }
+    if (!fixed)                            { format(k, v, out); }
+    if (sh.unit == nil || sh.unit[0] == 0) { ret out; }
+    for (out[s.len] != 0) { s.len = s.len + 1; }
+    put(?s, ' ');
+    var i: usize = 0;
+    for (sh.unit[i] != 0) {
+        put(?s, sh.unit[i]);
+        i = i + 1;
+    }
+    ret out;
 }
 
 # the shortest text that reads back as exactly v as a value of kind k
@@ -773,7 +865,7 @@ fun drag_cell(ctx: *context.Context, key: str, sp: *Spec, p: ptr, x0: f32, y0: f
 
     val st: u8          = theme.pick(h.hot, h.active, false, false);
     val vp: theme.Paint = anim.box(ctx, id, theme.VALUE, st, x0, y0, x1, y1);
-    cell_text(ctx, format(sp.kind, load(sp.kind, p), ?text[0]), x0, y0, x1, y1, vp.text);
+    cell_text(ctx, shown(sp.kind, load(sp.kind, p), sp.show, ?text[0]), x0, y0, x1, y1, vp.text);
     ret changed;
 }
 
@@ -832,10 +924,27 @@ fun cell_x1(r: context.Area, g: f32, i: usize, n: usize) f32 {
 # hi:    greatest value, at or below lo for no bounds
 # ret:   true if a value changed this frame
 pub fun drag_scalars(ctx: *context.Context, label: str, k: u8, v: ptr, n: usize, speed: f64, lo: Num, hi: Num) bool {
+    ret drag_scalars_as(ctx, label, k, v, n, speed, lo, hi, exact());
+}
+
+# drag_scalars, its values shown as sh asks while not typed into
+# ---
+# ctx:   context
+# label: the editor's text, drawn on the left, and its key
+# k:     the values' kind, I8 to F64
+# v:     the first of n values of kind k
+# n:     how many values, 1 to 4
+# speed: the change for each pixel dragged
+# lo:    least value
+# hi:    greatest value, at or below lo for no bounds
+# sh:    how each value shows
+# ret:   true if a value changed this frame
+pub fun drag_scalars_as(ctx: *context.Context, label: str, k: u8, v: ptr, n: usize, speed: f64, lo: Num, hi: Num, sh: Show) bool {
     var cells: usize = n;
     if (cells < 1) { cells = 1; }
     if (cells > 4) { cells = 4; }
-    var sp:  Spec         = spec(k, speed, lo, hi);
+    var sp: Spec = spec(k, speed, lo, hi);
+    sp.show = sh;
     val r:   context.Area = row(ctx, label, cells, 0.0::f32);
     val g:   f32          = widget.row_gap(ctx);
     val eid: u64          = context.id_of(ctx, label);
@@ -865,6 +974,20 @@ pub fun drag[T](ctx: *context.Context, label: str, v: *T, speed: f64, lo: T, hi:
     ret drag_scalars(ctx, label, kind_of[T](), v::ptr, 1, speed, num[T](lo), num[T](hi));
 }
 
+# drag, the value shown as sh asks while not typed into
+# ---
+# ctx:   context
+# label: the editor's text, drawn on the left, and its key
+# v:     the value, edited in place
+# speed: the change for each pixel dragged
+# lo:    least value
+# hi:    greatest value, at or below lo for no bounds
+# sh:    how the value shows
+# ret:   true if the value changed this frame
+pub fun drag_as[T](ctx: *context.Context, label: str, v: *T, speed: f64, lo: T, hi: T, sh: Show) bool {
+    ret drag_scalars_as(ctx, label, kind_of[T](), v::ptr, 1, speed, num[T](lo), num[T](hi), sh);
+}
+
 # a vector of 2 to 4 numbers side by side in one row, each a drag editor
 # ---
 # ctx:   context
@@ -877,6 +1000,21 @@ pub fun drag[T](ctx: *context.Context, label: str, v: *T, speed: f64, lo: T, hi:
 # ret:   true if a value changed this frame
 pub fun drag_n[T](ctx: *context.Context, label: str, v: *T, n: usize, speed: f64, lo: T, hi: T) bool {
     ret drag_scalars(ctx, label, kind_of[T](), v::ptr, n, speed, num[T](lo), num[T](hi));
+}
+
+# drag_n, each value shown as sh asks while not typed into
+# ---
+# ctx:   context
+# label: the editor's text, drawn on the left, and its key
+# v:     the first of n values, edited in place (pass ?vec[0])
+# n:     how many values, 2 to 4
+# speed: the change for each pixel dragged
+# lo:    least value of each
+# hi:    greatest value of each, at or below lo for no bounds
+# sh:    how each value shows
+# ret:   true if a value changed this frame
+pub fun drag_n_as[T](ctx: *context.Context, label: str, v: *T, n: usize, speed: f64, lo: T, hi: T, sh: Show) bool {
+    ret drag_scalars_as(ctx, label, kind_of[T](), v::ptr, n, speed, num[T](lo), num[T](hi), sh);
 }
 
 # a low and a high value in one row, each a drag editor, the low one held at
@@ -1066,6 +1204,25 @@ test parse__clamps_to_the_type_and_refuses_what_is_not_a_number {
     }
     val half: opt[Num] = parse(I32, "2.5");
     if (sel half.some) { ret 11; }
+    ret 0;
+}
+
+# whether v of kind k shows as want under sh
+fun shows_as(k: u8, v: Num, sh: Show, want: str) bool {
+    var t: [TEXT_CAP]u8;
+    ret str_equals(shown(k, v, sh, ?t[0]), want);
+}
+
+test shown__rounds_pads_and_adds_the_unit {
+    if (!shows_as(F64, num[f64](19.033270738711174), rounded(1, "C"), "19.0 C"))  { ret 1; }
+    if (!shows_as(F64, num[f64](1009.0967662811279), rounded(2, nil), "1009.10")) { ret 2; }
+    if (!shows_as(F64, num[f64](0.0 - 0.004), rounded(2, nil), "0.00"))           { ret 3; }
+    if (!shows_as(F64, num[f64](12.5), rounded(0, "m"), "13 m"))                  { ret 4; }
+    if (!shows_as(F32, num[f32](0.0167::f32), rounded(4, nil), "0.0167"))         { ret 5; }
+    if (!shows_as(F64, num[f64](0.0 - 2.25), rounded(1, nil), "-2.3"))            { ret 6; }
+    if (!shows_as(I32, num[i32](6), rounded(2, "chunks"), "6 chunks"))            { ret 7; }
+    if (!shows_as(F64, num[f64](0.1 + 0.2), exact(), "0.30000000000000004"))      { ret 8; }
+    if (!shows_as(F64, num[f64](1.5), with_unit("s"), "1.5 s"))                   { ret 9; }
     ret 0;
 }
 
