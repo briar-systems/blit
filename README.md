@@ -1071,7 +1071,8 @@ Beyond the v0 widgets, `blit.widget.dropdown` is a select whose options open in
 a popup over later widgets, its open state kept in the state store under its
 id, `blit.widget.begin_window`/`end_window` is a full window (see
 Windows), `blit.widget.begin_popup(?ctx, key, open, x, y, w)`/`end_popup`
-opens an overlay column, and `blit.widget.region_clicked(?ctx, key, x0, y0,
+opens an overlay column, moved up when it would run off the bottom of the
+screen, and `blit.widget.region_clicked(?ctx, key, x0, y0,
 x1, y1)` is a left click on an arbitrary rect for consumer-drawn affordances,
 the simplest use of `blit.interact.hit`.
 
@@ -1244,6 +1245,13 @@ reads back as exactly that value, and typed text is read exactly.
   leaves the value. `drag_n[T](?ctx, label, ?vec[0], n, speed, lo, hi)` edits
   2 to 4 values in one row, and `drag_range[T](?ctx, label, ?a, ?b, speed, lo,
   hi)` a low and a high value that never cross.
+- **Shown text.** `drag_as[T]`, `drag_n_as[T]` and `drag_scalars_as` take a
+  `value.Show` after the bounds. `value.rounded(places, unit)` rounds a float
+  to `places` decimals padded with zeros and draws `unit` after it, so a
+  temperature reads `19.0 C`, `value.with_unit(unit)` keeps the exact text
+  and adds the unit, and `value.exact()` is the default. An integer ignores
+  the rounding. The text field a double click opens still holds the exact
+  value without the unit.
 - **Typed numbers.** `number[T](?ctx, label, ?v, step, lo, hi)` is a text
   field with `-` and `+` steppers, committing as a double-clicked drag does.
 - **Bounds.** `lo < hi` clamps dragged, stepped and typed values, and equal
