@@ -8,7 +8,7 @@ uploads and renders the resulting vertices and indices, so blit stays out of
 the windowing and rendering.
 
 ```mach
-use blit;
+use blit.lib.blit;
 
 # once, at startup (fallible calls return err[allocator.Error]):
 val made: err[allocator.Error] = blit.context.init(?ctx, ?a);
@@ -27,7 +27,7 @@ blit.context.end(?ctx);
 # indices, and draw each run with its texture and scissor.
 ```
 
-`use blit;` binds the surface; reach everything through its submodule:
+`use blit.lib.blit;` binds the surface as `blit`; reach everything through its submodule:
 `blit.draw`, `blit.path`, `blit.icon`, `blit.glyph`, `blit.bitmap`, `blit.font`, `blit.atlas`,
 `blit.input`, `blit.layout`, `blit.hit`, `blit.band`, `blit.interact`, `blit.field`, `blit.edit`, `blit.ease`, `blit.writer`, `blit.theme`, `blit.style`, `blit.context`, `blit.state`, `blit.anim`, `blit.text`, `blit.widget`, `blit.menu`, `blit.controls`, `blit.value`, `blit.color`, `blit.table`, `blit.textarea`, `blit.chart`, `blit.payload`, `blit.dnd`, `blit.tabs`, `blit.dock`, `blit.driver`, `blit.editor`, `blit.inspect`. A submodule can also be
 imported directly, e.g. `use w: blit.widget;`.
@@ -237,7 +237,7 @@ blit.style.pop(?ctx);
 
 ### Themes as TOML
 
-Themes are TOML, read with `std.data.toml` and written with `blit.writer`.
+Themes are TOML, read with the [mach-toml](https://github.com/briar-systems/mach-toml) package and written with `blit.writer`.
 `blit.style.load_theme(?ctx, text)` replaces the context's theme with one a
 document describes, and reads its classes, so a running interface reloads its
 look whenever the host reads the file again. `save_theme(?ctx)` writes the
@@ -1071,14 +1071,15 @@ Beyond the v0 widgets, `blit.widget.dropdown` is a select whose options open in
 a popup over later widgets, its open state kept in the state store under its
 id, `blit.widget.begin_window`/`end_window` is a full window (see
 Windows), `blit.widget.begin_popup(?ctx, key, open, x, y, w)`/`end_popup`
-opens an overlay column, and `blit.widget.region_clicked(?ctx, key, x0, y0,
+opens an overlay column, moved up when it would run off the bottom of the
+screen, and `blit.widget.region_clicked(?ctx, key, x0, y0,
 x1, y1)` is a left click on an arbitrary rect for consumer-drawn affordances,
 the simplest use of `blit.interact.hit`.
 
 ## Windows
 
 ```mach
-use blit;
+use blit.lib.blit;
 
 # once: windows save and load with the state store
 blit.widget.persist_windows(?ctx);
@@ -1244,6 +1245,13 @@ reads back as exactly that value, and typed text is read exactly.
   leaves the value. `drag_n[T](?ctx, label, ?vec[0], n, speed, lo, hi)` edits
   2 to 4 values in one row, and `drag_range[T](?ctx, label, ?a, ?b, speed, lo,
   hi)` a low and a high value that never cross.
+- **Shown text.** `drag_as[T]`, `drag_n_as[T]` and `drag_scalars_as` take a
+  `value.Show` after the bounds. `value.rounded(places, unit)` rounds a float
+  to `places` decimals padded with zeros and draws `unit` after it, so a
+  temperature reads `19.0 C`, `value.with_unit(unit)` keeps the exact text
+  and adds the unit, and `value.exact()` is the default. An integer ignores
+  the rounding. The text field a double click opens still holds the exact
+  value without the unit.
 - **Typed numbers.** `number[T](?ctx, label, ?v, step, lo, hi)` is a text
   field with `-` and `+` steppers, committing as a double-clicked drag does.
 - **Bounds.** `lo < hi` clamps dragged, stepped and typed values, and equal
@@ -1331,7 +1339,7 @@ entry, so a widget never reads another's bytes.
   document, a `[<name>.<id>]` table per entry that the kind's save hook fills
   through `put_int`, `put_float`, `put_bool` and `put_str`. The text stays the
   context's until the next save. `load(?ctx, text)` reads such a document
-  through `std.data.toml`, zeroes each entry and runs the kind's load hook over
+  through mach-toml, zeroes each entry and runs the kind's load hook over
   its table. Tables of unregistered kinds are skipped. A load hook copies any
   string it keeps, since the parsed document is freed when `load` returns.
   `keep[T](?ctx, 1)` loads a registered kind's entries pinned, for state that
@@ -2007,8 +2015,8 @@ mach test .
 ```
 
 `demo/harness/` is its own project with a path dependency on this checkout. It
-drives a headless frame end to end through a bare `use blit;` and prints the
-vertex, index and run counts and atlas pages. It takes std from this checkout's `dep/std`, so
+drives a headless frame end to end through the `use blit.lib.blit;` surface and prints the
+vertex, index and run counts and atlas pages. It takes std and toml from this checkout's `dep/std` and `dep/toml`, so
 pull the root first:
 
 ```
