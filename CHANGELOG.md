@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-01
+
+### Added
+- Fixed decimals and units for value editors (#214): a `Spec` carries a `value.Show`, built with `value.rounded(places, unit)`, `value.with_unit(unit)` or `value.exact()`, and `drag_as`, `drag_n_as` and `drag_scalars_as` take one. A rounded float is padded with zeros to its places and never shows a negative zero, a unit follows the value after a space, and the text field a double click opens still holds the exact value. `value.shown` formats a value the same way. The existing editors keep the exact text.
+
+### Changed
+- blit builds with mach 7. Its manifests use mach 7 keys, std and the new mach-toml dependency are pinned at their dev branches, and themes and saved state are read through mach-toml instead of `std.data.toml`.
+- The library is imported by its source path, `use blit.lib.blit;`, since mach no longer resolves a bare `use blit;` (#211).
+
+### Fixed
+- A popup that would run off the bottom of the screen moves up until it fits, by the height it had the frame before, and a dropdown's list opens above the dropdown when there is no room below, never drawn off the screen for a frame (#215).
+
 ## [0.13.0] - 2026-10-02
 
 ### Changed
