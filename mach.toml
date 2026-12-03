@@ -1,6 +1,6 @@
 [project]
 id      = "blit"
-version = "0.14.0"
+version = "0.14.1"
 mach    = "^7"
 src     = "src"
 work    = "out/{target.name}/{profile.name}"
@@ -53,8 +53,8 @@ need    = []
 
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
-ref = "branch/dev"
+version = "^10.5.0"
 
 [dep.toml]
 git = "https://github.com/briar-systems/mach-toml"
-ref = "branch/dev"
+version = "^0.1.0"
