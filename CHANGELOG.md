@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-03
+
+### Changed
+- std and mach-toml are selected by release, `^10.5.0` and `^0.1.0`, and pinned at std 10.5.0 and mach-toml 0.1.0, so the release reproduces from its tag and can be selected by `version`. 0.14.0 followed both dev branches.
+
 ## [0.14.0] - 2026-12-01
 
 ### Added
