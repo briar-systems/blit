@@ -385,7 +385,7 @@ pub fun interact(ui: *Ui, id: u64, r: geom.Rect, s: Sense) Response {
         }
         if (ui.active == id) {
             rs.held = io.held(?ui.in, io.BUTTON_LEFT);
-            rs.drag = geom.Vec2{x: ui.mouse.x - ui.last.x, y: ui.mouse.y - ui.last.y};
+            if (!rs.pressed) { rs.drag = geom.Vec2{x: ui.mouse.x - ui.last.x, y: ui.mouse.y - ui.last.y}; }
             if (io.released(?ui.in, io.BUTTON_LEFT)) { rs.clicked = rs.hovered && s.click; }
         }
         rs.secondary = rs.hovered && io.pressed(?ui.in, io.BUTTON_RIGHT);

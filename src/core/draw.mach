@@ -348,6 +348,27 @@ pub fun round(l: *List, r: geom.Rect, q: geom.Radii, c: color.Color) {
     put_convex(l, c);
 }
 
+# a rounded rect shaded from c0 at logical point a to c1 at logical point b
+pub fun gradient(l: *List, r: geom.Rect, q: geom.Radii, a: geom.Vec2, c0: color.Color, b: geom.Vec2, c1: color.Color) {
+    if (geom.empty(r) || (c0.a <= 0.0 && c1.a <= 0.0) || hidden(l, r, 1.0)) { ret; }
+    solid_tex(l);
+    var wu: f32;
+    var wv: f32;
+    atlas.white_uv(?wu, ?wv);
+    val k: f32 = l.scale;
+    var br: tess.Brush = tess.linear(a.x * k, a.y * k, ink(l, c0), b.x * k, b.y * k, ink(l, c1), wu, wv);
+    if (square(q)) {
+        record(l, tess.rect(?l.mesh, r.x * k, r.y * k, (r.x + r.w) * k, (r.y + r.h) * k, wu, wv, wu, wv, ?br));
+        ret;
+    }
+    build_rounded(l, r, q);
+    if (l.sc.bad != 0) {
+        l.oom = true;
+        ret;
+    }
+    record(l, tess.fill_convex(?l.mesh, ?l.sc, ?br));
+}
+
 # the outline of a rounded rect, w wide and inside r
 pub fun stroke(l: *List, r: geom.Rect, q: geom.Radii, w: f32, c: color.Color) {
     if (w <= 0.0 || geom.empty(r) || c.a <= 0.0 || hidden(l, r, 1.0)) { ret; }

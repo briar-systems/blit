@@ -105,7 +105,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
                 k.acc   = 0.0;
             }
             var nv: f32 = @v;
-            if (rs.held && !rs.pressed && rs.drag.x != 0.0) {
+            if (rs.held && rs.drag.x != 0.0) {
                 var step: f32 = per_pixel(rg);
                 if ((u.in.mods & io.MOD_SHIFT) != 0) { step = step * 0.1; }
                 k.acc = k.acc + rs.drag.x * step;

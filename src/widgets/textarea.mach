@@ -186,7 +186,7 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
     val br:  ui.Response = ui.interact(u, bid.of(rs.id, "bar"), bar, ui.Sense{click: true, drag: true});
     val thumb_h: f32 = geom.max(bar.h * view.h / geom.max(content, view.h), bw * 2.0);
     val room:    f32 = bar.h - thumb_h;
-    if (br.held && !br.pressed && room > 0.0) { e.scroll.y = e.scroll.y + br.drag.y * most / room; }
+    if (br.held && room > 0.0) { e.scroll.y = e.scroll.y + br.drag.y * most / room; }
     e.scroll.y = geom.clamp(e.scroll.y, 0.0, most);
     var face: color.Color = u.theme.raised;
     if (rs.focused) { face = th.hover(?u.theme, face); }
