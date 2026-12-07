@@ -1,0 +1,77 @@
+# test helpers: a ui over a fixed window driven frame by frame
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.geom;
+use blit.core.io;
+use blit.core.ui;
+use allo: std.allocator;
+use std.allocator.page;
+
+# the input of one frame: the pointer at (x, y) with these button edges, and optional keys and text
+#[testing]
+pub rec Step {
+    x:        f32;
+    y:        f32;
+    pressed:  u8;
+    released: u8;
+    down:     u8;
+    keys:     *io.Key;
+    nkeys:    usize;
+    text:     str;
+    mods:     u8;
+}
+
+#[testing]
+pub val W: f32 = 400.0;
+#[testing]
+pub val H: f32 = 300.0;
+
+#[testing]
+pub fun open(u: *ui.Ui, a: *allo.Allocator) bool {
+    val made: err[allo.Error] = page.make(a);
+    if (sel made.err) { ret false; }
+    val e: err[allo.Error] = ui.init(u, a);
+    if (sel e.err) { ret false; }
+    ret true;
+}
+
+# begin a frame at time t with the input of s
+#[testing]
+pub fun begin(u: *ui.Ui, t: f64, s: Step) {
+    var in: io.Input;
+    in.time     = t;
+    in.mouse    = geom.Vec2{x: s.x, y: s.y};
+    in.present  = true;
+    in.pressed  = s.pressed;
+    in.released = s.released;
+    in.down     = s.down;
+    in.keys     = s.keys;
+    in.nkeys    = s.nkeys;
+    in.text     = s.text;
+    in.mods     = s.mods;
+    ui.begin(u, in, W, H);
+}
+
+# a step that only moves the pointer to (x, y)
+#[testing]
+pub fun at(x: f32, y: f32) Step {
+    ret Step{x: x, y: y};
+}
+
+# a step pressing the left button at (x, y)
+#[testing]
+pub fun press(x: f32, y: f32) Step {
+    ret Step{x: x, y: y, pressed: io.BUTTON_LEFT, down: io.BUTTON_LEFT};
+}
+
+# a step releasing the left button at (x, y)
+#[testing]
+pub fun release(x: f32, y: f32) Step {
+    ret Step{x: x, y: y, released: io.BUTTON_LEFT};
+}

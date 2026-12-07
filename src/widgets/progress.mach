@@ -1,0 +1,18 @@
+# a bar filled to a fraction, with an optional label over it
+
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use blit.core.ui;
+
+pub fun progress(u: *ui.Ui, frac: f32, s: str) ui.Response {
+    val r: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row * 0.75));
+    val q: geom.Radii  = geom.radii(u.theme.radius);
+    draw.round(?u.dl, r, q, u.theme.raised);
+    draw.round(?u.dl, geom.Rect{x: r.x, y: r.y, w: r.w * geom.clamp(frac, 0.0, 1.0), h: r.h}, q, u.theme.primary);
+    if (s != nil && str_len(s) > 0) { ui.label_center(u, s, r, u.theme.text); }
+    ret ui.interact(u, ui.id(u, "#progress"), r, ui.Sense{});
+}

@@ -5,7 +5,8 @@
 # places it and moves its pen. row, column and grid open a frame inside the
 # current one over the space left and end advances the parent by what the
 # items used, so nested frames size to their content. put pins the next rect
-# and size overrides the next widget's own sizes.
+# and size overrides the next widget's own sizes. a grid cell always takes
+# its column's full width.
 
 use std.types.bool.false;
 use std.types.bool.true;
@@ -64,7 +65,7 @@ pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
         val cw: f32 = geom.max((f.area.w - f.gap * (n - 1.0)) / n, 0.0);
         r.x = f.area.x + f.col::f32 * (cw + f.gap);
         r.y = f.area.y + f.pen.y;
-        r.w = across(ww, cw);
+        r.w = cw;
         r.h = along(hh, f.area.h - f.pen.y);
         if (sel hh.fill) { r.h = geom.max(f.line, 0.0); }
         f.line = geom.max(f.line, r.h);

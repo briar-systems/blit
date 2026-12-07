@@ -1,0 +1,316 @@
+# a single-line text field editing a caller-owned buffer
+#
+# the caller owns the bytes, so a field allocates nothing. the caret,
+# selection and scroll live in the state store under the field's id. typing,
+# the arrows (with shift to select and ctrl by word), home and end,
+# backspace and delete, select all, cut, copy and paste all work, and the
+# input method's preedit text shows at the caret. the editing calls are
+# public so other text widgets share them.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use blit.core.text;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+use std.memory;
+
+# utf-8 text in caller-owned bytes, kept NUL-terminated within cap
+pub rec Buffer {
+    data: *u8;
+    cap:  usize;
+    len:  usize;
+}
+
+# the editing state of a text widget
+# ---
+# caret:  byte offset of the caret
+# anchor: byte offset the selection runs from, equal to caret for none
+# scroll: how far the text is scrolled, x for a field and y for an area
+# paste:  a paste was asked of the host and is awaited
+pub rec Edit {
+    caret:  usize;
+    anchor: usize;
+    scroll: geom.Vec2;
+    paste:  bool;
+}
+
+# a buffer over cap bytes at data, holding the NUL-terminated text already there
+pub fun buffer(data: *u8, cap: usize) Buffer {
+    var n: usize = 0;
+    for (n + 1 < cap && data[n] != 0) { n = n + 1; }
+    if (cap > 0) { data[n] = 0; }
+    ret Buffer{data: data, cap: cap, len: n};
+}
+
+pub fun as_str(b: *Buffer) str {
+    ret b.data;
+}
+
+fun cont(c: u8) bool {
+    ret (c & 0xC0) == 0x80;
+}
+
+# the boundary before byte i
+pub fun prev_cp(b: *Buffer, i: usize) usize {
+    if (i == 0) { ret 0; }
+    var j: usize = i - 1;
+    for (j > 0 && cont(b.data[j])) { j = j - 1; }
+    ret j;
+}
+
+# the boundary after byte i
+pub fun next_cp(b: *Buffer, i: usize) usize {
+    if (i >= b.len) { ret b.len; }
+    var j: usize = i + 1;
+    for (j < b.len && cont(b.data[j])) { j = j + 1; }
+    ret j;
+}
+
+fun wordy(c: u8) bool {
+    ret c != ' ' && c != '\t' && c != '\n';
+}
+
+pub fun word_left(b: *Buffer, i: usize) usize {
+    var j: usize = i;
+    for (j > 0 && !wordy(b.data[j - 1])) { j = j - 1; }
+    for (j > 0 && wordy(b.data[j - 1])) { j = j - 1; }
+    ret j;
+}
+
+pub fun word_right(b: *Buffer, i: usize) usize {
+    var j: usize = i;
+    for (j < b.len && !wordy(b.data[j])) { j = j + 1; }
+    for (j < b.len && wordy(b.data[j])) { j = j + 1; }
+    ret j;
+}
+
+# insert the first n bytes of s at byte at, as many whole codepoints as fit, returning the bytes taken
+pub fun insert(b: *Buffer, at: usize, s: str, n: usize) usize {
+    if (b.cap == 0) { ret 0; }
+    var take: usize = n;
+    val room: usize = b.cap - 1 - b.len;
+    if (take > room) {
+        take = room;
+        for (take > 0 && take < n && cont(s[take])) { take = take - 1; }
+    }
+    if (take == 0) { ret 0; }
+    memory.move[u8](?b.data[at + take], ?b.data[at], b.len - at);
+    memory.copy[u8](?b.data[at], s, take);
+    b.len         = b.len + take;
+    b.data[b.len] = 0;
+    ret take;
+}
+
+# remove the bytes from lo up to hi
+pub fun remove(b: *Buffer, lo: usize, hi: usize) {
+    if (hi <= lo) { ret; }
+    memory.move[u8](?b.data[lo], ?b.data[hi], b.len - hi);
+    b.len         = b.len - (hi - lo);
+    b.data[b.len] = 0;
+}
+
+pub fun sel_lo(e: *Edit) usize {
+    if (e.caret < e.anchor) { ret e.caret; }
+    ret e.anchor;
+}
+
+pub fun sel_hi(e: *Edit) usize {
+    if (e.caret > e.anchor) { ret e.caret; }
+    ret e.anchor;
+}
+
+# delete the selection, returning whether there was one
+pub fun cut_selection(b: *Buffer, e: *Edit) bool {
+    val lo: usize = sel_lo(e);
+    val hi: usize = sel_hi(e);
+    if (lo == hi) { ret false; }
+    remove(b, lo, hi);
+    e.caret  = lo;
+    e.anchor = lo;
+    ret true;
+}
+
+# replace the selection with the first n bytes of s
+pub fun type_in(b: *Buffer, e: *Edit, s: str, n: usize) bool {
+    var changed: bool = cut_selection(b, e);
+    val took:    usize = insert(b, e.caret, s, n);
+    e.caret  = e.caret + took;
+    e.anchor = e.caret;
+    ret changed || took > 0;
+}
+
+fun move_to(u: *ui.Ui, e: *Edit, at: usize) {
+    e.caret = at;
+    if ((u.in.mods & io.MOD_SHIFT) == 0) { e.anchor = at; }
+}
+
+fun clip(e: *Edit, b: *Buffer) {
+    if (e.caret > b.len) { e.caret = b.len; }
+    if (e.anchor > b.len) { e.anchor = b.len; }
+}
+
+# apply this frame's typing and editing keys to a focused buffer, returning whether its text changed
+pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, multiline: bool) bool {
+    clip(e, b);
+    var changed: bool = false;
+    val ctrl:    bool = (u.in.mods & (io.MOD_CTRL | io.MOD_SUPER)) != 0;
+    if (e.paste && u.in.paste != nil) {
+        e.paste = false;
+        changed = type_in(b, e, u.in.paste, str_len(u.in.paste)) || changed;
+    }
+    if (u.in.text != nil && !ctrl) {
+        var n: usize = str_len(u.in.text);
+        var s: str   = u.in.text;
+        if (!multiline) {
+            var i: usize = 0;
+            for (i < n && s[i] != '\n') { i = i + 1; }
+            n = i;
+        }
+        if (n > 0) { changed = type_in(b, e, s, n) || changed; }
+    }
+    if (multiline && ui.key(u, io.KEY_ENTER)) { changed = type_in(b, e, "\n", 1) || changed; }
+    if (ui.key(u, io.KEY_BACKSPACE)) {
+        if (!cut_selection(b, e) && e.caret > 0) {
+            var lo: usize = prev_cp(b, e.caret);
+            if (ctrl) { lo = word_left(b, e.caret); }
+            remove(b, lo, e.caret);
+            e.caret  = lo;
+            e.anchor = lo;
+        }
+        changed = true;
+    }
+    if (ui.key(u, io.KEY_DELETE)) {
+        if (!cut_selection(b, e) && e.caret < b.len) {
+            var hi: usize = next_cp(b, e.caret);
+            if (ctrl) { hi = word_right(b, e.caret); }
+            remove(b, e.caret, hi);
+        }
+        changed = true;
+    }
+    if (ui.key(u, io.KEY_LEFT)) {
+        if (ctrl) { move_to(u, e, word_left(b, e.caret)); }
+        or ((u.in.mods & io.MOD_SHIFT) == 0 && e.caret != e.anchor) { move_to(u, e, sel_lo(e)); }
+        or { move_to(u, e, prev_cp(b, e.caret)); }
+    }
+    if (ui.key(u, io.KEY_RIGHT)) {
+        if (ctrl) { move_to(u, e, word_right(b, e.caret)); }
+        or ((u.in.mods & io.MOD_SHIFT) == 0 && e.caret != e.anchor) { move_to(u, e, sel_hi(e)); }
+        or { move_to(u, e, next_cp(b, e.caret)); }
+    }
+    if (!multiline) {
+        if (ui.key(u, io.KEY_HOME)) { move_to(u, e, 0); }
+        if (ui.key(u, io.KEY_END)) { move_to(u, e, b.len); }
+    }
+    if (ctrl && ui.key(u, 'A')) {
+        e.anchor = 0;
+        e.caret  = b.len;
+    }
+    if (ctrl && (ui.key(u, 'C') || ui.key(u, 'X'))) {
+        val lo: usize = sel_lo(e);
+        val hi: usize = sel_hi(e);
+        if (hi > lo) {
+            ui.set_copy(u, ?b.data[lo], hi - lo);
+            if (ui.key(u, 'X')) {
+                remove(b, lo, hi);
+                e.caret  = lo;
+                e.anchor = lo;
+                changed  = true;
+            }
+        }
+    }
+    if (ctrl && ui.key(u, 'V')) {
+        ui.request_paste(u);
+        e.paste = true;
+    }
+    ret changed;
+}
+
+# a field across the frame; changed when its text changes and clicked when enter submits it
+pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    var rs: ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});
+    val e:  *Edit       = ui.get[Edit](u, rs.id);
+    val f:  text.Font   = u.theme.font;
+    val k:  f32         = u.scale;
+    val pad: f32        = u.theme.pad * 0.75;
+    val box: geom.Rect  = geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad * 2.0, 1.0), h: r.h};
+    clip(e, b);
+    rs.clicked = false;
+    if (rs.hovered) { ui.set_cursor(u, io.Cursor.text{}); }
+    if (rs.pressed || rs.held) {
+        val at: usize = text.index_at(?u.text, f, k, b.data, b.len, u.mouse.x - box.x + e.scroll.x);
+        if (rs.pressed) {
+            move_to(u, e, at);
+            if (rs.double) {
+                e.anchor = 0;
+                e.caret  = b.len;
+            }
+        }
+        or { e.caret = at; }
+    }
+    if (rs.focused) {
+        rs.changed = keys(u, b, e, false);
+        rs.clicked = ui.key(u, io.KEY_ENTER);
+    }
+    val cx: f32 = text.width_n(?u.text, f, k, b.data, e.caret);
+    if (cx - e.scroll.x > box.w) { e.scroll.x = cx - box.w; }
+    if (cx < e.scroll.x) { e.scroll.x = cx; }
+    val full: f32 = text.width_n(?u.text, f, k, b.data, b.len);
+    e.scroll.x = geom.clamp(e.scroll.x, 0.0, geom.max(full - box.w + 2.0, 0.0));
+    var face: color.Color = u.theme.raised;
+    if (rs.focused) { face = th.hover(?u.theme, face); }
+    paint.fill(u, r, face);
+    if (rs.focused) { draw.stroke(?u.dl, r, geom.radii(u.theme.radius), u.theme.border_w, u.theme.primary); }
+    draw.push_clip(?u.dl, box);
+    val lh: f32 = ui.line_height(u);
+    val ty: f32 = r.y + (r.h - lh) * 0.5;
+    val tx: f32 = box.x - e.scroll.x;
+    if (rs.focused && e.caret != e.anchor) {
+        val a: f32 = text.width_n(?u.text, f, k, b.data, sel_lo(e));
+        val z: f32 = text.width_n(?u.text, f, k, b.data, sel_hi(e));
+        draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, color.fade(u.theme.primary, 0.4));
+    }
+    if (b.len == 0 && !rs.focused && hint != nil) { text.draw_line(?u.text, ?u.dl, f, hint, str_len(hint), tx, ty, u.theme.muted); }
+    text.draw_line(?u.text, ?u.dl, f, b.data, b.len, tx, ty, u.theme.text);
+    if (rs.focused) {
+        var px: f32 = 0.0;
+        if (u.in.preedit != nil) {
+            val pn: usize = str_len(u.in.preedit);
+            px = text.width_n(?u.text, f, k, u.in.preedit, pn);
+            draw.rect(?u.dl, geom.Rect{x: tx + cx, y: ty, w: px, h: lh}, u.theme.raised);
+            text.draw_line(?u.text, ?u.dl, f, u.in.preedit, pn, tx + cx, ty, u.theme.text);
+            draw.rect(?u.dl, geom.Rect{x: tx + cx, y: ty + lh - 1.0, w: px, h: 1.0}, u.theme.text);
+        }
+        val caret: geom.Rect = geom.Rect{x: tx + cx + px, y: ty, w: 1.0, h: lh};
+        draw.rect(?u.dl, caret, u.theme.text);
+        ui.set_caret(u, caret);
+    }
+    draw.pop_clip(?u.dl);
+    ret rs;
+}
+
+test edit__insert_remove_and_words {
+    var bytes: [16]u8;
+    bytes[0] = 0;
+    var b: Buffer = buffer(?bytes[0], 16);
+    var e: Edit;
+    if (!type_in(?b, ?e, "hello world", 11)) { ret 1; }
+    if (b.len != 11 || e.caret != 11) { ret 2; }
+    if (word_left(?b, 11) != 6 || word_right(?b, 0) != 5) { ret 3; }
+    e.anchor = 5;
+    e.caret  = 11;
+    if (!cut_selection(?b, ?e) || b.len != 5 || bytes[5] != 0) { ret 4; }
+    val took: usize = insert(?b, 5, "0123456789abcdef", 16);
+    if (took != 10 || b.len != 15) { ret 5; }
+}

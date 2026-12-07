@@ -1,0 +1,15 @@
+# a thin rule between items, across a column or up a row
+
+use blit.core.geom;
+use blit.core.layout;
+use blit.core.ui;
+use blit.widgets.paint;
+
+pub fun separator(u: *ui.Ui) {
+    val f: *ui.Frame = ?u.frames.data[u.frames.len - 1];
+    if (f.cols == 0 && sel f.axis.row) {
+        paint.rule(u, layout.next(u, layout.px(u.theme.gap), layout.fill()));
+        ret;
+    }
+    paint.rule(u, layout.next(u, layout.fill(), layout.px(u.theme.gap)));
+}

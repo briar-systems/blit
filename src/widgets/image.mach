@@ -1,0 +1,15 @@
+# a host texture shown at a size
+
+use std.types.bool.true;
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use blit.core.ui;
+
+# texture tex drawn w x h logical pixels, whole and untinted
+pub fun image(u: *ui.Ui, tex: u64, w: f32, h: f32) ui.Response {
+    val r: geom.Rect = layout.next(u, layout.px(w), layout.px(h));
+    draw.image(?u.dl, tex, r, geom.Rect{x: 0.0, y: 0.0, w: 1.0, h: 1.0}, color.rgb(1.0, 1.0, 1.0));
+    ret ui.interact(u, ui.id_int(u, tex), r, ui.Sense{click: true});
+}

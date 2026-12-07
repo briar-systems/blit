@@ -1,0 +1,43 @@
+# a row of joined buttons choosing one of n options
+
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+
+# n labels across the row, the chosen one in the accent; changed when the choice moves
+pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response {
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    var rs: ui.Response = ui.interact(u, ui.id(u, labels[0]), r, ui.Sense{});
+    paint.fill(u, r, u.theme.raised);
+    if (n == 0) { ret rs; }
+    ui.push_scope(u, rs.id);
+    val cw: f32   = r.w / n::f32;
+    var i:  usize = 0;
+    for (i < n) {
+        val c:  geom.Rect   = geom.Rect{x: r.x + cw * i::f32, y: r.y, w: cw, h: r.h};
+        val cr: ui.Response = ui.interact(u, ui.id_int(u, i::u64), c, ui.Sense{click: true, key: true});
+        if (cr.clicked && @choice != i) {
+            @choice    = i;
+            rs.changed = true;
+        }
+        if (@choice == i) {
+            paint.accent(u, geom.inset(c, 2.0), cr);
+            ui.label_center(u, labels[i], c, u.theme.on_primary);
+        }
+        or {
+            if (cr.hovered) { draw.round(?u.dl, geom.inset(c, 2.0), geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.raised)); }
+            ui.label_center(u, labels[i], c, u.theme.text);
+        }
+        if (i > 0) { paint.rule(u, geom.Rect{x: c.x - 1.0, y: c.y + 6.0, w: 2.0, h: c.h - 12.0}); }
+        i = i + 1;
+    }
+    ui.pop_id(u);
+    ret rs;
+}

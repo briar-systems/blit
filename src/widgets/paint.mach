@@ -1,0 +1,108 @@
+# the looks widgets share: control faces, surfaces and small marks
+#
+# a custom widget draws with these to look native. every color comes from
+# the ui's theme.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use th: blit.core.theme;
+use blit.core.ui;
+
+pub tag Dir: u8 {
+    right;
+    down;
+    left;
+    up;
+}
+
+# the face of a control at rest, hovered or held, in the raised role
+pub fun control(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
+    fill(u, r, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
+}
+
+# a filled rounded rect in the theme's radius with a border
+pub fun fill(u: *ui.Ui, r: geom.Rect, c: color.Color) {
+    val q: geom.Radii = geom.radii(u.theme.radius);
+    draw.round(?u.dl, r, q, c);
+    draw.stroke(?u.dl, r, q, u.theme.border_w, u.theme.border);
+}
+
+# the face of a control that is on or chosen, in the primary role
+pub fun accent(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
+    draw.round(?u.dl, r, geom.radii(u.theme.radius), th.shade(?u.theme, u.theme.primary, rs.hovered, rs.held));
+}
+
+# a container's background
+pub fun surface(u: *ui.Ui, r: geom.Rect) {
+    fill(u, r, u.theme.surface);
+}
+
+# a floating surface's background with its shadow
+pub fun overlay(u: *ui.Ui, r: geom.Rect) {
+    draw.shadow(?u.dl, geom.offset(r, geom.Vec2{x: 0.0, y: 2.0}), u.theme.radius, 10.0, u.theme.shadow);
+    fill(u, r, u.theme.overlay);
+}
+
+# a chevron of size s centred on p pointing along d
+pub fun chevron(u: *ui.Ui, p: geom.Vec2, s: f32, d: Dir, c: color.Color) {
+    val h: f32 = s * 0.5;
+    val q: f32 = s * 0.25;
+    var pts: [3]geom.Vec2;
+    if (sel d.right) {
+        pts[0] = geom.Vec2{x: p.x - q, y: p.y - h};
+        pts[1] = geom.Vec2{x: p.x + q, y: p.y};
+        pts[2] = geom.Vec2{x: p.x - q, y: p.y + h};
+    }
+    or (sel d.left) {
+        pts[0] = geom.Vec2{x: p.x + q, y: p.y - h};
+        pts[1] = geom.Vec2{x: p.x - q, y: p.y};
+        pts[2] = geom.Vec2{x: p.x + q, y: p.y + h};
+    }
+    or (sel d.down) {
+        pts[0] = geom.Vec2{x: p.x - h, y: p.y - q};
+        pts[1] = geom.Vec2{x: p.x, y: p.y + q};
+        pts[2] = geom.Vec2{x: p.x + h, y: p.y - q};
+    }
+    or {
+        pts[0] = geom.Vec2{x: p.x - h, y: p.y + q};
+        pts[1] = geom.Vec2{x: p.x, y: p.y - q};
+        pts[2] = geom.Vec2{x: p.x + h, y: p.y + q};
+    }
+    draw.polyline(?u.dl, ?pts[0], 3, false, geom.max(s / 6.0, 1.5), c);
+}
+
+# a check mark filling r
+pub fun check(u: *ui.Ui, r: geom.Rect, c: color.Color) {
+    var pts: [3]geom.Vec2;
+    pts[0] = geom.Vec2{x: r.x + r.w * 0.18, y: r.y + r.h * 0.52};
+    pts[1] = geom.Vec2{x: r.x + r.w * 0.42, y: r.y + r.h * 0.76};
+    pts[2] = geom.Vec2{x: r.x + r.w * 0.82, y: r.y + r.h * 0.28};
+    draw.polyline(?u.dl, ?pts[0], 3, false, geom.max(r.w / 7.0, 1.5), c);
+}
+
+# an x filling r, the mark of a close button
+pub fun cross(u: *ui.Ui, r: geom.Rect, c: color.Color) {
+    val w: f32 = geom.max(r.w / 8.0, 1.5);
+    draw.line(?u.dl, geom.Vec2{x: r.x, y: r.y}, geom.Vec2{x: r.x + r.w, y: r.y + r.h}, w, c);
+    draw.line(?u.dl, geom.Vec2{x: r.x + r.w, y: r.y}, geom.Vec2{x: r.x, y: r.y + r.h}, w, c);
+}
+
+# a one-pixel rule across r's middle, horizontal when r is wider than tall
+pub fun rule(u: *ui.Ui, r: geom.Rect) {
+    val w: f32 = u.theme.border_w;
+    if (r.w >= r.h) {
+        draw.rect(?u.dl, geom.Rect{x: r.x, y: r.y + (r.h - w) * 0.5, w: r.w, h: w}, u.theme.border);
+        ret;
+    }
+    draw.rect(?u.dl, geom.Rect{x: r.x + (r.w - w) * 0.5, y: r.y, w: w, h: r.h}, u.theme.border);
+}
+
+# the text color a control in state rs draws its label in
+pub fun ink(u: *ui.Ui, on: bool) color.Color {
+    if (on) { ret u.theme.on_primary; }
+    ret u.theme.text;
+}

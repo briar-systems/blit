@@ -1,0 +1,69 @@
+# a viewport scrolling a column of content taller than it
+#
+# the content's height is last frame's, so the bar settles a frame after the
+# content changes. the wheel scrolls the innermost scroller under the pointer
+# and the bar's thumb drags.
+
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+
+pub rec Scroll {
+    id:   u64;
+    rect: geom.Rect;
+}
+
+rec Kept {
+    off:     f32;
+    content: f32;
+}
+
+# scroll the content until end_scroll inside a viewport h logical pixels tall, or the rest of the frame for fill
+pub fun begin_scroll(u: *ui.Ui, key: str, h: ui.Size) Scroll {
+    val id: u64       = ui.id(u, key);
+    val r:  geom.Rect = layout.next(u, layout.fill(), h);
+    val k:  *Kept     = ui.get[Kept](u, id);
+    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
+    draw.push_clip(?u.dl, r);
+    var inner: geom.Rect = geom.Rect{x: r.x, y: r.y - k.off, w: r.w - u.theme.bar - 2.0, h: 100000.0};
+    layout.push(u, inner, ui.Axis.column{}, u.theme.gap);
+    ui.push_scope(u, id);
+    ret Scroll{id: id, rect: r};
+}
+
+pub fun end_scroll(u: *ui.Ui, s: Scroll) {
+    ui.pop_id(u);
+    val used: geom.Vec2 = layout.pop(u);
+    draw.pop_clip(?u.dl);
+    val k: *Kept     = ui.get[Kept](u, s.id);
+    val r: geom.Rect = s.rect;
+    k.content = used.y;
+    val most: f32 = geom.max(k.content - r.h, 0.0);
+    val w:    geom.Vec2 = ui.take_wheel(u, r);
+    k.off = k.off + w.y * ui.line_height(u) * 3.0;
+    if (most <= 0.0) {
+        k.off = 0.0;
+        ret;
+    }
+    val bw:   f32       = u.theme.bar;
+    val bar:  geom.Rect = geom.Rect{x: r.x + r.w - bw, y: r.y, w: bw, h: r.h};
+    val th_h: f32       = geom.max(r.h * r.h / k.content, bw * 2.0);
+    val room: f32       = r.h - th_h;
+    val rs:   ui.Response = ui.interact(u, ui.id_int(u, s.id), bar, ui.Sense{click: true, drag: true});
+    if (rs.held && room > 0.0) { k.off = k.off + rs.drag.y * most / room; }
+    k.off = geom.clamp(k.off, 0.0, most);
+    val thumb: geom.Rect = geom.Rect{x: bar.x, y: bar.y + room * k.off / most, w: bw, h: th_h};
+    draw.round(?u.dl, bar, geom.radii(bw * 0.5), th.hover(?u.theme, u.theme.surface));
+    draw.round(?u.dl, thumb, geom.radii(bw * 0.5), th.shade(?u.theme, u.theme.border, rs.hovered, rs.held));
+}
+
+# scroll a viewport by d logical pixels, as a list does to keep its selection shown
+pub fun scroll_by(u: *ui.Ui, s: Scroll, d: f32) {
+    val k: *Kept = ui.get[Kept](u, s.id);
+    k.off = k.off + d;
+}

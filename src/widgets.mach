@@ -1,0 +1,34 @@
+# the widgets, one module each, built on blit.core alone
+#
+# the basic controls and containers are forwarded here by name, so
+# `use w: blit.widgets;` reaches w.button, w.check, w.begin_panel and the
+# rest. the larger components are modules of their own, imported as
+# `use table: blit.widgets.table;`.
+
+fwd blit.widgets.paint;
+fwd blit.widgets.probe;
+
+fwd blit.widgets.label.label;
+fwd blit.widgets.label.paragraph;
+fwd blit.widgets.button.button;
+fwd blit.widgets.check.check;
+fwd blit.widgets.toggle.toggle;
+fwd blit.widgets.radio.radio;
+fwd blit.widgets.segmented.segmented;
+fwd blit.widgets.slider.slider;
+fwd blit.widgets.slider.Range;
+fwd blit.widgets.progress.progress;
+fwd blit.widgets.separator.separator;
+fwd blit.widgets.image.image;
+fwd blit.widgets.field.field;
+fwd blit.widgets.field.Buffer;
+fwd blit.widgets.field.buffer;
+fwd blit.widgets.panel.Panel;
+fwd blit.widgets.panel.begin_panel;
+fwd blit.widgets.panel.end_panel;
+fwd blit.widgets.scroll.Scroll;
+fwd blit.widgets.scroll.begin_scroll;
+fwd blit.widgets.scroll.end_scroll;
+fwd blit.widgets.section.Section;
+fwd blit.widgets.section.begin_section;
+fwd blit.widgets.section.end_section;

@@ -1,0 +1,28 @@
+# text in the flow: one line, or a paragraph wrapped to the width
+
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.geom;
+use blit.core.layout;
+use blit.core.text;
+use blit.core.ui;
+
+# one line of text, a control row tall so it lines up with controls beside it
+pub fun label(u: *ui.Ui, s: str) ui.Response {
+    val r: geom.Rect = layout.next(u, layout.px(ui.text_width(u, s)), layout.px(u.theme.row));
+    ui.label_in(u, s, r, u.theme.text);
+    ret ui.interact(u, ui.id(u, s), r, ui.Sense{});
+}
+
+# text wrapped to the width of the frame, as tall as its lines
+pub fun paragraph(u: *ui.Ui, s: str) ui.Response {
+    val n:    usize     = str_len(s);
+    val room: geom.Rect = layout.avail(u);
+    val k:    f32       = u.scale;
+    val h:    f32       = text.lines(?u.text, u.theme.font, k, s, n, room.w)::f32 * ui.line_height(u);
+    val r:    geom.Rect = layout.next(u, layout.fill(), layout.px(h));
+    val used: f32       = text.draw_wrapped(?u.text, ?u.dl, u.theme.font, s, n, r.x, r.y, r.w, u.theme.text);
+    ret ui.interact(u, ui.id(u, s), r, ui.Sense{});
+}

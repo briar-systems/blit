@@ -1,0 +1,35 @@
+# a radio button that sets a shared choice to its own value
+
+use std.types.bool.bool;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+
+pub fun radio(u: *ui.Ui, s: str, choice: *usize, value: usize) ui.Response {
+    val b:  f32         = u.theme.row * 0.65;
+    val w:  f32         = b + u.theme.gap + ui.text_width(u, s);
+    val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(u.theme.row));
+    var rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
+    if (rs.clicked && @choice != value) {
+        @choice    = value;
+        rs.changed = true;
+    }
+    val o:  geom.Vec2 = geom.Vec2{x: r.x + b * 0.5, y: r.y + r.h * 0.5};
+    val on: bool      = @choice == value;
+    if (on) {
+        draw.circle(?u.dl, o, b * 0.5, th.shade(?u.theme, u.theme.primary, rs.hovered, rs.held));
+        draw.circle(?u.dl, o, b * 0.2, u.theme.on_primary);
+    }
+    or {
+        draw.circle(?u.dl, o, b * 0.5, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
+        draw.ring(?u.dl, o, b * 0.5, u.theme.border_w, u.theme.border);
+    }
+    ui.label_in(u, s, geom.Rect{x: r.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h}, u.theme.text);
+    ret rs;
+}

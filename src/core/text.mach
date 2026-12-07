@@ -15,6 +15,7 @@ use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_len;
+use std.types.string.str_equals;
 
 use blit.core.atlas;
 use blit.core.color;
@@ -758,4 +759,69 @@ test wrap__breaks_after_spaces {
     if (index_at(?t, f, 1.0, s, 10, 13.0) != 2) { ret 5; }
     val fe: err[allo.Error] = free(?t);
     if (sel fe.err) { ret 1; }
+}
+
+# write v with a fixed number of decimal places into out, NUL-terminated, returning out
+pub fun number(out: *[32]u8, v: f64, places: u8) str {
+    var p: u8 = places;
+    if (p > 9) { p = 9; }
+    var x: f64 = v;
+    var i: usize = 0;
+    if (x < 0.0) {
+        x = 0.0 - x;
+    }
+    var scale: f64 = 1.0;
+    var k:     u8  = 0;
+    for (k < p) {
+        scale = scale * 10.0;
+        k     = k + 1;
+    }
+    if (x > 1.0e17) { x = 1.0e17; }
+    val whole: u64 = (x * scale + 0.5)::u64;
+    if (v < 0.0 && whole != 0) {
+        out[0][i] = '-';
+        i         = i + 1;
+    }
+    val sc:   u64 = scale::u64;
+    var ip:   u64 = whole / sc;
+    val frac: u64 = whole % sc;
+    var digits: [20]u8;
+    var nd:     usize = 0;
+    if (ip == 0) {
+        digits[0] = '0';
+        nd        = 1;
+    }
+    for (ip > 0) {
+        digits[nd] = ('0' + (ip % 10)::u8);
+        ip         = ip / 10;
+        nd         = nd + 1;
+    }
+    for (nd > 0) {
+        nd        = nd - 1;
+        out[0][i] = digits[nd];
+        i         = i + 1;
+    }
+    if (p > 0) {
+        out[0][i] = '.';
+        i         = i + 1;
+        var d:   u64 = sc / 10;
+        var f:   u64 = frac;
+        for (d > 0) {
+            out[0][i] = ('0' + (f / d)::u8);
+            f         = f % d;
+            d         = d / 10;
+            i         = i + 1;
+        }
+    }
+    out[0][i] = 0;
+    ret ?out[0][0];
+}
+
+test number__fixed_places_and_sign {
+    var b: [32]u8;
+    if (!str_equals(number(?b, 3.14159, 2), "3.14")) { ret 1; }
+    if (!str_equals(number(?b, -0.5, 1), "-0.5")) { ret 2; }
+    if (!str_equals(number(?b, 42.0, 0), "42")) { ret 3; }
+    if (!str_equals(number(?b, -0.001, 2), "0.00")) { ret 4; }
+    if (!str_equals(number(?b, 0.996, 2), "1.00")) { ret 5; }
 }
