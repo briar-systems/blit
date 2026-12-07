@@ -26,9 +26,8 @@ rec Kept {
 
 # a dropdown over options, changed when the choice moves
 pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) ui.Response {
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
-    val lw: f32       = paint.column(u, label);
-    val box: geom.Rect   = geom.Rect{x: r.x + lw, y: r.y, w: geom.max(r.w - lw, 1.0), h: r.h};
+    val r:   geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val box: geom.Rect   = paint.labelled(u, r, label);
     var rs:  ui.Response = ui.interact(u, ui.id(u, label), box, ui.Sense{click: true, key: true});
     val k:   *Kept       = ui.get[Kept](u, rs.id);
     if (rs.pressed || (rs.clicked && !io.released(?u.in, io.BUTTON_LEFT))) { k.open = !k.open; }
@@ -41,8 +40,9 @@ pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) u
     val m:   f32       = paint.margin(u);
     val txt: geom.Rect = geom.Rect{x: box.x + m, y: box.y, w: geom.max(box.w - m - u.theme.unit, 0.0), h: box.h};
     if (c < n) { ui.label_in(u, options[c], txt, u.theme.text); }
-    paint.chevron(u, geom.Vec2{x: box.x + box.w - u.theme.unit * 0.5, y: box.y + box.h * 0.5}, m, paint.Dir.down{}, u.theme.muted);
-    if (lw > 0.0) { ui.label_in(u, label, geom.Rect{x: r.x, y: r.y, w: lw, h: r.h}, u.theme.text); }
+    val arrow: geom.Rect = geom.Rect{x: box.x + box.w - u.theme.unit, y: box.y, w: u.theme.unit, h: box.h};
+    draw.round(?u.dl, arrow, paint.corner(u, arrow), th.hover(?u.theme, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held)));
+    paint.chevron(u, geom.center(arrow), m * 2.0, paint.Dir.down{}, u.theme.text);
     ui.push_scope(u, rs.id);
     val p: popup.Popup = popup.begin(u, "list", box, ?k.open);
     if (p.open) {
@@ -50,9 +50,9 @@ pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) u
         for (i < n) {
             val ir: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
             val is: ui.Response = ui.interact(u, ui.id_int(u, i::u64), ir, ui.Sense{click: true});
-            if (i == c) { draw.round(?u.dl, ir, geom.radii(u.theme.radius), u.theme.primary); }
-            or (is.hovered) { draw.round(?u.dl, ir, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay)); }
-            ui.label_in(u, options[i], geom.Rect{x: ir.x + m, y: ir.y, w: geom.max(ir.w - m * 2.0, 0.0), h: ir.h}, paint.ink(u, i == c));
+            if (i == c) { paint.accent(u, ir, is); }
+            or (is.hovered) { paint.control(u, ir, is); }
+            ui.label_in(u, options[i], geom.Rect{x: ir.x + m, y: ir.y, w: geom.max(ir.w - m * 2.0, 0.0), h: ir.h}, u.theme.text);
             if (is.clicked) {
                 c      = i;
                 k.open = false;

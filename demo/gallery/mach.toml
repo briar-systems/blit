@@ -42,7 +42,3 @@ version = "^0.12.1"
 [dep.gl]
 git = "https://github.com/briar-systems/mach-gl"
 ref = "branch/dev"
-
-[dep.font]
-git = "https://github.com/briar-systems/mach-font"
-version = "^0.11.0"

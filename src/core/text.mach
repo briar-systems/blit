@@ -723,9 +723,9 @@ test text__fractional_kerned_with_fallback {
     var t:  Text;
     val ie: err[allo.Error] = init(?t, ?a);
     if (sel ie.err) { ret 1; }
-    val bit: Font = Font{face: 0, size: 8.0};
-    if (width(?t, bit, 1.0, "AV") != 16.0) { ret 2; }
-    if (width(?t, bit, 2.0, "AV") != 16.0) { ret 3; }
+    val bit: Font = Font{face: 0, size: 13.0};
+    if (width(?t, bit, 1.0, "AV") != 14.0) { ret 2; }
+    if (width(?t, bit, 2.0, "AV") != 14.0) { ret 3; }
     var rasters: u64      = 0;
     val id:      opt[u32] = add_face(?t, glyph.Source{
         self: (?rasters)::ptr, line: test_line, glyph: test_glyph, kern: test_kern, raster: test_raster, shape: nil

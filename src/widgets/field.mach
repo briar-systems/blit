@@ -238,8 +238,9 @@ pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, multiline: bool) bool {
 
 # a field across the frame; changed when its text changes and clicked when enter submits it
 pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
-    var rs: ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});
+    val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val r:   geom.Rect   = paint.labelled(u, row, key);
+    var rs:  ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});
     val e:  *Edit       = ui.get[Edit](u, rs.id);
     val f:  text.Font   = u.theme.font;
     val k:  f32         = u.scale;
@@ -268,10 +269,7 @@ pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     if (cx < e.scroll.x) { e.scroll.x = cx; }
     val full: f32 = text.width_n(?u.text, f, k, b.data, b.len);
     e.scroll.x = geom.clamp(e.scroll.x, 0.0, geom.max(full - box.w + 2.0, 0.0));
-    var face: color.Color = u.theme.raised;
-    if (rs.focused) { face = th.hover(?u.theme, face); }
-    paint.fill(u, r, face);
-    if (rs.focused) { draw.stroke(?u.dl, r, geom.radii(u.theme.radius), u.theme.border_w, u.theme.primary); }
+    paint.control(u, r, ui.Response{hovered: rs.hovered || rs.focused});
     draw.push_clip(?u.dl, box);
     val lh: f32 = ui.line_height(u);
     val ty: f32 = r.y + (r.h - lh) * 0.5;
@@ -279,7 +277,7 @@ pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     if (rs.focused && e.caret != e.anchor) {
         val a: f32 = text.width_n(?u.text, f, k, b.data, sel_lo(e));
         val z: f32 = text.width_n(?u.text, f, k, b.data, sel_hi(e));
-        draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, color.fade(u.theme.primary, 0.4));
+        draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, th.chosen(?u.theme));
     }
     if (b.len == 0 && !rs.focused && hint != nil) { text.draw_line(?u.text, ?u.dl, f, hint, str_len(hint), tx, ty, u.theme.muted); }
     text.draw_line(?u.text, ?u.dl, f, b.data, b.len, tx, ty, u.theme.text);

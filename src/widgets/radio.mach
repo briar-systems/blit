@@ -13,7 +13,7 @@ use blit.widgets.paint;
 
 pub fun radio(u: *ui.Ui, s: str, choice: *usize, value: usize) ui.Response {
     val b:  f32         = u.theme.unit;
-    val w:  f32         = b + u.theme.gap + ui.text_width(u, s);
+    val w:  f32         = b + u.theme.gap + geom.ceil(ui.text_width(u, s));
     val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(b));
     var rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
     if (rs.clicked && @choice != value) {
@@ -24,7 +24,7 @@ pub fun radio(u: *ui.Ui, s: str, choice: *usize, value: usize) ui.Response {
     paint.control(u, box, rs);
     if (@choice == value) {
         val m: geom.Rect = paint.mark(u, box);
-        draw.round(?u.dl, m, paint.corner(u, m), th.shade(?u.theme, u.theme.primary, rs.hovered, rs.held));
+        draw.round(?u.dl, m, paint.corner(u, m), u.theme.primary);
     }
     ui.label_in(u, s, geom.Rect{x: box.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;

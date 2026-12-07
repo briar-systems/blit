@@ -28,12 +28,11 @@ pub fun snap(rg: Range, v: f32) f32 {
 }
 
 pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
-    val lw: f32       = paint.column(u, s);
-    val tr:   geom.Rect   = geom.Rect{x: r.x + lw, y: r.y, w: geom.max(r.w - lw, u.theme.unit), h: r.h};
+    val row:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val tr:   geom.Rect   = paint.labelled(u, row, s);
     var rs:   ui.Response = ui.interact(u, ui.id(u, s), tr, ui.Sense{click: true, drag: true, key: true});
     val span: f32         = rg.hi - rg.lo;
-    val m:    f32         = u.theme.unit * 0.5;
+    val m:    f32         = paint.space(u) + (tr.h - paint.space(u) * 2.0) * 0.5;
     val run:  f32         = geom.max(tr.w - m * 2.0, 1.0);
     var nv:   f32         = @v;
     if (rs.held) { nv = rg.lo + geom.clamp((u.mouse.x - tr.x - m) / run, 0.0, 1.0) * span; }
@@ -52,11 +51,9 @@ pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
     }
     var t: f32 = 0.0;
     if (span != 0.0) { t = geom.clamp((@v - rg.lo) / span, 0.0, 1.0); }
-    val x: f32 = tr.x + m + run * t;
-    paint.track(u, tr, (x - tr.x) / tr.w, rs);
+    paint.control(u, tr, rs);
+    val g: geom.Rect = paint.grab(u, tr, tr.x + m + run * t, paint.lit(u, rs));
     var buf: [32]u8;
     ui.label_center(u, text.number(?buf, (@v)::f64, rg.places), tr, u.theme.text);
-    val kn: geom.Rect = paint.knob(u, tr, x, rs);
-    if (lw > 0.0) { ui.label_in(u, s, geom.Rect{x: r.x, y: r.y, w: lw, h: r.h}, u.theme.text); }
     ret rs;
 }

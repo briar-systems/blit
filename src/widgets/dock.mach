@@ -484,12 +484,12 @@ test dock__two_panes_share_a_leaf_then_split_and_resize {
     if (!probe.open(?u, ?al)) { ret 1; }
     var a: Pane;
     var b: Pane;
-    frame(?u, 0.0, probe.at(70.0, 14.0), ?a, ?b);
-    frame(?u, 0.1, probe.at(70.0, 14.0), ?a, ?b);
+    frame(?u, 0.0, probe.at(30.0, 14.0), ?a, ?b);
+    frame(?u, 0.1, probe.at(30.0, 14.0), ?a, ?b);
     if (!a.open || b.open) { ret 2; }
     if (a.rect.w != probe.W) { ret 3; }
-    # tab A is two units of 28 wide, so tab B starts at 56. drag it onto the right zone of the leaf
-    frame(?u, 0.2, probe.press(70.0, 14.0), ?a, ?b);
+    # tab A is 22 wide, so tab B spans 22 to 44. drag it onto the right zone of the leaf
+    frame(?u, 0.2, probe.press(30.0, 14.0), ?a, ?b);
     frame(?u, 0.3, held(200.0, 14.0), ?a, ?b);
     frame(?u, 0.4, held(350.0, 150.0), ?a, ?b);
     frame(?u, 0.5, probe.release(350.0, 150.0), ?a, ?b);

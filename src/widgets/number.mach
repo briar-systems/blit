@@ -68,12 +68,10 @@ fun commit(k: *Kept, v: *f32, rg: slider.Range) bool {
 }
 
 pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
-    val lw: f32       = paint.column(u, label);
-    val box: geom.Rect   = geom.Rect{x: r.x + lw, y: r.y, w: geom.max(r.w - lw, 1.0), h: r.h};
+    val r:   geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val box: geom.Rect   = paint.labelled(u, r, label);
     var rs:  ui.Response = ui.interact(u, ui.id(u, label), box, ui.Sense{click: true, drag: true, key: true});
     val k:   *Kept       = ui.get[Kept](u, rs.id);
-    if (lw > 0.0) { ui.label_in(u, label, geom.Rect{x: r.x, y: r.y, w: lw, h: r.h}, u.theme.text); }
     if (k.typing) {
         var b: field.Buffer = field.Buffer{data: ?k.bytes[0], cap: 32, len: k.len};
         if (ui.key(u, io.KEY_ESCAPE)) {
@@ -124,8 +122,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
         }
     }
     if (k.typing) {
-        paint.fill(u, box, th.hover(?u.theme, u.theme.raised));
-        draw.stroke(?u.dl, box, geom.radii(u.theme.radius), u.theme.border_w, u.theme.primary);
+        paint.control(u, box, ui.Response{hovered: true});
         val pad: f32 = paint.margin(u);
         val lh:  f32 = ui.line_height(u);
         val tx:  f32 = box.x + pad;
@@ -135,7 +132,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
         if (k.edit.caret != k.edit.anchor) {
             val a: f32 = text.width_n(?u.text, f, u.scale, ?k.bytes[0], field.sel_lo(?k.edit));
             val z: f32 = text.width_n(?u.text, f, u.scale, ?k.bytes[0], field.sel_hi(?k.edit));
-            draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, color.fade(u.theme.primary, 0.4));
+            draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, th.chosen(?u.theme));
         }
         text.draw_line(?u.text, ?u.dl, f, ?k.bytes[0], k.len, tx, ty, u.theme.text);
         val cx:    f32       = text.width_n(?u.text, f, u.scale, ?k.bytes[0], k.edit.caret);

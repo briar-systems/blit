@@ -188,10 +188,7 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
     val room:    f32 = bar.h - thumb_h;
     if (br.held && room > 0.0) { e.scroll.y = e.scroll.y + br.drag.y * most / room; }
     e.scroll.y = geom.clamp(e.scroll.y, 0.0, most);
-    var face: color.Color = u.theme.raised;
-    if (rs.focused) { face = th.hover(?u.theme, face); }
-    paint.fill(u, r, face);
-    if (rs.focused) { draw.stroke(?u.dl, r, geom.radii(u.theme.radius), u.theme.border_w, u.theme.primary); }
+    paint.control(u, r, ui.Response{hovered: rs.hovered || rs.focused});
     if (most > 0.0) {
         val thumb: geom.Rect = geom.Rect{x: bar.x, y: bar.y + room * e.scroll.y / most, w: bw, h: thumb_h};
         draw.round(?u.dl, thumb, paint.corner(u, thumb), th.shade(?u.theme, u.theme.border, br.hovered, br.held));
@@ -209,7 +206,7 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
                 val a: f32 = x_of(u, b, l, lo);
                 var z: f32 = x_of(u, b, l, hi);
                 if (hi > l.end) { z = z + 4.0; }
-                draw.rect(?u.dl, geom.Rect{x: view.x + a, y: y, w: z - a, h: lh}, color.fade(u.theme.primary, 0.4));
+                draw.rect(?u.dl, geom.Rect{x: view.x + a, y: y, w: z - a, h: lh}, th.chosen(?u.theme));
             }
             text.draw_line(?u.text, ?u.dl, u.theme.font, ?b.data[l.start], l.end - l.start, view.x, y, u.theme.text);
         }

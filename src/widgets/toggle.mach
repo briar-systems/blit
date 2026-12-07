@@ -15,7 +15,7 @@ use blit.widgets.paint;
 
 pub fun toggle(u: *ui.Ui, s: str, v: *bool) ui.Response {
     val b:  f32         = u.theme.unit;
-    val w:  f32         = b * 2.0 + u.theme.gap + ui.text_width(u, s);
+    val w:  f32         = b * 2.0 + u.theme.gap + geom.ceil(ui.text_width(u, s));
     val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(b));
     var rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
     if (rs.clicked) {
@@ -25,8 +25,8 @@ pub fun toggle(u: *ui.Ui, s: str, v: *bool) ui.Response {
     val c:  geom.Rect = paint.cell(u, r);
     val tr: geom.Rect = geom.Rect{x: c.x, y: c.y, w: b * 2.0, h: b};
     val k:  f32       = anim.fade(u, rs.id, @v);
-    paint.track(u, tr, k, rs);
-    val kn: geom.Rect = paint.knob(u, tr, tr.x + b * 0.5 + b * k, rs);
+    paint.control(u, tr, rs);
+    val g: geom.Rect = paint.grab(u, tr, tr.x + b * 0.5 + b * k, color.mix(u.theme.muted, paint.lit(u, rs), k));
     ui.label_in(u, s, geom.Rect{x: tr.x + tr.w + u.theme.gap, y: r.y, w: r.w - tr.w - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;
 }

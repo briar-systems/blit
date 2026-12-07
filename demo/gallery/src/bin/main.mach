@@ -9,7 +9,6 @@ use std.runtime;
 use blit.core;
 use gallery.host;
 use gallery.app;
-use gallery.ttf;
 
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
@@ -21,10 +20,6 @@ fun main(argc: i64, argv: **u8) i64 {
     var u:  core.Ui;
     val ie: err[allo.Error] = core.init(?u, ?a);
     if (sel ie.err) { ret 3; }
-    var face: ttf.Face;
-    if (ttf.load(?face, ?a, "/usr/share/fonts/noto/NotoSans-Regular.ttf") || ttf.load(?face, ?a, "/usr/share/fonts/TTF/DejaVuSans.ttf")) {
-        core.text.set_face(?u.text, ttf.source(?face));
-    }
     var st: app.App;
     app.init(?st);
     for (host.running(?h)) {

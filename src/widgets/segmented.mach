@@ -13,29 +13,24 @@ use blit.widgets.paint;
 
 # n labels across the row, the chosen one in the accent; changed when the choice moves
 pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response {
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
-    var rs: ui.Response = ui.interact(u, ui.id(u, labels[0]), r, ui.Sense{});
-    paint.fill(u, r, u.theme.raised);
+    val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val r:   geom.Rect   = paint.labelled(u, row, nil);
+    var rs:  ui.Response = ui.interact(u, ui.id(u, labels[0]), r, ui.Sense{});
     if (n == 0) { ret rs; }
     ui.push_scope(u, rs.id);
-    val cw: f32   = r.w / n::f32;
-    var i:  usize = 0;
+    var i: usize = 0;
     for (i < n) {
-        val c:  geom.Rect   = geom.Rect{x: r.x + cw * i::f32, y: r.y, w: cw, h: r.h};
+        val x0: f32         = geom.round(r.x + r.w * i::f32 / n::f32);
+        val x1: f32         = geom.round(r.x + r.w * (i + 1)::f32 / n::f32);
+        val c:  geom.Rect   = geom.Rect{x: x0, y: r.y, w: x1 - x0, h: r.h};
         val cr: ui.Response = ui.interact(u, ui.id_int(u, i::u64), c, ui.Sense{click: true, key: true});
         if (cr.clicked && @choice != i) {
             @choice    = i;
             rs.changed = true;
         }
-        if (@choice == i) {
-            paint.accent(u, c, cr);
-            ui.label_center(u, labels[i], c, u.theme.on_primary);
-        }
-        or {
-            if (cr.hovered) { draw.round(?u.dl, c, paint.corner(u, c), th.hover(?u.theme, u.theme.raised)); }
-            ui.label_center(u, labels[i], c, u.theme.text);
-        }
-        if (i > 0 && @choice != i && @choice + 1 != i) { paint.rule(u, geom.Rect{x: c.x - 1.0, y: c.y + paint.space(u), w: 2.0, h: c.h - paint.space(u) * 2.0}); }
+        if (@choice == i) { paint.accent(u, c, cr); }
+        or { paint.control(u, c, cr); }
+        ui.label_center(u, labels[i], c, u.theme.text);
         i = i + 1;
     }
     ui.pop_id(u);

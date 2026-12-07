@@ -70,7 +70,7 @@ pub fun frame(u: *core.Ui, s: *App) {
     val r0: core.Response = w.radio(u, "square", ?s.shape, 0);
     val r1: core.Response = w.radio(u, "hex", ?s.shape, 1);
     core.layout.end(u);
-    val f: core.Response = w.field(u, "name", ?s.buf, "name this run");
+    val f: core.Response = w.field(u, "name", ?s.buf, "this run");
     val pr: core.Response = w.progress(u, s.rate, "loading");
     val sec: w.Section = w.begin_section(u, "about");
     if (sec.open) {

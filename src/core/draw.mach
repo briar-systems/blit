@@ -248,8 +248,14 @@ pub fun rect(l: *List, r: geom.Rect, c: color.Color) {
     var wu: f32;
     var wv: f32;
     atlas.white_uv(?wu, ?wv);
-    val k: f32 = l.scale;
-    quad_dev(l, r.x * k, r.y * k, (r.x + r.w) * k, (r.y + r.h) * k, wu, wv, wu, wv, ink(l, c));
+    # whole device pixels, so square edges are never blended across two pixels
+    val k:  f32 = l.scale;
+    val x0: f32 = geom.round(r.x * k);
+    val y0: f32 = geom.round(r.y * k);
+    val x1: f32 = geom.round((r.x + r.w) * k);
+    val y1: f32 = geom.round((r.y + r.h) * k);
+    if (x1 <= x0 || y1 <= y0) { ret; }
+    quad_dev(l, x0, y0, x1, y1, wu, wv, wu, wv, ink(l, c));
 }
 
 # a rect of an atlas page in device pixels, as glyphs are drawn
@@ -358,7 +364,7 @@ pub fun gradient(l: *List, r: geom.Rect, q: geom.Radii, a: geom.Vec2, c0: color.
     val k: f32 = l.scale;
     var br: tess.Brush = tess.linear(a.x * k, a.y * k, ink(l, c0), b.x * k, b.y * k, ink(l, c1), wu, wv);
     if (square(q)) {
-        record(l, tess.rect(?l.mesh, r.x * k, r.y * k, (r.x + r.w) * k, (r.y + r.h) * k, wu, wv, wu, wv, ?br));
+        record(l, tess.rect(?l.mesh, geom.round(r.x * k), geom.round(r.y * k), geom.round((r.x + r.w) * k), geom.round((r.y + r.h) * k), wu, wv, wu, wv, ?br));
         ret;
     }
     build_rounded(l, r, q);

@@ -27,11 +27,11 @@ pub fun begin_section(u: *ui.Ui, title: str) Section {
     val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true, key: true});
     if (rs.clicked) { k.open = !k.open; }
-    if (rs.hovered) { draw.round(?u.dl, r, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.surface)); }
+    paint.control(u, r, rs);
     val s: f32 = u.theme.unit;
     var d: paint.Dir = paint.Dir.right{};
     if (k.open) { d = paint.Dir.down{}; }
-    paint.chevron(u, geom.center(paint.cell(u, r)), paint.margin(u), d, u.theme.muted);
+    paint.chevron(u, geom.center(paint.cell(u, r)), paint.margin(u) * 2.0, d, u.theme.text);
     ui.label_in(u, title, geom.Rect{x: r.x + s, y: r.y, w: r.w - s, h: r.h}, u.theme.text);
     if (k.open) {
         val a: geom.Rect = layout.avail(u);

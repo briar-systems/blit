@@ -59,7 +59,7 @@ pub fun end_scroll(u: *ui.Ui, s: Scroll) {
     if (rs.held && room > 0.0) { k.off = k.off + rs.drag.y * most / room; }
     k.off = geom.clamp(k.off, 0.0, most);
     val thumb: geom.Rect = geom.Rect{x: bar.x, y: bar.y + room * k.off / most, w: bw, h: th_h};
-    draw.round(?u.dl, bar, paint.corner(u, bar), th.hover(?u.theme, u.theme.surface));
+    draw.rect(?u.dl, bar, u.theme.background);
     draw.round(?u.dl, thumb, paint.corner(u, thumb), th.shade(?u.theme, u.theme.border, rs.hovered, rs.held));
 }
 

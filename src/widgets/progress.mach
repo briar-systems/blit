@@ -10,8 +10,9 @@ use blit.core.ui;
 use blit.widgets.paint;
 
 pub fun progress(u: *ui.Ui, frac: f32, s: str) ui.Response {
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
-    val rs: ui.Response = ui.interact(u, ui.id(u, "#progress"), r, ui.Sense{});
+    val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val r:   geom.Rect   = paint.labelled(u, row, nil);
+    val rs:  ui.Response = ui.interact(u, ui.id(u, "#progress"), r, ui.Sense{});
     paint.track(u, r, frac, ui.Response{});
     if (s != nil && str_len(s) > 0) { ui.label_center(u, s, r, u.theme.text); }
     ret rs;
