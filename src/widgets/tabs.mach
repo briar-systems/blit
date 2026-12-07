@@ -1,0 +1,185 @@
+# a tab bar choosing one of the tabs declared between begin_tabs and end_tabs
+#
+# the caller keeps the selected index and the tabs' data, and the bar
+# reports what to change through its token: closed is the index whose close
+# mark was clicked and moved_from and moved_to a reorder by dragging a tab
+# onto another, each NONE when nothing happened. a tab is selected when
+# pressed. tabs wider together than the bar shrink to fit and cut their
+# labels with an ellipsis. a dragged tab carries a TabDrag of kind KIND, so a
+# dock can take tabs from its leaves' bars.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.dnd;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# no index, as closed and moved_from report when nothing happened
+pub val NONE: usize = 0xFFFFFFFFFFFFFFFF;
+
+# the drag kind tabs carry
+pub val KIND: str = "blit.tab";
+
+# the payload of a dragged tab: the bar's id and the tab's index in it
+pub rec TabDrag {
+    bar:   u64;
+    index: usize;
+}
+
+# an open tab bar
+# ---
+# id:         the bar's id
+# rect:       the bar
+# selected:   the caller's selected index
+# count:      tabs declared so far
+# closed:     the index closed this frame, or NONE
+# moved_from: the index dragged onto another this frame, or NONE
+# moved_to:   the index it was dropped on, or NONE
+# pen:        where the next tab starts
+# fit:        how much tabs shrink to fit
+# natural:    the tabs' natural widths so far
+pub rec Tabs {
+    id:         u64;
+    rect:       geom.Rect;
+    selected:   *usize;
+    count:      usize;
+    closed:     usize;
+    moved_from: usize;
+    moved_to:   usize;
+    pen:        f32;
+    fit:        f32;
+    natural:    f32;
+}
+
+rec Kept {
+    natural: f32;
+}
+
+# open a bar across the frame over the caller's selected index
+pub fun begin_tabs(u: *ui.Ui, key: str, selected: *usize) Tabs {
+    val id: u64       = ui.id(u, key);
+    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val k:  *Kept     = ui.get[Kept](u, id);
+    var fit: f32 = 1.0;
+    if (k.natural > r.w && k.natural > 0.0) { fit = r.w / k.natural; }
+    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
+    draw.rect(?u.dl, geom.Rect{x: r.x, y: r.y + r.h - u.theme.border_w, w: r.w, h: u.theme.border_w}, u.theme.border);
+    ui.push_scope(u, id);
+    ret Tabs{id: id, rect: r, selected: selected, count: 0, closed: NONE, moved_from: NONE, moved_to: NONE, pen: 0.0, fit: fit, natural: 0.0};
+}
+
+# one tab, selected when pressed, with a close mark when closable
+pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
+    val i:   usize = t.count;
+    val pad: f32   = u.theme.pad;
+    var cw:  f32   = 0.0;
+    if (closable) { cw = u.theme.row * 0.5; }
+    val nat: f32       = ui.text_width(u, label) + pad * 2.0 + cw;
+    val w:   f32       = nat * t.fit;
+    val r:   geom.Rect = geom.Rect{x: t.rect.x + t.pen, y: t.rect.y, w: w, h: t.rect.h};
+    t.pen     = t.pen + w;
+    t.natural = t.natural + nat;
+    t.count   = i + 1;
+    var rs: ui.Response = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true, drag: true, key: true});
+    var close: ui.Response;
+    val mark:  geom.Rect = geom.Rect{x: r.x + r.w - pad * 0.5 - cw, y: r.y + (r.h - cw) * 0.5, w: cw, h: cw};
+    if (closable) {
+        close = ui.interact(u, ui.id_int(u, rs.id), mark, ui.Sense{click: true});
+        if (close.clicked) { t.closed = i; }
+    }
+    if ((rs.pressed || rs.clicked) && !close.hovered && @t.selected != i) {
+        @t.selected = i;
+        rs.changed  = true;
+    }
+    var td: TabDrag = TabDrag{bar: t.id, index: i};
+    val flying: bool = dnd.source(u, rs, KIND, (?td)::ptr, $size_of(TabDrag), label);
+    val held:   *TabDrag = dnd.peek(u, KIND)::*TabDrag;
+    if (held != nil && held.bar == t.id && held.index != i) {
+        val d: dnd.Drop = dnd.target(u, r, KIND);
+        if (d.dropped) {
+            t.moved_from = held.index;
+            t.moved_to   = i;
+        }
+    }
+    val on: bool = @t.selected == i;
+    val q:  geom.Radii = geom.Radii{tl: u.theme.radius, tr: u.theme.radius, br: 0.0, bl: 0.0};
+    val face: geom.Rect = geom.Rect{x: r.x + 1.0, y: r.y + 2.0, w: geom.max(r.w - 2.0, 0.0), h: r.h - 2.0};
+    if (on) {
+        draw.round(?u.dl, face, q, u.theme.surface);
+        draw.rect(?u.dl, geom.Rect{x: face.x, y: face.y, w: face.w, h: 2.0}, u.theme.primary);
+    }
+    or (rs.hovered) { draw.round(?u.dl, face, q, th.hover(?u.theme, u.theme.background)); }
+    var c: color.Color = u.theme.muted;
+    if (on) { c = u.theme.text; }
+    ui.label_in(u, label, geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad * 2.0 - cw, 0.0), h: r.h}, c);
+    if (closable && (on || rs.hovered || close.hovered)) {
+        if (close.hovered) { draw.round(?u.dl, mark, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.surface)); }
+        paint.cross(u, geom.inset(mark, cw * 0.3), c);
+    }
+    ret rs;
+}
+
+pub fun end_tabs(u: *ui.Ui, t: *Tabs) {
+    ui.pop_id(u);
+    val k: *Kept = ui.get[Kept](u, t.id);
+    k.natural = t.natural;
+}
+
+#[testing]
+fun bar(u: *ui.Ui, pick: *usize, mf: *usize, mt: *usize, closed: *usize) {
+    var t: Tabs = begin_tabs(u, "bar", pick);
+    val a: ui.Response = tab(u, ?t, "alpha", false);
+    val b: ui.Response = tab(u, ?t, "beta", true);
+    val c: ui.Response = tab(u, ?t, "gamma", false);
+    end_tabs(u, ?t);
+    @mf   = t.moved_from;
+    @mt     = t.moved_to;
+    @closed = t.closed;
+}
+
+#[testing]
+fun step(u: *ui.Ui, t: f64, s: probe.Step, pick: *usize, mf: *usize, mt: *usize, closed: *usize) {
+    probe.begin(u, t, s);
+    bar(u, pick, mf, mt, closed);
+    val o: io.Output = ui.end(u);
+}
+
+test tabs__press_selects_and_drag_reports_a_move {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var pick:    usize = 0;
+    var mf:   usize = NONE;
+    var mt:     usize = NONE;
+    var closed: usize = NONE;
+    step(?u, 0.0, probe.at(5.0, 5.0), ?pick, ?mf, ?mt, ?closed);
+    # alpha is 5 chars at 16px plus 16 padding, 96 wide, so beta starts at 96
+    step(?u, 0.1, probe.at(110.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    step(?u, 0.2, probe.press(110.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    if (pick != 1) { ret 2; }
+    step(?u, 0.3, probe.release(110.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    var held: probe.Step = probe.press(110.0, 10.0);
+    step(?u, 0.4, held, ?pick, ?mf, ?mt, ?closed);
+    held = probe.at(60.0, 10.0);
+    held.down = io.BUTTON_LEFT;
+    step(?u, 0.5, held, ?pick, ?mf, ?mt, ?closed);
+    held = probe.at(20.0, 10.0);
+    held.down = io.BUTTON_LEFT;
+    step(?u, 0.6, held, ?pick, ?mf, ?mt, ?closed);
+    step(?u, 0.7, probe.release(20.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    if (mf != 1 || mt != 0) { ret 3; }
+    step(?u, 0.8, probe.at(20.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    if (mf != NONE) { ret 4; }
+}
