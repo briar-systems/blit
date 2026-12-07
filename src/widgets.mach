@@ -34,3 +34,4 @@ fwd blit.widgets.section.begin_section;
 fwd blit.widgets.section.end_section;
 fwd blit.widgets.number.number;
 fwd blit.widgets.textarea.textarea;
+fwd blit.widgets.plot;
