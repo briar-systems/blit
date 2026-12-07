@@ -46,7 +46,7 @@ pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) u
     paint.chevron(u, geom.Vec2{x: box.x + box.w - u.theme.pad - s * 0.5, y: box.y + box.h * 0.5}, s, paint.Dir.down{}, u.theme.muted);
     if (lw > 0.0) { ui.label_in(u, label, geom.Rect{x: r.x, y: r.y, w: lw, h: r.h}, u.theme.text); }
     ui.push_scope(u, rs.id);
-    val p: popup.Popup = popup.begin_popup(u, "list", box, ?k.open);
+    val p: popup.Popup = popup.begin(u, "list", box, ?k.open);
     if (p.open) {
         var i: usize = 0;
         for (i < n) {
@@ -62,7 +62,7 @@ pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) u
             i = i + 1;
         }
     }
-    popup.end_popup(u, p);
+    popup.end(u, p);
     ui.pop_id(u);
     if (c != @choice) {
         @choice    = c;

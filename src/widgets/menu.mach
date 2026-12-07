@@ -5,7 +5,7 @@
 # submenu opens it to the right. clicking an item closes the whole chain, as
 # does a press outside it or escape. a context menu opens at the pointer when
 # its widget takes a right press. draw a menu's items only while it is open,
-# and call end_menu either way.
+# and call end either way.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -129,7 +129,7 @@ pub fun end_bar(u: *ui.Ui, b: Bar) {
 fun opened(u: *ui.Ui, id: u64, anchor: geom.Rect, open: bool, po: *Open, kind: u8) Menu {
     ui.push_scope(u, id);
     var o: bool        = open;
-    val p: popup.Popup = popup.begin_popup(u, "menu", anchor, ?o);
+    val p: popup.Popup = popup.begin(u, "menu", anchor, ?o);
     if (open && !o) { po.child = 0; }
     if (!p.open) {
         ui.pop_id(u);
@@ -140,7 +140,7 @@ fun opened(u: *ui.Ui, id: u64, anchor: geom.Rect, open: bool, po: *Open, kind: u
 }
 
 # a menu under a bar header or a submenu inside another menu
-pub fun begin_menu(u: *ui.Ui, label: str) Menu {
+pub fun begin(u: *ui.Ui, label: str) Menu {
     val parent: *Level = top(u);
     val id:     u64    = ui.id(u, label);
     if (parent == nil) { ret Menu{id: id, open: false}; }
@@ -173,11 +173,11 @@ pub fun begin_menu(u: *ui.Ui, label: str) Menu {
     ret opened(u, id, geom.Rect{x: r.x + r.w + pad, y: r.y - pad, w: wk.w, h: 0.0}, open, po, DROP);
 }
 
-pub fun end_menu(u: *ui.Ui, m: Menu) {
+pub fun end(u: *ui.Ui, m: Menu) {
     if (!m.open) { ret; }
     val lv: Level = pop_level(u);
     ui.get[Width](u, m.id).w = lv.w;
-    popup.end_popup(u, m.popup);
+    popup.end(u, m.popup);
     ui.pop_id(u);
 }
 
@@ -226,13 +226,13 @@ pub fun separator(u: *ui.Ui) {
 #[testing]
 fun scene(u: *ui.Ui, item_at: *geom.Rect, clicked: *bool) bool {
     val b: Bar  = begin_bar(u);
-    val m: Menu = begin_menu(u, "File");
+    val m: Menu = begin(u, "File");
     if (m.open) {
         val rs: ui.Response = item(u, "Quit", "Ctrl+Q");
         @item_at = rs.rect;
         if (rs.clicked) { @clicked = true; }
     }
-    end_menu(u, m);
+    end(u, m);
     end_bar(u, b);
     ret m.open;
 }

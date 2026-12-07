@@ -1,4 +1,4 @@
-# a tab bar choosing one of the tabs declared between begin_tabs and end_tabs
+# a tab bar choosing one of the tabs declared between begin and end
 #
 # the caller keeps the selected index and the tabs' data, and the bar
 # reports what to change through its token: closed is the index whose close
@@ -68,7 +68,7 @@ rec Kept {
 }
 
 # open a bar across the frame over the caller's selected index
-pub fun begin_tabs(u: *ui.Ui, key: str, selected: *usize) Tabs {
+pub fun begin(u: *ui.Ui, key: str, selected: *usize) Tabs {
     val id: u64       = ui.id(u, key);
     val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
     val k:  *Kept     = ui.get[Kept](u, id);
@@ -131,7 +131,7 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
     ret rs;
 }
 
-pub fun end_tabs(u: *ui.Ui, t: *Tabs) {
+pub fun end(u: *ui.Ui, t: *Tabs) {
     ui.pop_id(u);
     val k: *Kept = ui.get[Kept](u, t.id);
     k.natural = t.natural;
@@ -139,11 +139,11 @@ pub fun end_tabs(u: *ui.Ui, t: *Tabs) {
 
 #[testing]
 fun bar(u: *ui.Ui, pick: *usize, mf: *usize, mt: *usize, closed: *usize) {
-    var t: Tabs = begin_tabs(u, "bar", pick);
+    var t: Tabs = begin(u, "bar", pick);
     val a: ui.Response = tab(u, ?t, "alpha", false);
     val b: ui.Response = tab(u, ?t, "beta", true);
     val c: ui.Response = tab(u, ?t, "gamma", false);
-    end_tabs(u, ?t);
+    end(u, ?t);
     @mf   = t.moved_from;
     @mt     = t.moved_to;
     @closed = t.closed;

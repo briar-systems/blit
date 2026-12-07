@@ -76,7 +76,7 @@ fun near(u: *ui.Ui, w: f32, h: f32) geom.Rect {
 }
 
 # open custom tooltip content for the widget rs once due, as a padded column
-pub fun begin_tooltip(u: *ui.Ui, rs: ui.Response) Tip {
+pub fun begin(u: *ui.Ui, rs: ui.Response) Tip {
     var t: Tip;
     t.id = bid.of(rs.id, "tip");
     if (!due(u, rs)) { ret t; }
@@ -93,7 +93,7 @@ pub fun begin_tooltip(u: *ui.Ui, rs: ui.Response) Tip {
     ret t;
 }
 
-pub fun end_tooltip(u: *ui.Ui, t: Tip) {
+pub fun end(u: *ui.Ui, t: Tip) {
     if (!t.open) { ret; }
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u);
@@ -105,7 +105,7 @@ pub fun end_tooltip(u: *ui.Ui, t: Tip) {
 }
 
 # show s beside the pointer once it rests on rs, returning whether it shows
-pub fun tooltip(u: *ui.Ui, rs: ui.Response, s: str) bool {
+pub fun show(u: *ui.Ui, rs: ui.Response, s: str) bool {
     if (!due(u, rs)) { ret false; }
     val n:   usize     = str_len(s);
     val k:   f32       = u.scale;
@@ -124,7 +124,7 @@ pub fun tooltip(u: *ui.Ui, rs: ui.Response, s: str) bool {
 fun scene(u: *ui.Ui) bool {
     val r:  geom.Rect   = layout.next(u, layout.px(60.0), layout.px(20.0));
     val rs: ui.Response = ui.interact(u, ui.id(u, "w"), r, ui.Sense{});
-    ret tooltip(u, rs, "hello");
+    ret show(u, rs, "hello");
 }
 
 test tooltip__shows_after_a_rest {

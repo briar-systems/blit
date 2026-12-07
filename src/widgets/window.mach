@@ -3,7 +3,7 @@
 # a window keeps its rect in the state store, seeded from Window.rect the
 # first time, and its title bar always stays reachable on screen. a close
 # button shows when the options carry an open flag, and clears it. draw the
-# content only while the window is open, and call end_window either way.
+# content only while the window is open, and call end either way.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -56,7 +56,7 @@ fun reachable(u: *ui.Ui, r: geom.Rect) geom.Rect {
 }
 
 # open a window titled title, its id and kept rect keyed by the title
-pub fun begin_window(u: *ui.Ui, title: str, w: Window) Win {
+pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     val id: u64 = ui.id(u, title);
     var win: Win;
     win.id = id;
@@ -101,7 +101,7 @@ pub fun begin_window(u: *ui.Ui, title: str, w: Window) Win {
     ret win;
 }
 
-pub fun end_window(u: *ui.Ui, win: Win) {
+pub fun end(u: *ui.Ui, win: Win) {
     if (!win.open) { ret; }
     val used: geom.Vec2 = layout.pop(u);
     draw.pop_clip(?u.dl);
@@ -123,8 +123,8 @@ pub fun end_window(u: *ui.Ui, win: Win) {
 
 #[testing]
 fun scene(u: *ui.Ui) geom.Rect {
-    val win: Win = begin_window(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}});
-    end_window(u, win);
+    val win: Win = begin(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}});
+    end(u, win);
     ret win.rect;
 }
 
@@ -168,8 +168,8 @@ test window__close_button_clears_open {
     var i: u64 = 0;
     for (i < 3) {
         probe.begin(?u, i::f64 * 0.1, steps[i]);
-        val win: Win = begin_window(?u, "Tools", opts);
-        end_window(?u, win);
+        val win: Win = begin(?u, "Tools", opts);
+        end(?u, win);
         val o: io.Output = ui.end(?u);
         i = i + 1;
     }

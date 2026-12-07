@@ -3,7 +3,7 @@
 # a popup opens under its anchor, or above it when there is no room below,
 # at least as wide as the anchor and sized to its content as last measured.
 # a press outside it or escape closes it by clearing the caller's open flag.
-# draw the content only while the popup is open, and call end_popup either way.
+# draw the content only while the popup is open, and call end either way.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -39,7 +39,7 @@ pub fun place(u: *ui.Ui, anchor: geom.Rect, w: f32, h: f32) geom.Rect {
 }
 
 # open a popup under anchor while @open holds
-pub fun begin_popup(u: *ui.Ui, key: str, anchor: geom.Rect, open: *bool) Popup {
+pub fun begin(u: *ui.Ui, key: str, anchor: geom.Rect, open: *bool) Popup {
     val id: u64 = ui.id(u, key);
     var p:  Popup;
     p.id = id;
@@ -63,7 +63,7 @@ pub fun begin_popup(u: *ui.Ui, key: str, anchor: geom.Rect, open: *bool) Popup {
     ret p;
 }
 
-pub fun end_popup(u: *ui.Ui, p: Popup) {
+pub fun end(u: *ui.Ui, p: Popup) {
     if (!p.open) { ret; }
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u);
@@ -76,12 +76,12 @@ pub fun end_popup(u: *ui.Ui, p: Popup) {
 
 #[testing]
 fun scene(u: *ui.Ui, open: *bool) Popup {
-    val p: Popup = begin_popup(u, "pop", geom.Rect{x: 10.0, y: 10.0, w: 80.0, h: 20.0}, open);
+    val p: Popup = begin(u, "pop", geom.Rect{x: 10.0, y: 10.0, w: 80.0, h: 20.0}, open);
     if (p.open) {
         val r: geom.Rect = layout.next(u, layout.fill(), layout.px(20.0));
         val rs: ui.Response = ui.interact(u, ui.id(u, "item"), r, ui.Sense{click: true});
     }
-    end_popup(u, p);
+    end(u, p);
     ret p;
 }
 

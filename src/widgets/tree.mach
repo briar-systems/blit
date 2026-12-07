@@ -44,7 +44,7 @@ fun kid(self: ptr, parent: u64, i: usize) Node {
 fun frame(u: *ui.Ui, t: f64, s: probe.Step, chosen: *u64) ui.Response {
     var src: Source = Source{self: nil, count: kids, child: kid};
     probe.begin(u, t, s);
-    val rs: ui.Response = tree(u, "t", ?src, chosen, layout.px(200.0));
+    val rs: ui.Response = view(u, "t", ?src, chosen, layout.px(200.0));
     val o:  io.Output   = ui.end(u);
     ret rs;
 }
@@ -203,7 +203,7 @@ fun draw_walk(w: *Walk, r: *rows.Rows, parent: u64, depth: usize) bool {
         if (w.row >= r.last) { ret false; }
         val c:  Node = w.src.child(w.src.self, parent, i);
         val op: bool = !c.leaf && is_open(w.u, w.tid, c.key);
-        if (w.row >= r.first && rows.next_row(w.u, r)) { draw_row(w, r, c, depth, op); }
+        if (w.row >= r.first && rows.next(w.u, r)) { draw_row(w, r, c, depth, op); }
         w.row = w.row + 1;
         if (op) {
             if (!draw_walk(w, r, c.key, depth + 1)) { ret false; }
@@ -214,7 +214,7 @@ fun draw_walk(w: *Walk, r: *rows.Rows, parent: u64, depth: usize) bool {
 }
 
 # the tree of src in a viewport h tall, the selection a node key in @selected, 0 for none
-pub fun tree(u: *ui.Ui, key: str, src: *Source, selected: *u64, h: ui.Size) ui.Response {
+pub fun view(u: *ui.Ui, key: str, src: *Source, selected: *u64, h: ui.Size) ui.Response {
     var w: Walk;
     w.u    = u;
     w.src  = src;
@@ -231,12 +231,12 @@ pub fun tree(u: *ui.Ui, key: str, src: *Source, selected: *u64, h: ui.Size) ui.R
     val known:  bool  = w.found;
     w.found = false;
     w.row   = 0;
-    var r: rows.Rows = rows.begin_rows(u, key, total, 0.0, h);
+    var r: rows.Rows = rows.begin(u, key, total, 0.0, h);
     w.out.id      = r.id;
     w.out.rect    = r.area;
     w.out.focused = r.focused;
     val done: bool = draw_walk(?w, ?r, 0, 0);
-    rows.end_rows(u, ?r);
+    rows.end(u, ?r);
     if (w.sel != sel_at && w.sel < total) {
         if (!w.found) {
             w.target = w.sel;

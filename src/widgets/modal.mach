@@ -3,7 +3,7 @@
 # the scrim claims the whole screen in the modal tier, so nothing under it is
 # hovered, pressed or scrolled while the dialog's own widgets work as usual.
 # escape or the close button clears the caller's open flag. draw the content
-# only while the modal is open, and call end_modal either way.
+# only while the modal is open, and call end either way.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -41,7 +41,7 @@ rec Kept {
 }
 
 # open a dialog titled title while @open holds
-pub fun begin_modal(u: *ui.Ui, title: str, open: *bool) Modal {
+pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
     val id: u64 = ui.id(u, title);
     var m:  Modal;
     m.id = id;
@@ -76,7 +76,7 @@ pub fun begin_modal(u: *ui.Ui, title: str, open: *bool) Modal {
     ret m;
 }
 
-pub fun end_modal(u: *ui.Ui, m: Modal) {
+pub fun end(u: *ui.Ui, m: Modal) {
     if (!m.open) { ret; }
     val used: geom.Vec2 = layout.pop(u);
     draw.pop_clip(?u.dl);
@@ -92,7 +92,7 @@ pub fun confirm(u: *ui.Ui, key: str, title: str, message: str, labels: *str, n: 
     ui.push_id(u, key);
     var open:   bool  = true;
     var chosen: usize = n;
-    val m:      Modal = begin_modal(u, title, ?open);
+    val m:      Modal = begin(u, title, ?open);
     if (m.open) {
         val p: ui.Response = label.paragraph(u, message);
         layout.row(u);
@@ -103,7 +103,7 @@ pub fun confirm(u: *ui.Ui, key: str, title: str, message: str, labels: *str, n: 
         }
         layout.end(u);
     }
-    end_modal(u, m);
+    end(u, m);
     if (!open && n > 0) { chosen = n - 1; }
     ui.pop_id(u);
     ret chosen;
@@ -113,9 +113,9 @@ pub fun confirm(u: *ui.Ui, key: str, title: str, message: str, labels: *str, n: 
 fun scene(u: *ui.Ui, open: *bool) bool {
     layout.put(u, geom.Rect{x: 0.0, y: 0.0, w: 60.0, h: 28.0});
     val clicked: bool  = button.button(u, "under").clicked;
-    val m:       Modal = begin_modal(u, "Dialog", open);
+    val m:       Modal = begin(u, "Dialog", open);
     if (m.open) { val l: ui.Response = label.label(u, "hello"); }
-    end_modal(u, m);
+    end(u, m);
     ret clicked;
 }
 

@@ -1,6 +1,6 @@
 # a dock space: panes arranged in a tree of splits, the panes of a leaf as tabs
 #
-# the panes are declared each frame between begin_dock and end_dock, and a
+# the panes are declared each frame between begin and end, and a
 # pane's open field says it is its leaf's shown tab so its content should be
 # drawn. the tree lives in the state store as one fixed record, so a dock
 # holds at most NODE_MAX nodes (8 leaves) and PANE_MAX panes, and a split
@@ -153,7 +153,7 @@ fun splitter(u: *ui.Ui, d: *Dock, t: *Tree, i: usize) {
 }
 
 # open a dock space filling the rest of the frame
-pub fun begin_dock(u: *ui.Ui, key: str) Dock {
+pub fun begin(u: *ui.Ui, key: str) Dock {
     var d: Dock;
     d.id   = ui.id(u, key);
     d.rect = layout.next(u, layout.fill(), layout.fill());
@@ -347,7 +347,7 @@ fun move(t: *Tree, s: usize, leaf: u8, z: usize) {
 }
 
 # draw each leaf's tabs, take tab drops on the leaves and close the dock space
-pub fun end_dock(u: *ui.Ui, d: *Dock) {
+pub fun end(u: *ui.Ui, d: *Dock) {
     val t:   *Tree = tree(u, d);
     val now: u32   = stamp(u);
     var i:   usize = 0;
@@ -428,14 +428,14 @@ fun leaf_tabs(u: *ui.Ui, d: *Dock, t: *Tree, n: usize, list: *[32]u8, len: usize
     val r: geom.Rect = d.rects[n];
     ui.push_id_int(u, n::u64);
     layout.put(u, geom.Rect{x: r.x, y: r.y, w: r.w, h: geom.min(u.theme.row, r.h)});
-    var tb: tabs.Tabs = tabs.begin_tabs(u, "tabs", ?pick);
+    var tb: tabs.Tabs = tabs.begin(u, "tabs", ?pick);
     @bar = tb.id;
     k = 0;
     for (k < len) {
         val rs: ui.Response = tabs.tab(u, ?tb, d.titles[list[0][k]], false);
         k = k + 1;
     }
-    tabs.end_tabs(u, ?tb);
+    tabs.end(u, ?tb);
     ui.pop_id(u);
     if (len == 0) { ret; }
     leaf.sel = t.panes[list[0][pick]].id;
@@ -462,12 +462,12 @@ fun leaf_tabs(u: *ui.Ui, d: *Dock, t: *Tree, n: usize, list: *[32]u8, len: usize
 #[testing]
 fun frame(u: *ui.Ui, at: f64, s: probe.Step, a: *Pane, b: *Pane) {
     probe.begin(u, at, s);
-    var d: Dock = begin_dock(u, "dock");
+    var d: Dock = begin(u, "dock");
     @a = begin_pane(u, ?d, "A");
     end_pane(u, ?d, @a);
     @b = begin_pane(u, ?d, "B");
     end_pane(u, ?d, @b);
-    end_dock(u, ?d);
+    end(u, ?d);
     val o: io.Output = ui.end(u);
 }
 

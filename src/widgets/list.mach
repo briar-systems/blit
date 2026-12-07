@@ -13,12 +13,12 @@ use allo: std.allocator;
 
 # n labels in a viewport h tall with one selected, changed when the selection moves
 pub fun list(u: *ui.Ui, key: str, items: *str, n: usize, selected: *usize, h: ui.Size) ui.Response {
-    var r:   rows.Rows   = rows.begin_rows(u, key, n, 0.0, h);
+    var r:   rows.Rows   = rows.begin(u, key, n, 0.0, h);
     var out: ui.Response;
     out.id      = r.id;
     out.rect    = r.area;
     out.focused = r.focused;
-    for (rows.next_row(u, ?r)) {
+    for (rows.next(u, ?r)) {
         val rs: ui.Response = rows.select(u, ?r, selected);
         out.changed = out.changed || rs.changed;
         out.clicked = out.clicked || rs.clicked;
@@ -26,7 +26,7 @@ pub fun list(u: *ui.Ui, key: str, items: *str, n: usize, selected: *usize, h: ui
         out.hovered = out.hovered || rs.hovered;
         ui.label_in(u, items[r.index], geom.inset(r.rect, u.theme.pad * 0.5), u.theme.text);
     }
-    rows.end_rows(u, ?r);
+    rows.end(u, ?r);
     ret out;
 }
 

@@ -38,14 +38,14 @@ fun frame(u: *ui.Ui, t: f64, s: probe.Step) Seen {
     cols[0] = Column{title: "name", width: 100.0, min: 40.0, sortable: true};
     cols[1] = Column{title: "size", width: 100.0, min: 40.0, sortable: false};
     probe.begin(u, t, s);
-    var tb:   Table = begin_table(u, "t", ?cols[0], 2, 1000, layout.px(200.0));
+    var tb:   Table = begin(u, "t", ?cols[0], 2, 1000, layout.px(200.0));
     var seen: Seen  = Seen{w0: tb.widths[0], sort: tb.sort, desc: tb.descending, rows: 0};
-    for (next_row(u, ?tb)) {
+    for (next(u, ?tb)) {
         val c0: geom.Rect   = cell(u, ?tb, 0);
         val l:  ui.Response = label.label(u, "x");
         seen.rows = seen.rows + 1;
     }
-    end_table(u, ?tb);
+    end(u, ?tb);
     val o: io.Output = ui.end(u);
     ret seen;
 }
@@ -178,7 +178,7 @@ fun header(u: *ui.Ui, t: *Table, k: *Kept) {
 }
 
 # open a table of n columns over a count of rows in a viewport h tall, header included
-pub fun begin_table(u: *ui.Ui, key: str, cols: *Column, n: usize, count: usize, h: ui.Size) Table {
+pub fun begin(u: *ui.Ui, key: str, cols: *Column, n: usize, count: usize, h: ui.Size) Table {
     var t: Table;
     t.id   = ui.id(u, key);
     t.cols = cols;
@@ -194,7 +194,7 @@ pub fun begin_table(u: *ui.Ui, key: str, cols: *Column, n: usize, count: usize, 
     t.descending = k.desc;
     if (k.sorted > 0) { t.sort = k.sorted - 1; }
     layout.put(u, area);
-    t.rows = rows.begin_rows(u, key, count, 0.0, h);
+    t.rows = rows.begin(u, key, count, 0.0, h);
     ret t;
 }
 
@@ -205,9 +205,9 @@ fun close_cell(u: *ui.Ui, t: *Table) {
 }
 
 # move to the next visible row, false when none remain
-pub fun next_row(u: *ui.Ui, t: *Table) bool {
+pub fun next(u: *ui.Ui, t: *Table) bool {
     close_cell(u, t);
-    ret rows.next_row(u, ?t.rows);
+    ret rows.next(u, ?t.rows);
 }
 
 # pin the layout to column c of the current row, clipped to it
@@ -229,7 +229,7 @@ pub fun cell(u: *ui.Ui, t: *Table, c: usize) geom.Rect {
     ret in;
 }
 
-pub fun end_table(u: *ui.Ui, t: *Table) {
+pub fun end(u: *ui.Ui, t: *Table) {
     close_cell(u, t);
-    rows.end_rows(u, ?t.rows);
+    rows.end(u, ?t.rows);
 }

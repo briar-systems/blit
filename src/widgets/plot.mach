@@ -1,9 +1,9 @@
 # plots: axes with marks drawn from series over the caller's own data
 #
 # a series reads its points through an accessor over the caller's data, so
-# any layout plots with no copy. begin_plot draws the axes, ticks and grid and
+# any layout plots with no copy. begin draws the axes, ticks and grid and
 # clips the marks to the data area. an axis whose lo equals its hi fits the
-# data the marks reported last frame, settling in one frame. end_plot shows
+# data the marks reported last frame, settling in one frame. end shows
 # the point nearest the pointer and a legend of the labelled series.
 
 use std.types.bool.bool;
@@ -156,8 +156,8 @@ pub fun to_screen(p: *Plot, v: geom.Vec2) geom.Vec2 {
     ret geom.Vec2{x: a.x + (v.x - p.x0) / (p.x1 - p.x0) * a.w, y: a.y + a.h - (v.y - p.y0) / (p.y1 - p.y0) * a.h};
 }
 
-# open a plot across the frame h tall, drawing its axes; marks follow, then end_plot
-pub fun begin_plot(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
+# open a plot across the frame h tall, drawing its axes; marks follow, then end
+pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
     var p: Plot;
     val r: geom.Rect = layout.next(u, layout.fill(), h);
     val k: *Kept     = ui.get[Kept](u, ui.id(u, key));
@@ -353,7 +353,7 @@ fun append(out: *[64]u8, at: usize, s: str) usize {
 }
 
 # close a plot, showing the nearest point and the legend
-pub fun end_plot(u: *ui.Ui, p: *Plot) ui.Response {
+pub fun end(u: *ui.Ui, p: *Plot) ui.Response {
     draw.pop_clip(?u.dl);
     val k: *Kept = ui.get[Kept](u, p.id);
     k.lo   = p.lo;
@@ -428,9 +428,9 @@ pub fun sparkline(u: *ui.Ui, xs: *f32, n: usize, h: f32) ui.Response {
 #[testing]
 fun frame(u: *ui.Ui, t: f64, xs: *f32) Plot {
     probe.begin(u, t, probe.at(1.0, 1.0));
-    var p: Plot = begin_plot(u, "p", layout.px(200.0), Axes{});
+    var p: Plot = begin(u, "p", layout.px(200.0), Axes{});
     line(u, ?p, f32s(xs, 3));
-    val rs: ui.Response = end_plot(u, ?p);
+    val rs: ui.Response = end(u, ?p);
     val o:  io.Output   = ui.end(u);
     ret p;
 }
@@ -465,13 +465,13 @@ test plot__every_mark_draws_with_legend_and_hover {
     var p: Plot;
     for (k < 3) {
         probe.begin(?u, k::f64 * 0.1, probe.at(200.0, 100.0));
-        p = begin_plot(?u, "all", layout.px(220.0), Axes{grid: true});
+        p = begin(?u, "all", layout.px(220.0), Axes{grid: true});
         var s: Series = f32s(?xs[0], 4);
         s.label = "one";
         area(?u, ?p, s);
         bars(?u, ?p, f32s(?xs[0], 4));
         scatter(?u, ?p, s);
-        val rs: ui.Response = end_plot(?u, ?p);
+        val rs: ui.Response = end(?u, ?p);
         val sp: ui.Response = sparkline(?u, ?xs[0], 4, 20.0);
         val o:  io.Output   = ui.end(?u);
         k = k + 1;

@@ -2,7 +2,7 @@
 #
 # a rows view is a viewport over count rows of one height that visits only
 # the rows inside it, so a million rows cost what the visible ones cost. the
-# offset is kept as f64 so rows far down stay exact. next_row pins each row's
+# offset is kept as f64 so rows far down stay exact. next pins each row's
 # rect in the layout, so a widget drawn after it lands in the row. select is
 # the shared single-selection model: it claims the row, highlights it, moves
 # the selection on click and, while the viewport holds the focus, on the
@@ -37,7 +37,7 @@ use allo: std.allocator;
 # last:    one past the last visible row
 # index:   the current row
 # off:     the scroll offset
-# started: whether next_row has run
+# started: whether next has run
 # focused: the viewport holds the keyboard focus
 # step:    rows the keys moved the selection by this frame
 # jump:    1 for home and 2 for end this frame, else 0
@@ -77,7 +77,7 @@ fun clamp64(v: f64, lo: f64, hi: f64) f64 {
 }
 
 # open a view of count rows row_h tall in a viewport h tall, row_h 0 for the theme's row
-pub fun begin_rows(u: *ui.Ui, key: str, count: usize, row_h: f32, h: ui.Size) Rows {
+pub fun begin(u: *ui.Ui, key: str, count: usize, row_h: f32, h: ui.Size) Rows {
     var r: Rows;
     r.id    = ui.id(u, key);
     r.count = count;
@@ -122,7 +122,7 @@ fun row_y(r: *Rows, i: usize) f32 {
 }
 
 # move to the next visible row, pinning its rect in the layout, false when none remain
-pub fun next_row(u: *ui.Ui, r: *Rows) bool {
+pub fun next(u: *ui.Ui, r: *Rows) bool {
     if (r.started) { r.index = r.index + 1; }
     r.started = true;
     if (r.index >= r.last) { ret false; }
@@ -178,7 +178,7 @@ pub fun select(u: *ui.Ui, r: *Rows, selected: *usize) ui.Response {
 }
 
 # close the view and draw its scroll bar
-pub fun end_rows(u: *ui.Ui, r: *Rows) {
+pub fun end(u: *ui.Ui, r: *Rows) {
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u);
     draw.pop_clip(?u.dl);
@@ -200,13 +200,13 @@ pub fun end_rows(u: *ui.Ui, r: *Rows) {
 
 #[testing]
 fun visit(u: *ui.Ui, first: *usize) usize {
-    var r: Rows  = begin_rows(u, "big", 1000000, 20.0, layout.px(100.0));
+    var r: Rows  = begin(u, "big", 1000000, 20.0, layout.px(100.0));
     var n: usize = 0;
-    for (next_row(u, ?r)) {
+    for (next(u, ?r)) {
         if (n == 0) { @first = r.index; }
         n = n + 1;
     }
-    end_rows(u, ?r);
+    end(u, ?r);
     ret n;
 }
 
