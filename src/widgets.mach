@@ -40,3 +40,7 @@ fwd blit.widgets.table;
 fwd blit.widgets.dnd;
 fwd blit.widgets.tabs;
 fwd blit.widgets.dock;
+fwd blit.widgets.number.number;
+fwd blit.widgets.textarea.textarea;
+fwd blit.widgets.plot;
+fwd blit.widgets.color;

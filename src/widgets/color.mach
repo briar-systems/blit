@@ -1,0 +1,157 @@
+# color helpers and widgets: hsv, hex text and a clickable swatch
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# hue, saturation and value, each in [0, 1]
+pub rec Hsv {
+    h: f32;
+    s: f32;
+    v: f32;
+}
+
+pub fun to_hsv(c: color.Color) Hsv {
+    val hi: f32 = geom.max(c.r, geom.max(c.g, c.b));
+    val lo: f32 = geom.min(c.r, geom.min(c.g, c.b));
+    val d:  f32 = hi - lo;
+    var h:  f32 = 0.0;
+    if (d > 0.0) {
+        if (hi == c.r) { h = (c.g - c.b) / d; }
+        or (hi == c.g) { h = 2.0 + (c.b - c.r) / d; }
+        or { h = 4.0 + (c.r - c.g) / d; }
+        h = h / 6.0;
+        if (h < 0.0) { h = h + 1.0; }
+    }
+    var s: f32 = 0.0;
+    if (hi > 0.0) { s = d / hi; }
+    ret Hsv{h: h, s: s, v: hi};
+}
+
+pub fun from_hsv(x: Hsv, a: f32) color.Color {
+    val h: f32 = (x.h - geom.floor(x.h)) * 6.0;
+    val i: f32 = geom.floor(h);
+    val f: f32 = h - i;
+    val p: f32 = x.v * (1.0 - x.s);
+    val q: f32 = x.v * (1.0 - x.s * f);
+    val t: f32 = x.v * (1.0 - x.s * (1.0 - f));
+    if (i < 1.0) { ret color.rgba(x.v, t, p, a); }
+    if (i < 2.0) { ret color.rgba(q, x.v, p, a); }
+    if (i < 3.0) { ret color.rgba(p, x.v, t, a); }
+    if (i < 4.0) { ret color.rgba(p, q, x.v, a); }
+    if (i < 5.0) { ret color.rgba(t, p, x.v, a); }
+    ret color.rgba(x.v, p, q, a);
+}
+
+val DIGITS: [16]u8 = "0123456789ABCDEF";
+
+fun byte(v: f32) u32 {
+    ret (geom.clamp(v, 0.0, 1.0) * 255.0 + 0.5)::u32;
+}
+
+# c as #RRGGBB, or #RRGGBBAA when alpha is true, written into out
+pub fun hex_text(c: color.Color, alpha: bool, out: *[16]u8) str {
+    var v: u32   = (byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b);
+    var n: usize = 6;
+    if (alpha) {
+        v = (v << 8) | byte(c.a);
+        n = 8;
+    }
+    out[0][0] = '#';
+    var i: usize = 0;
+    for (i < n) {
+        out[0][n - i] = DIGITS[(v & 0xF)::usize];
+        v             = v >> 4;
+        i             = i + 1;
+    }
+    out[0][n + 1] = 0;
+    ret ?out[0][0];
+}
+
+fun nibble(ch: u8) i32 {
+    if (ch >= '0' && ch <= '9') { ret (ch - '0')::i32; }
+    if (ch >= 'a' && ch <= 'f') { ret (ch - 'a')::i32 + 10; }
+    if (ch >= 'A' && ch <= 'F') { ret (ch - 'A')::i32 + 10; }
+    ret -1;
+}
+
+# the color of n bytes of RRGGBB or RRGGBBAA text, with or without a leading #
+pub fun parse_hex(s: str, n: usize) opt[color.Color] {
+    var i: usize = 0;
+    if (n > 0 && s[0] == '#') { i = 1; }
+    val m: usize = n - i;
+    if (m != 6 && m != 8) { ret opt[color.Color].none{}; }
+    var v: u32 = 0;
+    for (i < n) {
+        val d: i32 = nibble(s[i]);
+        if (d < 0) { ret opt[color.Color].none{}; }
+        v = (v << 4) | d::u32;
+        i = i + 1;
+    }
+    if (m == 6) { v = (v << 8) | 0xFF; }
+    ret opt[color.Color].some{color.hex(v)};
+}
+
+# a small chip of color c, a checker showing through its transparency
+pub fun swatch(u: *ui.Ui, key: str, c: color.Color) ui.Response {
+    val s:  f32         = u.theme.row * 0.8;
+    val r:  geom.Rect   = layout.next(u, layout.px(s), layout.px(u.theme.row));
+    val rs: ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, key: true});
+    val b:  geom.Rect   = geom.centered(r, s, s);
+    if (rs.hovered) { ui.set_cursor(u, io.Cursor.hand{}); }
+    if (c.a < 1.0) {
+        val hw: f32 = s * 0.5;
+        draw.rect(?u.dl, b, u.theme.raised);
+        draw.rect(?u.dl, geom.Rect{x: b.x, y: b.y, w: hw, h: hw}, u.theme.muted);
+        draw.rect(?u.dl, geom.Rect{x: b.x + hw, y: b.y + hw, w: hw, h: hw}, u.theme.muted);
+    }
+    draw.rect(?u.dl, b, c);
+    var edge: color.Color = u.theme.border;
+    if (rs.hovered) { edge = th.hover(?u.theme, u.theme.text); }
+    draw.stroke(?u.dl, b, geom.radii(0.0), u.theme.border_w, edge);
+    ret rs;
+}
+
+test hsv__round_trips_and_hex_parses {
+    val c: color.Color = color.rgba(0.2, 0.6, 0.4, 1.0);
+    val back: color.Color = from_hsv(to_hsv(c), 1.0);
+    if (geom.abs(back.r - c.r) > 0.001 || geom.abs(back.g - c.g) > 0.001 || geom.abs(back.b - c.b) > 0.001) { ret 1; }
+    if (to_hsv(color.rgb(1.0, 0.0, 0.0)).h != 0.0 || to_hsv(color.rgb(0.0, 0.0, 1.0)).h < 0.66) { ret 2; }
+    var buf: [16]u8;
+    val s:   str = hex_text(color.rgba(1.0, 0.5, 0.0, 1.0), false, ?buf);
+    if (buf[0] != '#' || buf[1] != 'F' || buf[3] != '8' || buf[6] != '0' || buf[7] != 0) { ret 3; }
+    val p: opt[color.Color] = parse_hex("#ff800080", 9);
+    if (sel p.none) { ret 4; }
+    if (p.some.r != 1.0 || p.some.a != 128.0 / 255.0) { ret 5; }
+    val bad: opt[color.Color] = parse_hex("12345", 5);
+    if (sel bad.some) { ret 6; }
+}
+
+test swatch__clicks {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    probe.begin(?u, 0.0, probe.at(5.0, 5.0));
+    val r0: ui.Response = swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    val o0: io.Output   = ui.end(?u);
+    probe.begin(?u, 0.1, probe.press(5.0, 5.0));
+    val r1: ui.Response = swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    val o1: io.Output   = ui.end(?u);
+    probe.begin(?u, 0.2, probe.release(5.0, 5.0));
+    val r2: ui.Response = swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    val o2: io.Output   = ui.end(?u);
+    if (!r2.clicked) { ret 2; }
+}

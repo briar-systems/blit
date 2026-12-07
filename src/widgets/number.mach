@@ -1,0 +1,185 @@
+# a number dragged across or typed, its label on the left
+#
+# dragging moves the value by the range's step per pixel, or a two-hundredth
+# of the range when it has none, a tenth as far while shift is held. the
+# arrows step it while it holds the focus. a double click or enter turns it
+# into a text entry, committed by enter or by losing the focus and cancelled
+# by escape.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use blit.core.text;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.field;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+use blit.widgets.slider;
+use std.memory;
+use std.text.parse;
+
+rec Kept {
+    typing: bool;
+    start:  f32;
+    acc:    f32;
+    len:    usize;
+    edit:   field.Edit;
+    bytes:  [32]u8;
+}
+
+fun per_pixel(rg: slider.Range) f32 {
+    if (rg.step > 0.0) { ret rg.step; }
+    ret (rg.hi - rg.lo) / 200.0;
+}
+
+fun begin_typing(u: *ui.Ui, k: *Kept, id: u64, v: f32, places: u8) {
+    var shown: [32]u8;
+    val s: str   = text.number(?shown, v::f64, places);
+    val n: usize = str_len(s);
+    memory.copy[u8](?k.bytes[0], s, n + 1);
+    k.len         = n;
+    k.typing      = true;
+    k.edit.anchor = 0;
+    k.edit.caret  = n;
+    k.edit.scroll = geom.Vec2{};
+    ui.focus(u, id);
+}
+
+fun commit(k: *Kept, v: *f32, rg: slider.Range) bool {
+    k.typing = false;
+    val r: res[f64, parse.ParseError] = parse.parse_f64_len(?k.bytes[0], k.len);
+    if (sel r.err) { ret false; }
+    val nv: f32 = slider.snap(rg, r.ok::f32);
+    if (nv == @v) { ret false; }
+    @v = nv;
+    ret true;
+}
+
+pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
+    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    var lw: f32       = 0.0;
+    if (str_len(label) > 0) { lw = ui.text_width(u, label) + u.theme.gap; }
+    val box: geom.Rect   = geom.Rect{x: r.x + lw, y: r.y, w: geom.max(r.w - lw, 1.0), h: r.h};
+    var rs:  ui.Response = ui.interact(u, ui.id(u, label), box, ui.Sense{click: true, drag: true, key: true});
+    val k:   *Kept       = ui.get[Kept](u, rs.id);
+    if (lw > 0.0) { ui.label_in(u, label, geom.Rect{x: r.x, y: r.y, w: lw, h: r.h}, u.theme.text); }
+    if (k.typing) {
+        var b: field.Buffer = field.Buffer{data: ?k.bytes[0], cap: 32, len: k.len};
+        if (ui.key(u, io.KEY_ESCAPE)) {
+            k.typing = false;
+            ui.unfocus(u);
+        }
+        or (!rs.focused) { rs.changed = commit(k, v, rg); }
+        or {
+            val ed: bool = field.keys(u, ?b, ?k.edit, false);
+            k.len = b.len;
+            if (rs.pressed) {
+                val at: usize = text.index_at(?u.text, u.theme.font, u.scale, ?k.bytes[0], k.len, u.mouse.x - box.x - u.theme.pad * 0.75);
+                k.edit.caret  = at;
+                k.edit.anchor = at;
+            }
+            if (ui.key(u, io.KEY_ENTER)) {
+                rs.changed = commit(k, v, rg);
+                rs.clicked = true;
+            }
+        }
+    }
+    or {
+        rs.clicked = false;
+        if (rs.double || (rs.focused && ui.key(u, io.KEY_ENTER))) { begin_typing(u, k, rs.id, @v, rg.places); }
+        or {
+            if (rs.pressed) {
+                k.start = @v;
+                k.acc   = 0.0;
+            }
+            var nv: f32 = @v;
+            if (rs.held && !rs.pressed && rs.drag.x != 0.0) {
+                var step: f32 = per_pixel(rg);
+                if ((u.in.mods & io.MOD_SHIFT) != 0) { step = step * 0.1; }
+                k.acc = k.acc + rs.drag.x * step;
+                nv    = k.start + k.acc;
+            }
+            if (rs.focused) {
+                var d: f32 = per_pixel(rg);
+                if (rg.step <= 0.0) { d = d * 2.0; }
+                if (ui.key(u, io.KEY_LEFT) || ui.key(u, io.KEY_DOWN)) { nv = nv - d; }
+                if (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_UP)) { nv = nv + d; }
+            }
+            nv = slider.snap(rg, nv);
+            if (nv != @v) {
+                @v         = nv;
+                rs.changed = true;
+            }
+        }
+    }
+    if (k.typing) {
+        paint.fill(u, box, th.hover(?u.theme, u.theme.raised));
+        draw.stroke(?u.dl, box, geom.radii(u.theme.radius), u.theme.border_w, u.theme.primary);
+        val pad: f32 = u.theme.pad * 0.75;
+        val lh:  f32 = ui.line_height(u);
+        val tx:  f32 = box.x + pad;
+        val ty:  f32 = box.y + (box.h - lh) * 0.5;
+        val f:   text.Font = u.theme.font;
+        draw.push_clip(?u.dl, geom.inset(box, 2.0));
+        if (k.edit.caret != k.edit.anchor) {
+            val a: f32 = text.width_n(?u.text, f, u.scale, ?k.bytes[0], field.sel_lo(?k.edit));
+            val z: f32 = text.width_n(?u.text, f, u.scale, ?k.bytes[0], field.sel_hi(?k.edit));
+            draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, color.fade(u.theme.primary, 0.4));
+        }
+        text.draw_line(?u.text, ?u.dl, f, ?k.bytes[0], k.len, tx, ty, u.theme.text);
+        val cx:    f32       = text.width_n(?u.text, f, u.scale, ?k.bytes[0], k.edit.caret);
+        val caret: geom.Rect = geom.Rect{x: tx + cx, y: ty, w: 1.0, h: lh};
+        draw.rect(?u.dl, caret, u.theme.text);
+        ui.set_caret(u, caret);
+        draw.pop_clip(?u.dl);
+        ret rs;
+    }
+    if (rs.hovered || rs.held) { ui.set_cursor(u, io.Cursor.resize_h{}); }
+    paint.control(u, box, rs);
+    var buf: [32]u8;
+    ui.label_center(u, text.number(?buf, (@v)::f64, rg.places), box, u.theme.text);
+    ret rs;
+}
+
+#[testing]
+fun frame(u: *ui.Ui, t: f64, s: probe.Step, v: *f32) ui.Response {
+    probe.begin(u, t, s);
+    val rs: ui.Response = number(u, "n", v, slider.Range{lo: 0.0, hi: 100.0, step: 1.0});
+    val o:  io.Output   = ui.end(u);
+    ret rs;
+}
+
+test number__drag_steps_and_double_click_types {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var v:  f32         = 10.0;
+    val r0: ui.Response = frame(?u, 0.0, probe.at(100.0, 10.0), ?v);
+    val x:  f32         = r0.rect.x + 20.0;
+    val y:  f32         = r0.rect.y + 5.0;
+    val r1: ui.Response = frame(?u, 0.1, probe.at(x, y), ?v);
+    val r2: ui.Response = frame(?u, 0.2, probe.press(x, y), ?v);
+    val r3: ui.Response = frame(?u, 0.3, probe.Step{x: x + 7.0, y: y, down: io.BUTTON_LEFT}, ?v);
+    if (!r3.changed || v != 17.0) { ret 2; }
+    val r4: ui.Response = frame(?u, 0.4, probe.release(x + 7.0, y), ?v);
+    val r5: ui.Response = frame(?u, 1.0, probe.press(x, y), ?v);
+    val r6: ui.Response = frame(?u, 1.05, probe.release(x, y), ?v);
+    val r7: ui.Response = frame(?u, 1.1, probe.press(x, y), ?v);
+    if (!ui.get[Kept](?u, r7.id).typing) { ret 3; }
+    var esc: [1]io.Key;
+    esc[0] = io.Key{code: io.KEY_ESCAPE, mods: 0};
+    val r8: ui.Response = frame(?u, 1.2, probe.Step{x: x, y: y, keys: ?esc[0], nkeys: 1}, ?v);
+    if (ui.get[Kept](?u, r8.id).typing || v != 17.0) { ret 4; }
+}
