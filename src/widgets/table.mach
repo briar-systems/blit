@@ -54,7 +54,7 @@ test table__edge_drag_resizes_and_title_click_cycles_sort {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    val y:  f32  = u.theme.row * 0.5;
+    val y:  f32  = u.theme.unit * 0.5;
     val s0: Seen = frame(?u, 0.0, probe.at(100.0, y));
     if (s0.w0 != 100.0 || s0.sort != 2 || s0.rows == 0 || s0.rows > 10) { ret 2; }
     val s1: Seen = frame(?u, 0.1, probe.press(100.0, y));
@@ -156,15 +156,15 @@ fun header(u: *ui.Ui, t: *Table, k: *Kept) {
                 }
             }
         }
-        var tw: f32 = cell.w - u.theme.pad;
+        var tw: f32 = cell.w - paint.margin(u) * 2.0;
         if (k.sorted == c + 1) {
-            val s: f32       = hr.h * 0.3;
+            val s: f32       = paint.margin(u);
             var d: paint.Dir = paint.Dir.up{};
             if (k.desc) { d = paint.Dir.down{}; }
-            paint.chevron(u, geom.Vec2{x: cell.x + cell.w - s - u.theme.pad * 0.5, y: hr.y + hr.h * 0.5}, s, d, u.theme.muted);
+            paint.chevron(u, geom.Vec2{x: cell.x + cell.w - s - paint.margin(u), y: hr.y + hr.h * 0.5}, s, d, u.theme.muted);
             tw = tw - s * 2.0;
         }
-        ui.label_in(u, col.title, geom.Rect{x: cell.x + u.theme.pad * 0.5, y: hr.y, w: geom.max(tw, 0.0), h: hr.h}, u.theme.text);
+        ui.label_in(u, col.title, geom.Rect{x: cell.x + paint.margin(u), y: hr.y, w: geom.max(tw, 0.0), h: hr.h}, u.theme.text);
         paint.rule(u, geom.Rect{x: cell.x + cell.w - 1.0, y: hr.y + 4.0, w: 2.0, h: hr.h - 8.0});
         val edge: geom.Rect   = geom.Rect{x: cell.x + cell.w - 3.0, y: hr.y, w: 6.0, h: hr.h};
         val er:   ui.Response = ui.interact(u, ui.id_int(u, (c * 2 + 1)::u64), edge, ui.Sense{drag: true});
@@ -187,7 +187,7 @@ pub fun begin(u: *ui.Ui, key: str, cols: *Column, n: usize, count: usize, h: ui.
     val k: *Kept = ui.get[Kept](u, t.id);
     if (!k.seeded || k.n != t.n) { seed(k, cols, t.n); }
     var area: geom.Rect = layout.next(u, layout.fill(), h);
-    t.header = geom.cut_top(?area, u.theme.row);
+    t.header = geom.cut_top(?area, u.theme.unit);
     header(u, ?t, k);
     t.widths     = ?k.w[0];
     t.sort       = t.n;
@@ -224,7 +224,7 @@ pub fun cell(u: *ui.Ui, t: *Table, c: usize) geom.Rect {
     val r: geom.Rect = geom.Rect{x: x, y: t.rows.rect.y, w: w, h: t.rows.rect.h};
     draw.push_clip(?u.dl, r);
     t.clipped = true;
-    val in: geom.Rect = geom.Rect{x: r.x + u.theme.pad * 0.5, y: r.y, w: geom.max(r.w - u.theme.pad, 0.0), h: r.h};
+    val in: geom.Rect = geom.Rect{x: r.x + paint.margin(u), y: r.y, w: geom.max(r.w - paint.margin(u) * 2.0, 0.0), h: r.h};
     layout.put(u, in);
     ret in;
 }

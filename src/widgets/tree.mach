@@ -54,7 +54,7 @@ test tree__chevron_opens_and_keys_move_selection {
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
     var chosen: u64 = 0;
-    val rh: f32 = u.theme.row;
+    val rh: f32 = u.theme.unit;
     val r0: ui.Response = frame(?u, 0.0, probe.at(rh * 0.5, rh * 0.5), ?chosen);
     val r1: ui.Response = frame(?u, 0.1, probe.press(rh * 0.5, rh * 0.5), ?chosen);
     val r2: ui.Response = frame(?u, 0.2, probe.release(rh * 0.5, rh * 0.5), ?chosen);
@@ -184,16 +184,16 @@ fun draw_row(w: *Walk, r: *rows.Rows, c: Node, depth: usize, op: bool) {
         w.found = true;
     }
     val rh:  f32       = r.row_h;
-    val x:   f32       = r.rect.x + depth::f32 * rh * 0.75;
+    val x:   f32       = r.rect.x + depth::f32 * rh;
     val box: geom.Rect = geom.Rect{x: x, y: r.rect.y, w: rh, h: rh};
     if (!c.leaf) {
         val cr: ui.Response = ui.interact(u, bid.of(rs.id, "chevron"), box, ui.Sense{click: true});
         if (cr.clicked || rs.double) { w.flip = c.key; }
         var d: paint.Dir = paint.Dir.right{};
         if (op) { d = paint.Dir.down{}; }
-        paint.chevron(u, geom.center(box), rh * 0.3, d, u.theme.muted);
+        paint.chevron(u, geom.center(box), paint.margin(u), d, paint.ink(u, w.sel == r.index));
     }
-    ui.label_in(u, c.label, geom.Rect{x: x + rh, y: r.rect.y, w: geom.max(r.rect.x + r.rect.w - x - rh, 0.0), h: rh}, u.theme.text);
+    ui.label_in(u, c.label, geom.Rect{x: x + rh, y: r.rect.y, w: geom.max(r.rect.x + r.rect.w - x - rh, 0.0), h: rh}, paint.ink(u, w.sel == r.index));
 }
 
 fun draw_walk(w: *Walk, r: *rows.Rows, parent: u64, depth: usize) bool {

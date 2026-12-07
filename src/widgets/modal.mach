@@ -53,7 +53,7 @@ pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
     val l:   layer.Layer = layer.begin(u, id, layer.Order.modal{}, u.screen);
     draw.rect(?u.dl, u.screen, color.fade(u.theme.shadow, 0.8));
     val k:   *Kept = ui.get[Kept](u, id);
-    val row: f32   = u.theme.row;
+    val row: f32   = u.theme.unit;
     val pad: f32   = u.theme.pad;
     val w:   f32   = geom.min(geom.max(geom.max(k.size.x, MIN_W), ui.text_width(u, title) + pad * 2.0 + row), u.screen.w);
     val r:   geom.Rect = geom.keep_inside(geom.centered(u.screen, w, k.size.y + row), u.screen);
@@ -63,7 +63,7 @@ pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
     ui.label_in(u, title, geom.Rect{x: head.x + pad, y: head.y, w: geom.max(head.w - pad * 2.0 - row, 0.0), h: row}, u.theme.text);
     val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
     val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
-    if (xs.hovered) { draw.round(?u.dl, geom.inset(xr, 4.0), geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay)); }
+    if (xs.hovered) { draw.round(?u.dl, paint.mark(u, xr), paint.corner(u, paint.mark(u, xr)), th.hover(?u.theme, u.theme.overlay)); }
     paint.cross(u, geom.inset(xr, row * 0.35), u.theme.muted);
     paint.rule(u, geom.Rect{x: r.x, y: r.y + row - 1.0, w: r.w, h: 2.0});
     if (xs.clicked) { @open = false; }

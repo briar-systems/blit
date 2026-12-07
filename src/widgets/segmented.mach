@@ -13,7 +13,7 @@ use blit.widgets.paint;
 
 # n labels across the row, the chosen one in the accent; changed when the choice moves
 pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response {
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     var rs: ui.Response = ui.interact(u, ui.id(u, labels[0]), r, ui.Sense{});
     paint.fill(u, r, u.theme.raised);
     if (n == 0) { ret rs; }
@@ -28,14 +28,14 @@ pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response
             rs.changed = true;
         }
         if (@choice == i) {
-            paint.accent(u, geom.inset(c, 2.0), cr);
+            paint.accent(u, c, cr);
             ui.label_center(u, labels[i], c, u.theme.on_primary);
         }
         or {
-            if (cr.hovered) { draw.round(?u.dl, geom.inset(c, 2.0), geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.raised)); }
+            if (cr.hovered) { draw.round(?u.dl, c, paint.corner(u, c), th.hover(?u.theme, u.theme.raised)); }
             ui.label_center(u, labels[i], c, u.theme.text);
         }
-        if (i > 0) { paint.rule(u, geom.Rect{x: c.x - 1.0, y: c.y + 6.0, w: 2.0, h: c.h - 12.0}); }
+        if (i > 0 && @choice != i && @choice + 1 != i) { paint.rule(u, geom.Rect{x: c.x - 1.0, y: c.y + paint.space(u), w: 2.0, h: c.h - paint.space(u) * 2.0}); }
         i = i + 1;
     }
     ui.pop_id(u);

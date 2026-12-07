@@ -5,6 +5,7 @@
 
 use std.types.bool.bool;
 use std.types.bool.false;
+use std.types.string.str;
 
 use blit.core.color;
 use blit.core.draw;
@@ -17,6 +18,66 @@ pub tag Dir: u8 {
     down;
     left;
     up;
+}
+
+# the size language every default widget follows
+#
+# a control is whole unit squares: a check box or radio is 1x1, a toggle is
+# 2x1, and a button, field, slider, progress bar or select is n wide by 1
+# tall. marks and knobs are a face inset by space, and text inside a face is
+# inset by margin. skinning changes colors, radius and the unit, never the
+# proportions.
+
+# the inset of a mark or knob inside its face, a sixth of the unit
+pub fun space(u: *ui.Ui) f32 {
+    ret u.theme.unit / 6.0;
+}
+
+# the inset of text inside a face, a third of the unit
+pub fun margin(u: *ui.Ui) f32 {
+    ret u.theme.unit / 3.0;
+}
+
+# w rounded up to whole units, so widths land on the unit grid
+pub fun units(u: *ui.Ui, w: f32) f32 {
+    val s: f32 = u.theme.unit;
+    if (s <= 0.0) { ret w; }
+    ret geom.ceil(w / s - 0.001) * s;
+}
+
+# the label column of a labelled control: the text and a gap, in whole units, 0 for none
+pub fun column(u: *ui.Ui, s: str) f32 {
+    if (s == nil || s[0] == 0) { ret 0.0; }
+    ret units(u, ui.text_width(u, s) + u.theme.gap);
+}
+
+# the unit square at the left of r, centred down it
+pub fun cell(u: *ui.Ui, r: geom.Rect) geom.Rect {
+    val s: f32 = u.theme.unit;
+    ret geom.Rect{x: r.x, y: r.y + (r.h - s) * 0.5, w: s, h: s};
+}
+
+# the mark inside a face: the face inset by space
+pub fun mark(u: *ui.Ui, r: geom.Rect) geom.Rect {
+    ret geom.inset(r, space(u));
+}
+
+# a track face with its first frac filled in the primary role
+pub fun track(u: *ui.Ui, r: geom.Rect, frac: f32, rs: ui.Response) {
+    control(u, r, rs);
+    val w: f32 = r.w * geom.clamp(frac, 0.0, 1.0);
+    if (w <= 0.0) { ret; }
+    val f: geom.Rect = geom.Rect{x: r.x, y: r.y, w: w, h: r.h};
+    draw.round(?u.dl, f, corner(u, f), th.shade(?u.theme, u.theme.primary, rs.hovered, rs.held));
+}
+
+# the knob of a track: a mark-sized square centred at x, kept inside r
+pub fun knob(u: *ui.Ui, r: geom.Rect, x: f32, rs: ui.Response) geom.Rect {
+    val m: f32       = space(u);
+    val s: f32       = geom.max(r.h - m * 2.0, 1.0);
+    val k: geom.Rect = geom.Rect{x: geom.clamp(x - s * 0.5, r.x + m, r.x + r.w - m - s), y: r.y + m, w: s, h: s};
+    draw.round(?u.dl, k, corner(u, k), th.shade(?u.theme, u.theme.text, rs.hovered, rs.held));
+    ret k;
 }
 
 # the theme's corner radius, capped at half the short side of r

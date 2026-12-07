@@ -51,7 +51,7 @@ fun reachable(u: *ui.Ui, r: geom.Rect) geom.Rect {
     var o: geom.Rect = r;
     val s: geom.Rect = u.screen;
     o.x = geom.clamp(o.x, s.x + 40.0 - o.w, s.x + s.w - 40.0);
-    o.y = geom.clamp(o.y, s.y, s.y + s.h - u.theme.row);
+    o.y = geom.clamp(o.y, s.y, s.y + s.h - u.theme.unit);
     ret o;
 }
 
@@ -68,7 +68,7 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     }
     k.r = reachable(u, k.r);
     val l:   layer.Layer = layer.begin(u, id, layer.Order.window{}, k.r);
-    val row: f32         = u.theme.row;
+    val row: f32         = u.theme.unit;
     ui.push_scope(u, id);
     var head: geom.Rect = geom.Rect{x: k.r.x, y: k.r.y, w: k.r.w, h: row};
     var xw:   f32       = 0.0;
@@ -82,11 +82,11 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     val r: geom.Rect = k.r;
     head = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
     paint.overlay(u, r);
-    ui.label_in(u, title, geom.Rect{x: head.x + u.theme.pad, y: head.y, w: geom.max(head.w - u.theme.pad * 2.0 - xw, 0.0), h: row}, u.theme.text);
+    ui.label_in(u, title, geom.Rect{x: head.x + paint.margin(u), y: head.y, w: geom.max(head.w - paint.margin(u) * 2.0 - xw, 0.0), h: row}, u.theme.text);
     if (w.open != nil) {
         val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
         val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
-        if (xs.hovered) { draw.round(?u.dl, geom.inset(xr, 4.0), geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay)); }
+        if (xs.hovered) { draw.round(?u.dl, paint.mark(u, xr), paint.corner(u, paint.mark(u, xr)), th.hover(?u.theme, u.theme.overlay)); }
         paint.cross(u, geom.inset(xr, row * 0.35), u.theme.muted);
         if (xs.clicked) { @w.open = false; }
     }

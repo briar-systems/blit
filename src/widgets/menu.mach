@@ -110,7 +110,7 @@ fun close_all(u: *ui.Ui) {
 # a bar across the frame holding menus side by side until end_bar
 pub fun begin_bar(u: *ui.Ui) Bar {
     val id: u64       = ui.id(u, "#menubar");
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     draw.rect(?u.dl, r, u.theme.surface);
     draw.rect(?u.dl, geom.Rect{x: r.x, y: r.y + r.h - u.theme.border_w, w: r.w, h: u.theme.border_w}, u.theme.border);
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
@@ -147,7 +147,7 @@ pub fun begin(u: *ui.Ui, label: str) Menu {
     val po: *Open  = ui.get[Open](u, parent.id);
     val wk: *Width = ui.get[Width](u, id);
     if (parent.kind == BAR) {
-        val r:  geom.Rect   = layout.next(u, layout.px(ui.text_width(u, label) + u.theme.pad * 2.0), layout.fill());
+        val r:  geom.Rect   = layout.next(u, layout.px(ui.text_width(u, label) + paint.margin(u) * 2.0), layout.fill());
         val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
         if (rs.pressed) {
             if (po.child == id) { po.child = 0; }
@@ -160,15 +160,15 @@ pub fun begin(u: *ui.Ui, label: str) Menu {
         ui.label_center(u, label, r, u.theme.text);
         ret opened(u, id, geom.Rect{x: r.x, y: r.y, w: geom.max(r.w, wk.w), h: r.h}, open, po, DROP);
     }
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
     if (rs.hovered) { po.child = id; }
     val open: bool = po.child == id;
     if (open || rs.hovered) { draw.round(?u.dl, r, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay)); }
-    val s: f32 = u.theme.row * 0.3;
-    ui.label_in(u, label, geom.Rect{x: r.x + u.theme.pad, y: r.y, w: geom.max(r.w - u.theme.pad * 2.0 - s, 0.0), h: r.h}, u.theme.text);
-    paint.chevron(u, geom.Vec2{x: r.x + r.w - u.theme.pad, y: r.y + r.h * 0.5}, s, paint.Dir.right{}, u.theme.muted);
-    parent.w = geom.max(parent.w, ui.text_width(u, label) + u.theme.pad * 3.0 + s * 2.0);
+    val s: f32 = paint.margin(u);
+    ui.label_in(u, label, geom.Rect{x: r.x + paint.margin(u), y: r.y, w: geom.max(r.w - paint.margin(u) * 2.0 - s, 0.0), h: r.h}, u.theme.text);
+    paint.chevron(u, geom.Vec2{x: r.x + r.w - paint.margin(u), y: r.y + r.h * 0.5}, s, paint.Dir.right{}, u.theme.muted);
+    parent.w = geom.max(parent.w, ui.text_width(u, label) + paint.margin(u) * 3.0 + s * 2.0);
     val pad: f32 = u.theme.pad * 0.5;
     ret opened(u, id, geom.Rect{x: r.x + r.w + pad, y: r.y - pad, w: wk.w, h: 0.0}, open, po, DROP);
 }
@@ -200,7 +200,7 @@ pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
 # an item in an open menu with an optional shortcut shown on the right, closing the chain when clicked
 pub fun item(u: *ui.Ui, label: str, shortcut: str) ui.Response {
     val lv: *Level      = top(u);
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true, key: true});
     if (rs.hovered) {
         draw.round(?u.dl, r, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay));
@@ -209,11 +209,11 @@ pub fun item(u: *ui.Ui, label: str, shortcut: str) ui.Response {
     var sw: f32 = 0.0;
     if (shortcut != nil && str_len(shortcut) > 0) {
         sw = ui.text_width(u, shortcut);
-        ui.label_in(u, shortcut, geom.Rect{x: r.x + r.w - u.theme.pad - sw, y: r.y, w: sw + 1.0, h: r.h}, u.theme.muted);
+        ui.label_in(u, shortcut, geom.Rect{x: r.x + r.w - paint.margin(u) - sw, y: r.y, w: sw + 1.0, h: r.h}, u.theme.muted);
         sw = sw + u.theme.gap * 3.0;
     }
-    ui.label_in(u, label, geom.Rect{x: r.x + u.theme.pad, y: r.y, w: geom.max(r.w - u.theme.pad * 2.0 - sw, 0.0), h: r.h}, u.theme.text);
-    if (lv != nil) { lv.w = geom.max(lv.w, ui.text_width(u, label) + u.theme.pad * 3.0 + sw); }
+    ui.label_in(u, label, geom.Rect{x: r.x + paint.margin(u), y: r.y, w: geom.max(r.w - paint.margin(u) * 2.0 - sw, 0.0), h: r.h}, u.theme.text);
+    if (lv != nil) { lv.w = geom.max(lv.w, ui.text_width(u, label) + paint.margin(u) * 3.0 + sw); }
     if (rs.clicked) { close_all(u); }
     ret rs;
 }

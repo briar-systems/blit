@@ -121,7 +121,7 @@ fun place(t: *Tree, n: u8, r: geom.Rect, out: *[15]geom.Rect) {
 }
 
 fun content(u: *ui.Ui, r: geom.Rect) geom.Rect {
-    val bar: f32 = geom.min(u.theme.row, r.h);
+    val bar: f32 = geom.min(u.theme.unit, r.h);
     ret geom.Rect{x: r.x, y: r.y + bar, w: r.w, h: r.h - bar};
 }
 
@@ -427,7 +427,7 @@ fun leaf_tabs(u: *ui.Ui, d: *Dock, t: *Tree, n: usize, list: *[32]u8, len: usize
     if (len > 0) { leaf.sel = t.panes[list[0][pick]].id; }
     val r: geom.Rect = d.rects[n];
     ui.push_id_int(u, n::u64);
-    layout.put(u, geom.Rect{x: r.x, y: r.y, w: r.w, h: geom.min(u.theme.row, r.h)});
+    layout.put(u, geom.Rect{x: r.x, y: r.y, w: r.w, h: geom.min(u.theme.unit, r.h)});
     var tb: tabs.Tabs = tabs.begin(u, "tabs", ?pick);
     @bar = tb.id;
     k = 0;
@@ -484,12 +484,12 @@ test dock__two_panes_share_a_leaf_then_split_and_resize {
     if (!probe.open(?u, ?al)) { ret 1; }
     var a: Pane;
     var b: Pane;
-    frame(?u, 0.0, probe.at(48.0, 14.0), ?a, ?b);
-    frame(?u, 0.1, probe.at(48.0, 14.0), ?a, ?b);
+    frame(?u, 0.0, probe.at(70.0, 14.0), ?a, ?b);
+    frame(?u, 0.1, probe.at(70.0, 14.0), ?a, ?b);
     if (!a.open || b.open) { ret 2; }
     if (a.rect.w != probe.W) { ret 3; }
-    # drag tab B onto the right zone of the leaf
-    frame(?u, 0.2, probe.press(48.0, 14.0), ?a, ?b);
+    # tab A is two units of 28 wide, so tab B starts at 56. drag it onto the right zone of the leaf
+    frame(?u, 0.2, probe.press(70.0, 14.0), ?a, ?b);
     frame(?u, 0.3, held(200.0, 14.0), ?a, ?b);
     frame(?u, 0.4, held(350.0, 150.0), ?a, ?b);
     frame(?u, 0.5, probe.release(350.0, 150.0), ?a, ?b);

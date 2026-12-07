@@ -68,9 +68,8 @@ fun commit(k: *Kept, v: *f32, rg: slider.Range) bool {
 }
 
 pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
-    var lw: f32       = 0.0;
-    if (str_len(label) > 0) { lw = ui.text_width(u, label) + u.theme.gap; }
+    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val lw: f32       = paint.column(u, label);
     val box: geom.Rect   = geom.Rect{x: r.x + lw, y: r.y, w: geom.max(r.w - lw, 1.0), h: r.h};
     var rs:  ui.Response = ui.interact(u, ui.id(u, label), box, ui.Sense{click: true, drag: true, key: true});
     val k:   *Kept       = ui.get[Kept](u, rs.id);
@@ -86,7 +85,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
             val ed: bool = field.keys(u, ?b, ?k.edit, false);
             k.len = b.len;
             if (rs.pressed) {
-                val at: usize = text.index_at(?u.text, u.theme.font, u.scale, ?k.bytes[0], k.len, u.mouse.x - box.x - u.theme.pad * 0.75);
+                val at: usize = text.index_at(?u.text, u.theme.font, u.scale, ?k.bytes[0], k.len, u.mouse.x - box.x - paint.margin(u));
                 k.edit.caret  = at;
                 k.edit.anchor = at;
             }
@@ -127,7 +126,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
     if (k.typing) {
         paint.fill(u, box, th.hover(?u.theme, u.theme.raised));
         draw.stroke(?u.dl, box, geom.radii(u.theme.radius), u.theme.border_w, u.theme.primary);
-        val pad: f32 = u.theme.pad * 0.75;
+        val pad: f32 = paint.margin(u);
         val lh:  f32 = ui.line_height(u);
         val tx:  f32 = box.x + pad;
         val ty:  f32 = box.y + (box.h - lh) * 0.5;

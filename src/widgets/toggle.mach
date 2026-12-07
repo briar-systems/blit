@@ -14,20 +14,19 @@ use blit.core.ui;
 use blit.widgets.paint;
 
 pub fun toggle(u: *ui.Ui, s: str, v: *bool) ui.Response {
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val b:  f32         = u.theme.unit;
+    val w:  f32         = b * 2.0 + u.theme.gap + ui.text_width(u, s);
+    val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(b));
     var rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
     if (rs.clicked) {
         @v         = !@v;
         rs.changed = true;
     }
-    val h:     f32       = u.theme.row * 0.6;
-    val w:     f32       = h * 1.8;
-    val track: geom.Rect = geom.Rect{x: r.x + r.w - w, y: r.y + (r.h - h) * 0.5, w: w, h: h};
-    val k:     f32       = anim.fade(u, rs.id, @v);
-    val c:     color.Color = color.mix(u.theme.raised, u.theme.primary, k);
-    draw.round(?u.dl, track, paint.corner(u, track), th.shade(?u.theme, c, rs.hovered, rs.held));
-    val knob: geom.Rect = geom.inset(geom.Rect{x: track.x + (w - h) * k, y: track.y, w: h, h: h}, 2.0);
-    draw.round(?u.dl, knob, paint.corner(u, knob), u.theme.text);
-    ui.label_in(u, s, geom.Rect{x: r.x, y: r.y, w: r.w - w - u.theme.gap, h: r.h}, u.theme.text);
+    val c:  geom.Rect = paint.cell(u, r);
+    val tr: geom.Rect = geom.Rect{x: c.x, y: c.y, w: b * 2.0, h: b};
+    val k:  f32       = anim.fade(u, rs.id, @v);
+    paint.track(u, tr, k, rs);
+    val kn: geom.Rect = paint.knob(u, tr, tr.x + b * 0.5 + b * k, rs);
+    ui.label_in(u, s, geom.Rect{x: tr.x + tr.w + u.theme.gap, y: r.y, w: r.w - tr.w - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;
 }

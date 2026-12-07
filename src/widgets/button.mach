@@ -13,12 +13,13 @@ use allo: std.allocator;
 
 # a button as wide as its label, clicked on release over it or by enter or space
 pub fun button(u: *ui.Ui, s: str) ui.Response {
-    val w:  f32         = ui.text_width(u, s) + u.theme.pad * 2.0;
-    val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(u.theme.row));
+    val m:  f32         = paint.margin(u);
+    val w:  f32         = paint.units(u, ui.text_width(u, s) + m * 2.0);
+    val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
     if (rs.hovered) { ui.set_cursor(u, io.Cursor.hand{}); }
     paint.control(u, r, rs);
-    ui.label_center(u, s, geom.inset(r, u.theme.pad * 0.5), u.theme.text);
+    ui.label_center(u, s, r, u.theme.text);
     ret rs;
 }
 
@@ -34,7 +35,7 @@ test button__clicks_on_release_over_it {
     probe.begin(?u, 0.0, probe.at(10.0, 10.0));
     val r0: ui.Response = row(?u);
     val o0: io.Output   = ui.end(?u);
-    if (r0.rect.w <= 0.0 || r0.rect.h != u.theme.row) { ret 2; }
+    if (r0.rect.w <= 0.0 || r0.rect.h != u.theme.unit) { ret 2; }
     probe.begin(?u, 0.1, probe.press(10.0, 10.0));
     val r1: ui.Response = row(?u);
     val o1: io.Output   = ui.end(?u);

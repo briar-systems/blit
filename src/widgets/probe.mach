@@ -53,7 +53,7 @@ pub fun metrics() th.Theme {
     t.radius = 4.0;
     t.pad    = 8.0;
     t.gap    = 6.0;
-    t.row    = 28.0;
+    t.unit   = 28.0;
     t.bar    = 8.0;
     t.motion = 0.12;
     ret t;

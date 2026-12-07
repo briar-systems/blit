@@ -4,26 +4,29 @@ use std.types.bool.bool;
 use std.types.bool.true;
 use std.types.string.str;
 
+use blit.core.draw;
 use blit.core.geom;
 use blit.core.layout;
+use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.paint;
 
 pub fun check(u: *ui.Ui, s: str, v: *bool) ui.Response {
-    val b:   f32         = u.theme.row * 0.65;
-    val w:   f32         = b + u.theme.gap + ui.text_width(u, s);
-    val r:   geom.Rect   = layout.next(u, layout.px(w), layout.px(u.theme.row));
-    var rs:  ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
+    val b:  f32         = u.theme.unit;
+    val w:  f32         = b + u.theme.gap + ui.text_width(u, s);
+    val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(b));
+    var rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
     if (rs.clicked) {
         @v         = !@v;
         rs.changed = true;
     }
-    val box: geom.Rect = geom.Rect{x: r.x, y: r.y + (r.h - b) * 0.5, w: b, h: b};
+    val box: geom.Rect = paint.cell(u, r);
+    paint.control(u, box, rs);
     if (@v) {
-        paint.accent(u, box, rs);
-        paint.check(u, geom.inset(box, b * 0.12), u.theme.on_primary);
+        val m: geom.Rect = paint.mark(u, box);
+        draw.round(?u.dl, m, paint.corner(u, m), th.shade(?u.theme, u.theme.primary, rs.hovered, rs.held));
+        paint.check(u, m, u.theme.on_primary);
     }
-    or { paint.control(u, box, rs); }
     ui.label_in(u, s, geom.Rect{x: box.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;
 }

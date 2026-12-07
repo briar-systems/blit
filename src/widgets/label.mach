@@ -11,7 +11,7 @@ use blit.core.ui;
 
 # one line of text, a control row tall so it lines up with controls beside it
 pub fun label(u: *ui.Ui, s: str) ui.Response {
-    val r: geom.Rect = layout.next(u, layout.px(ui.text_width(u, s)), layout.px(u.theme.row));
+    val r: geom.Rect = layout.next(u, layout.px(ui.text_width(u, s)), layout.px(u.theme.unit));
     ui.label_in(u, s, r, u.theme.text);
     ret ui.interact(u, ui.id(u, s), r, ui.Sense{});
 }

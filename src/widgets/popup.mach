@@ -57,7 +57,7 @@ pub fun begin(u: *ui.Ui, key: str, anchor: geom.Rect, open: *bool) Popup {
     p.layer = l;
     paint.overlay(u, r);
     draw.push_clip(?u.dl, r);
-    val pad: f32 = u.theme.pad * 0.5;
+    val pad: f32 = u.theme.pad;
     layout.push(u, geom.Rect{x: r.x + pad, y: r.y + pad, w: geom.max(r.w - pad * 2.0, 0.0), h: 100000.0}, ui.Axis.column{}, 2.0);
     ui.push_scope(u, id);
     ret p;
@@ -68,7 +68,7 @@ pub fun end(u: *ui.Ui, p: Popup) {
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u);
     draw.pop_clip(?u.dl);
-    val pad: f32   = u.theme.pad * 0.5;
+    val pad: f32   = u.theme.pad;
     val k:   *Kept = ui.get[Kept](u, p.id);
     k.size = geom.Vec2{x: used.x + pad * 2.0, y: used.y + pad * 2.0};
     layer.end(u, p.layer);

@@ -24,18 +24,18 @@ rec Kept {
 pub fun begin_section(u: *ui.Ui, title: str) Section {
     val id: u64       = ui.id(u, title);
     val k:  *Kept     = ui.get[Kept](u, id);
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true, key: true});
     if (rs.clicked) { k.open = !k.open; }
     if (rs.hovered) { draw.round(?u.dl, r, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.surface)); }
-    val s: f32 = u.theme.row * 0.35;
+    val s: f32 = u.theme.unit;
     var d: paint.Dir = paint.Dir.right{};
     if (k.open) { d = paint.Dir.down{}; }
-    paint.chevron(u, geom.Vec2{x: r.x + s, y: r.y + r.h * 0.5}, s, d, u.theme.muted);
-    ui.label_in(u, title, geom.Rect{x: r.x + s * 2.0 + u.theme.gap * 0.5, y: r.y, w: r.w - s * 2.0, h: r.h}, u.theme.text);
+    paint.chevron(u, geom.center(paint.cell(u, r)), paint.margin(u), d, u.theme.muted);
+    ui.label_in(u, title, geom.Rect{x: r.x + s, y: r.y, w: r.w - s, h: r.h}, u.theme.text);
     if (k.open) {
         val a: geom.Rect = layout.avail(u);
-        layout.push(u, geom.Rect{x: a.x + s * 2.0, y: a.y, w: geom.max(a.w - s * 2.0, 0.0), h: a.h}, ui.Axis.column{}, u.theme.gap);
+        layout.push(u, geom.Rect{x: a.x + s, y: a.y, w: geom.max(a.w - s, 0.0), h: a.h}, ui.Axis.column{}, u.theme.gap);
         ui.push_scope(u, id);
     }
     ret Section{id: id, open: k.open};

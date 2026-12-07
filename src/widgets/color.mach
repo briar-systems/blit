@@ -14,6 +14,7 @@ use blit.core.io;
 use blit.core.layout;
 use th: blit.core.theme;
 use blit.core.ui;
+use blit.widgets.paint;
 use blit.widgets.probe;
 use allo: std.allocator;
 
@@ -107,21 +108,18 @@ pub fun parse_hex(s: str, n: usize) opt[color.Color] {
 
 # a small chip of color c, a checker showing through its transparency
 pub fun swatch(u: *ui.Ui, key: str, c: color.Color) ui.Response {
-    val s:  f32         = u.theme.row * 0.8;
-    val r:  geom.Rect   = layout.next(u, layout.px(s), layout.px(u.theme.row));
+    val r:  geom.Rect   = layout.next(u, layout.px(u.theme.unit), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, key: true});
-    val b:  geom.Rect   = geom.centered(r, s, s);
     if (rs.hovered) { ui.set_cursor(u, io.Cursor.hand{}); }
+    paint.control(u, r, rs);
+    val b: geom.Rect = paint.mark(u, r);
     if (c.a < 1.0) {
-        val hw: f32 = s * 0.5;
+        val hw: f32 = b.w * 0.5;
         draw.rect(?u.dl, b, u.theme.raised);
         draw.rect(?u.dl, geom.Rect{x: b.x, y: b.y, w: hw, h: hw}, u.theme.muted);
         draw.rect(?u.dl, geom.Rect{x: b.x + hw, y: b.y + hw, w: hw, h: hw}, u.theme.muted);
     }
-    draw.rect(?u.dl, b, c);
-    var edge: color.Color = u.theme.border;
-    if (rs.hovered) { edge = th.hover(?u.theme, u.theme.text); }
-    draw.stroke(?u.dl, b, geom.radii(0.0), u.theme.border_w, edge);
+    draw.round(?u.dl, b, paint.corner(u, b), c);
     ret rs;
 }
 

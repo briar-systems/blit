@@ -33,7 +33,7 @@ use blit.core.text;
 # border_w:   outline width
 # pad:        padding inside containers
 # gap:        space between items
-# row:        height of one control
+# unit:       side of the unit square every control is sized in
 # bar:        thickness of scroll bars and slider tracks
 # motion:     seconds hover and open transitions take, 0 for none
 pub rec Theme {
@@ -58,7 +58,7 @@ pub rec Theme {
     border_w:   f32;
     pad:        f32;
     gap:        f32;
-    row:        f32;
+    unit:       f32;
     bar:        f32;
     motion:     f32;
 }
@@ -69,24 +69,24 @@ pub val DEFAULT: Theme = Theme{
     surface:    color.Color{r: 0.100, g: 0.100, b: 0.120, a: 1.0},
     raised:     color.Color{r: 0.250, g: 0.250, b: 0.300, a: 1.0},
     overlay:    color.Color{r: 0.120, g: 0.120, b: 0.145, a: 1.0},
-    primary:    color.Color{r: 0.550, g: 0.850, b: 0.550, a: 1.0},
+    primary:    color.Color{r: 1.000, g: 0.000, b: 1.000, a: 1.0},
     secondary:  color.Color{r: 0.960, g: 0.620, b: 0.300, a: 1.0},
     tertiary:   color.Color{r: 0.360, g: 0.620, b: 0.950, a: 1.0},
     text:       color.Color{r: 0.920, g: 0.920, b: 0.950, a: 1.0},
     muted:      color.Color{r: 0.600, g: 0.600, b: 0.660, a: 1.0},
-    on_primary: color.Color{r: 0.060, g: 0.100, b: 0.060, a: 1.0},
+    on_primary: color.Color{r: 0.000, g: 0.000, b: 0.000, a: 1.0},
     border:     color.Color{r: 0.200, g: 0.200, b: 0.250, a: 1.0},
     shadow:     color.Color{r: 0.000, g: 0.000, b: 0.000, a: 0.0},
     success:    color.Color{r: 0.470, g: 0.800, b: 0.500, a: 1.0},
     warning:    color.Color{r: 0.900, g: 0.800, b: 0.360, a: 1.0},
     danger:     color.Color{r: 0.910, g: 0.500, b: 0.420, a: 1.0},
-    font:       text.Font{face: 0, size: 13.0},
-    mono:       text.Font{face: 0, size: 13.0},
+    font:       text.Font{face: 0, size: 15.0},
+    mono:       text.Font{face: 0, size: 15.0},
     radius:     0.0,
     border_w:   1.0,
     pad:        4.0,
     gap:        4.0,
-    row:        20.0,
+    unit:       24.0,
     bar:        6.0,
     motion:     0.08
 };
@@ -101,13 +101,11 @@ pub fun light() Theme {
     t.surface    = color.Color{r: 0.976, g: 0.976, b: 0.980, a: 1.0};
     t.raised     = color.Color{r: 0.886, g: 0.890, b: 0.906, a: 1.0};
     t.overlay    = color.Color{r: 1.000, g: 1.000, b: 1.000, a: 1.0};
-    t.primary    = color.Color{r: 0.212, g: 0.420, b: 0.851, a: 1.0};
     t.secondary  = color.Color{r: 0.851, g: 0.471, b: 0.165, a: 1.0};
     t.tertiary   = color.Color{r: 0.180, g: 0.620, b: 0.420, a: 1.0};
     t.text       = color.Color{r: 0.106, g: 0.110, b: 0.122, a: 1.0};
     t.muted      = color.Color{r: 0.420, g: 0.431, b: 0.471, a: 1.0};
     t.border     = color.Color{r: 0.780, g: 0.784, b: 0.804, a: 1.0};
-    t.on_primary = color.Color{r: 1.000, g: 1.000, b: 1.000, a: 1.0};
     ret t;
 }
 

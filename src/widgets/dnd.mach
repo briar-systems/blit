@@ -106,7 +106,7 @@ fun preview(u: *ui.Ui, s: *Session) {
     draw.set_layer(?u.dl, TOP);
     draw.set_clip(?u.dl, u.screen);
     val pad: f32       = u.theme.pad * 0.5;
-    val r:   geom.Rect = geom.Rect{x: u.mouse.x + 12.0, y: u.mouse.y + 8.0, w: ui.text_width(u, p) + pad * 2.0, h: u.theme.row};
+    val r:   geom.Rect = geom.Rect{x: u.mouse.x + 12.0, y: u.mouse.y + 8.0, w: ui.text_width(u, p) + pad * 2.0, h: u.theme.unit};
     paint.overlay(u, r);
     ui.label_in(u, p, geom.inset(r, pad), u.theme.text);
     draw.set_layer(?u.dl, was);

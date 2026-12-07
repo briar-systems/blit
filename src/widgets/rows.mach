@@ -82,7 +82,7 @@ pub fun begin(u: *ui.Ui, key: str, count: usize, row_h: f32, h: ui.Size) Rows {
     r.id    = ui.id(u, key);
     r.count = count;
     r.row_h = row_h;
-    if (r.row_h <= 0.0) { r.row_h = u.theme.row; }
+    if (r.row_h <= 0.0) { r.row_h = u.theme.unit; }
     r.area = layout.next(u, layout.fill(), h);
     val rs: ui.Response = ui.interact(u, r.id, r.area, ui.Sense{key: true});
     r.focused = rs.focused;
@@ -171,7 +171,7 @@ pub fun select(u: *ui.Ui, r: *Rows, selected: *usize) ui.Response {
         rs.changed = true;
     }
     rs.changed = rs.changed || moved;
-    if (@selected == r.index) { draw.rect(?u.dl, r.rect, color.fade(u.theme.primary, 0.35)); }
+    if (@selected == r.index) { draw.rect(?u.dl, r.rect, u.theme.primary); }
     or (rs.hovered) { draw.rect(?u.dl, r.rect, th.hover(?u.theme, u.theme.surface)); }
     rs.focused = r.focused && @selected == r.index;
     ret rs;

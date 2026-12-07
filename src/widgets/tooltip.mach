@@ -87,7 +87,7 @@ pub fun begin(u: *ui.Ui, rs: ui.Response) Tip {
     t.layer = layer.begin(u, t.id, layer.Order.tooltip{}, r);
     paint.overlay(u, r);
     draw.push_clip(?u.dl, r);
-    val pad: f32 = u.theme.pad * 0.5;
+    val pad: f32 = u.theme.pad;
     layout.push(u, geom.Rect{x: r.x + pad, y: r.y + pad, w: WIDTH, h: 100000.0}, ui.Axis.column{}, u.theme.gap);
     ui.push_scope(u, t.id);
     ret t;
@@ -98,7 +98,7 @@ pub fun end(u: *ui.Ui, t: Tip) {
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u);
     draw.pop_clip(?u.dl);
-    val pad: f32   = u.theme.pad * 0.5;
+    val pad: f32   = u.theme.pad;
     val k:   *Kept = ui.get[Kept](u, t.id);
     k.size = geom.Vec2{x: used.x + pad * 2.0, y: used.y + pad * 2.0};
     layer.end(u, t.layer);
@@ -109,7 +109,7 @@ pub fun show(u: *ui.Ui, rs: ui.Response, s: str) bool {
     if (!due(u, rs)) { ret false; }
     val n:   usize     = str_len(s);
     val k:   f32       = u.scale;
-    val pad: f32       = u.theme.pad * 0.5;
+    val pad: f32       = u.theme.pad;
     val w:   f32       = geom.min(text.width_n(?u.text, u.theme.font, k, s, n), WIDTH);
     val h:   f32       = text.lines(?u.text, u.theme.font, k, s, n, w + 1.0)::f32 * ui.line_height(u);
     val r:   geom.Rect = near(u, w + pad * 2.0 + 1.0, h + pad * 2.0);

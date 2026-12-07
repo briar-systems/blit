@@ -238,12 +238,12 @@ pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, multiline: bool) bool {
 
 # a field across the frame; changed when its text changes and clicked when enter submits it
 pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
-    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     var rs: ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});
     val e:  *Edit       = ui.get[Edit](u, rs.id);
     val f:  text.Font   = u.theme.font;
     val k:  f32         = u.scale;
-    val pad: f32        = u.theme.pad * 0.75;
+    val pad: f32        = paint.margin(u);
     val box: geom.Rect  = geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad * 2.0, 1.0), h: r.h};
     clip(e, b);
     rs.clicked = false;

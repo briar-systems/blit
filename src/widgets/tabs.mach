@@ -70,7 +70,7 @@ rec Kept {
 # open a bar across the frame over the caller's selected index
 pub fun begin(u: *ui.Ui, key: str, selected: *usize) Tabs {
     val id: u64       = ui.id(u, key);
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val k:  *Kept     = ui.get[Kept](u, id);
     var fit: f32 = 1.0;
     if (k.natural > r.w && k.natural > 0.0) { fit = r.w / k.natural; }
@@ -83,10 +83,10 @@ pub fun begin(u: *ui.Ui, key: str, selected: *usize) Tabs {
 # one tab, selected when pressed, with a close mark when closable
 pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
     val i:   usize = t.count;
-    val pad: f32   = u.theme.pad;
+    val pad: f32   = paint.margin(u);
     var cw:  f32   = 0.0;
-    if (closable) { cw = u.theme.row * 0.5; }
-    val nat: f32       = ui.text_width(u, label) + pad * 2.0 + cw;
+    if (closable) { cw = u.theme.unit; }
+    val nat: f32       = paint.units(u, ui.text_width(u, label) + pad * 2.0) + cw;
     val w:   f32       = nat * t.fit;
     val r:   geom.Rect = geom.Rect{x: t.rect.x + t.pen, y: t.rect.y, w: w, h: t.rect.h};
     t.pen     = t.pen + w;
@@ -94,7 +94,7 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
     t.count   = i + 1;
     var rs: ui.Response = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true, drag: true, key: true});
     var close: ui.Response;
-    val mark:  geom.Rect = geom.Rect{x: r.x + r.w - pad * 0.5 - cw, y: r.y + (r.h - cw) * 0.5, w: cw, h: cw};
+    val mark:  geom.Rect = geom.Rect{x: r.x + r.w - cw, y: r.y + (r.h - cw) * 0.5, w: cw, h: cw};
     if (closable) {
         close = ui.interact(u, ui.id_int(u, rs.id), mark, ui.Sense{click: true});
         if (close.clicked) { t.closed = i; }
@@ -123,10 +123,11 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
     or (rs.hovered) { draw.round(?u.dl, face, q, th.hover(?u.theme, u.theme.background)); }
     var c: color.Color = u.theme.muted;
     if (on) { c = u.theme.text; }
-    ui.label_in(u, label, geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad * 2.0 - cw, 0.0), h: r.h}, c);
+    ui.label_in(u, label, geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad - cw, 0.0), h: r.h}, c);
     if (closable && (on || rs.hovered || close.hovered)) {
-        if (close.hovered) { draw.round(?u.dl, mark, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.surface)); }
-        paint.cross(u, geom.inset(mark, cw * 0.3), c);
+        val m: geom.Rect = paint.mark(u, mark);
+        if (close.hovered) { draw.round(?u.dl, m, paint.corner(u, m), th.hover(?u.theme, u.theme.surface)); }
+        paint.cross(u, geom.inset(m, paint.space(u)), c);
     }
     ret rs;
 }
@@ -165,12 +166,12 @@ test tabs__press_selects_and_drag_reports_a_move {
     var mt:     usize = NONE;
     var closed: usize = NONE;
     step(?u, 0.0, probe.at(5.0, 5.0), ?pick, ?mf, ?mt, ?closed);
-    # alpha is 5 chars at 16px plus 16 padding, 96 wide, so beta starts at 96
-    step(?u, 0.1, probe.at(110.0, 10.0), ?pick, ?mf, ?mt, ?closed);
-    step(?u, 0.2, probe.press(110.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    # alpha is 5 chars at 16px plus two margins, rounded up to 4 units of 28, so beta starts at 112
+    step(?u, 0.1, probe.at(130.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    step(?u, 0.2, probe.press(130.0, 10.0), ?pick, ?mf, ?mt, ?closed);
     if (pick != 1) { ret 2; }
-    step(?u, 0.3, probe.release(110.0, 10.0), ?pick, ?mf, ?mt, ?closed);
-    var held: probe.Step = probe.press(110.0, 10.0);
+    step(?u, 0.3, probe.release(130.0, 10.0), ?pick, ?mf, ?mt, ?closed);
+    var held: probe.Step = probe.press(130.0, 10.0);
     step(?u, 0.4, held, ?pick, ?mf, ?mt, ?closed);
     held = probe.at(60.0, 10.0);
     held.down = io.BUTTON_LEFT;
