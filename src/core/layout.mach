@@ -1,0 +1,172 @@
+# layout: where the next widget goes
+#
+# the ui keeps a stack of frames. a widget asks next for a rect of a size per
+# axis, its natural size as px or fill to take the rest, and the top frame
+# places it and moves its pen. row, column and grid open a frame inside the
+# current one over the space left and end advances the parent by what the
+# items used, so nested frames size to their content. put pins the next rect
+# and size overrides the next widget's own sizes.
+
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+
+use blit.core.geom;
+use blit.core.ui;
+use allo: std.allocator;
+use vec: std.collections.vector;
+
+fwd blit.core.ui.Size;
+fwd blit.core.ui.Axis;
+fwd blit.core.ui.Frame;
+
+pub fun px(v: f32) ui.Size {
+    ret ui.Size.px{v};
+}
+
+pub fun fill() ui.Size {
+    ret ui.Size.fill{};
+}
+
+fun top(u: *ui.Ui) *ui.Frame {
+    ret ?u.frames.data[u.frames.len - 1];
+}
+
+fun along(s: ui.Size, room: f32) f32 {
+    if (sel s.px) { ret geom.min(s.px, geom.max(room, 0.0)); }
+    ret geom.max(room, 0.0);
+}
+
+fun across(s: ui.Size, room: f32) f32 {
+    if (sel s.px) { ret geom.min(s.px, room); }
+    ret room;
+}
+
+# the rect for the next widget, w and h its own wants
+pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
+    val f: *ui.Frame = top(u);
+    if (f.pinned) {
+        f.pinned = false;
+        f.wanted = false;
+        ret f.put;
+    }
+    var ww: ui.Size = w;
+    var hh: ui.Size = h;
+    if (f.wanted) {
+        ww       = f.want_w;
+        hh       = f.want_h;
+        f.wanted = false;
+    }
+    var r: geom.Rect;
+    if (f.cols > 0) {
+        val n:  f32 = f.cols::f32;
+        val cw: f32 = geom.max((f.area.w - f.gap * (n - 1.0)) / n, 0.0);
+        r.x = f.area.x + f.col::f32 * (cw + f.gap);
+        r.y = f.area.y + f.pen.y;
+        r.w = across(ww, cw);
+        r.h = along(hh, f.area.h - f.pen.y);
+        if (sel hh.fill) { r.h = geom.max(f.line, 0.0); }
+        f.line = geom.max(f.line, r.h);
+        f.col  = f.col + 1;
+        f.used = geom.Vec2{x: f.area.w, y: geom.max(f.used.y, f.pen.y + f.line)};
+        if (f.col >= f.cols) {
+            f.col   = 0;
+            f.pen.y = f.pen.y + f.line + f.gap;
+            f.line  = 0.0;
+        }
+        ret r;
+    }
+    if (sel f.axis.row) {
+        r.x = f.area.x + f.pen.x;
+        r.y = f.area.y;
+        r.w = along(ww, f.area.w - f.pen.x);
+        r.h = across(hh, f.area.h);
+        f.used  = geom.Vec2{x: f.pen.x + r.w, y: geom.max(f.used.y, r.h)};
+        f.pen.x = f.pen.x + r.w + f.gap;
+        ret r;
+    }
+    r.x = f.area.x;
+    r.y = f.area.y + f.pen.y;
+    r.w = across(ww, f.area.w);
+    r.h = along(hh, f.area.h - f.pen.y);
+    f.used  = geom.Vec2{x: geom.max(f.used.x, r.w), y: f.pen.y + r.h};
+    f.pen.y = f.pen.y + r.h + f.gap;
+    ret r;
+}
+
+# pin the rect the next widget takes, outside the flow
+pub fun put(u: *ui.Ui, r: geom.Rect) {
+    val f: *ui.Frame = top(u);
+    f.put    = r;
+    f.pinned = true;
+}
+
+# override the next widget's own sizes
+pub fun size(u: *ui.Ui, w: ui.Size, h: ui.Size) {
+    val f: *ui.Frame = top(u);
+    f.want_w = w;
+    f.want_h = h;
+    f.wanted = true;
+}
+
+# the space left in the current frame
+pub fun avail(u: *ui.Ui) geom.Rect {
+    val f: *ui.Frame = top(u);
+    if (f.cols == 0 && sel f.axis.row) { ret geom.Rect{x: f.area.x + f.pen.x, y: f.area.y, w: geom.max(f.area.w - f.pen.x, 0.0), h: f.area.h}; }
+    ret geom.Rect{x: f.area.x, y: f.area.y + f.pen.y, w: f.area.w, h: geom.max(f.area.h - f.pen.y, 0.0)};
+}
+
+# leave d logical pixels of space along the current axis
+pub fun space(u: *ui.Ui, d: f32) {
+    val f: *ui.Frame = top(u);
+    if (f.cols == 0 && sel f.axis.row) { f.pen.x = f.pen.x + d; }
+    or { f.pen.y = f.pen.y + d; }
+}
+
+# open a frame over r, as a container does over its content box
+pub fun push(u: *ui.Ui, r: geom.Rect, axis: ui.Axis, gap: f32) {
+    val e: res[usize, allo.Error] = vec.push[ui.Frame](?u.frames, ui.frame_of(r, axis, gap, 0));
+    if (sel e.err) { u.store.oom = true; }
+}
+
+# close a frame opened by push, returning the extent its items used
+pub fun pop(u: *ui.Ui) geom.Vec2 {
+    if (u.frames.len <= 1) { ret geom.Vec2{}; }
+    u.frames.len = u.frames.len - 1;
+    ret u.frames.data[u.frames.len].used;
+}
+
+fun open(u: *ui.Ui, axis: ui.Axis, cols: u32) {
+    val r: geom.Rect = avail(u);
+    val e: res[usize, allo.Error] = vec.push[ui.Frame](?u.frames, ui.frame_of(r, axis, u.theme.gap, cols));
+    if (sel e.err) { u.store.oom = true; }
+}
+
+# place the items until end side by side
+pub fun row(u: *ui.Ui) {
+    open(u, ui.Axis.row{}, 0);
+}
+
+# place the items until end one under another
+pub fun column(u: *ui.Ui) {
+    open(u, ui.Axis.column{}, 0);
+}
+
+# place the items until end in cols equal columns, wrapping into rows
+pub fun grid(u: *ui.Ui, cols: u32) {
+    var n: u32 = cols;
+    if (n == 0) { n = 1; }
+    open(u, ui.Axis.column{}, n);
+}
+
+# close a row, column or grid and advance the parent past what it used
+pub fun end(u: *ui.Ui) {
+    val used: geom.Vec2 = pop(u);
+    val f:    *ui.Frame = top(u);
+    if (f.cols == 0 && sel f.axis.row) {
+        val r: geom.Rect = next(u, ui.Size.px{used.x}, ui.Size.px{used.y});
+        ret;
+    }
+    val r: geom.Rect = next(u, ui.Size.fill{}, ui.Size.px{used.y});
+}

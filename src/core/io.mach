@@ -1,0 +1,119 @@
+# the host contract: what a frame reads in and what it hands back
+#
+# the host fills an Input before each frame and acts on the Output after it.
+# pointer coordinates are device pixels, as the window reports them. button
+# presses and releases are accumulated between frames as well as the held
+# state, so a click shorter than a frame is never lost.
+
+use std.types.bool.bool;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.geom;
+
+pub val BUTTON_LEFT:   u8 = 1;
+pub val BUTTON_RIGHT:  u8 = 2;
+pub val BUTTON_MIDDLE: u8 = 4;
+
+pub val MOD_SHIFT: u8 = 1;
+pub val MOD_CTRL:  u8 = 2;
+pub val MOD_ALT:   u8 = 4;
+pub val MOD_SUPER: u8 = 8;
+
+# letters and digits are their ascii codes ('A'..'Z', '0'..'9'), the rest follow
+pub val KEY_SPACE:     u32 = ' ';
+pub val KEY_TAB:       u32 = 0x100;
+pub val KEY_ENTER:     u32 = 0x101;
+pub val KEY_ESCAPE:    u32 = 0x102;
+pub val KEY_BACKSPACE: u32 = 0x103;
+pub val KEY_DELETE:    u32 = 0x104;
+pub val KEY_LEFT:      u32 = 0x105;
+pub val KEY_RIGHT:     u32 = 0x106;
+pub val KEY_UP:        u32 = 0x107;
+pub val KEY_DOWN:      u32 = 0x108;
+pub val KEY_HOME:      u32 = 0x109;
+pub val KEY_END:       u32 = 0x10A;
+pub val KEY_PAGE_UP:   u32 = 0x10B;
+pub val KEY_PAGE_DOWN: u32 = 0x10C;
+
+# one key press or repeat this frame
+pub rec Key {
+    code: u32;
+    mods: u8;
+}
+
+# what the host gathered since the last frame
+# ---
+# time:     seconds on a monotonic clock
+# mouse:    pointer position in device pixels
+# present:  whether the pointer is over the window
+# down:     buttons held now
+# pressed:  buttons pressed since the last frame
+# released: buttons released since the last frame
+# wheel:    scroll since the last frame, in lines, positive down and right
+# mods:     modifiers held now
+# keys:     key presses and repeats since the last frame, nkeys of them
+# nkeys:    how many keys
+# text:     utf-8 text typed since the last frame, or nil
+# preedit:  the input method's uncommitted text, or nil
+# caret:    byte offset of the caret in preedit
+# paste:    clipboard text, given the frame after Output.paste asked for it
+pub rec Input {
+    time:     f64;
+    mouse:    geom.Vec2;
+    present:  bool;
+    down:     u8;
+    pressed:  u8;
+    released: u8;
+    wheel:    geom.Vec2;
+    mods:     u8;
+    keys:     *Key;
+    nkeys:    usize;
+    text:     str;
+    preedit:  str;
+    caret:    usize;
+    paste:    str;
+}
+
+# the pointer shape the host should show
+pub tag Cursor: u8 {
+    arrow;
+    text;
+    hand;
+    move;
+    resize_h;
+    resize_v;
+    resize_nwse;
+    resize_nesw;
+}
+
+# what the frame asks of the host
+# ---
+# cursor: pointer shape to show
+# copy:   text to put on the clipboard, or nil
+# paste:  wants the clipboard in the next Input.paste
+# ime:    text input is active, so the input method should run
+# caret:  where the input method's window belongs, in device pixels
+# wake:   time at which to run a frame even with no input, or 0
+# redraw: something is moving, so run the next frame without waiting
+pub rec Output {
+    cursor: Cursor;
+    copy:   str;
+    paste:  bool;
+    ime:    bool;
+    caret:  geom.Rect;
+    wake:   f64;
+    redraw: bool;
+}
+
+pub fun held(in: *Input, b: u8) bool {
+    ret (in.down & b) != 0;
+}
+
+pub fun pressed(in: *Input, b: u8) bool {
+    ret (in.pressed & b) != 0;
+}
+
+pub fun released(in: *Input, b: u8) bool {
+    ret (in.released & b) != 0;
+}

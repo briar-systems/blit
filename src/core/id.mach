@@ -1,0 +1,58 @@
+# widget ids: 64-bit hashes of keys under a parent scope, never zero
+
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use fnv: std.crypto.hash.fnv1a;
+
+# the scope every frame starts in
+pub val ROOT: u64 = fnv.FNV_OFFSET;
+
+fun finish(h: u64) u64 {
+    var x: u64 = h;
+    x = x ^ (x >> 33);
+    x = x * 0xff51afd7ed558ccd;
+    x = x ^ (x >> 33);
+    x = x * 0xc4ceb9fe1a85ec53;
+    x = x ^ (x >> 33);
+    if (x == 0) { ret 1; }
+    ret x;
+}
+
+# the id of the first n bytes of a key under a parent
+pub fun of_n(parent: u64, s: str, n: usize) u64 {
+    var x: u64   = parent;
+    var i: usize = 0;
+    for (i < n) {
+        x = fnv.step_u8(x, s[i]);
+        i = i + 1;
+    }
+    ret finish(x);
+}
+
+# the id of a string key under a parent
+pub fun of(parent: u64, s: str) u64 {
+    if (s == nil) { ret finish(parent); }
+    ret of_n(parent, s, str_len(s));
+}
+
+# the id of an integer key under a parent, for rows and other repeated items
+pub fun of_int(parent: u64, n: u64) u64 {
+    var x: u64 = parent;
+    var k: u64 = 0;
+    for (k < 8) {
+        x = fnv.step_u8(x, ((n >> (k * 8)) & 0xFF)::u8);
+        k = k + 1;
+    }
+    ret finish(x);
+}
+
+test of__scopes_and_keys_differ {
+    val a: u64 = of(ROOT, "ok");
+    val b: u64 = of(ROOT, "cancel");
+    val c: u64 = of(a, "ok");
+    if (a == b || a == c || a == 0) { ret 1; }
+    if (of(ROOT, "ok") != a) { ret 2; }
+    if (of_int(a, 1) == of_int(a, 2)) { ret 3; }
+}

@@ -1,0 +1,68 @@
+# straight-alpha colors with components in [0, 1]
+
+use std.types.bool.bool;
+
+pub rec Color {
+    r: f32;
+    g: f32;
+    b: f32;
+    a: f32;
+}
+
+pub fun rgba(r: f32, g: f32, b: f32, a: f32) Color {
+    ret Color{r: r, g: g, b: b, a: a};
+}
+
+pub fun rgb(r: f32, g: f32, b: f32) Color {
+    ret Color{r: r, g: g, b: b, a: 1.0};
+}
+
+# a color from 0xRRGGBBAA
+pub fun hex(v: u32) Color {
+    ret Color{
+        r: ((v >> 24) & 0xFF)::f32 / 255.0, g: ((v >> 16) & 0xFF)::f32 / 255.0,
+        b: ((v >> 8) & 0xFF)::f32 / 255.0, a: (v & 0xFF)::f32 / 255.0
+    };
+}
+
+# the color a fraction t of the way from a to b
+pub fun mix(a: Color, b: Color, t: f32) Color {
+    ret Color{r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t};
+}
+
+# c with its alpha scaled by k
+pub fun fade(c: Color, k: f32) Color {
+    ret Color{r: c.r, g: c.g, b: c.b, a: c.a * k};
+}
+
+# c with its alpha replaced
+pub fun with_alpha(c: Color, a: f32) Color {
+    ret Color{r: c.r, g: c.g, b: c.b, a: a};
+}
+
+# c with its color scaled by its alpha, as vertices carry it
+pub fun premultiply(c: Color) Color {
+    ret Color{r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a};
+}
+
+# relative luminance, for picking legible text over a fill
+pub fun luma(c: Color) f32 {
+    ret c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+}
+
+pub fun same(a: Color, b: Color) bool {
+    ret a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+test hex__splits_channels {
+    val c: Color = hex(0xFF800040);
+    if (c.r != 1.0 || c.b != 0.0) { ret 1; }
+    if (c.g != 128.0 / 255.0 || c.a != 64.0 / 255.0) { ret 2; }
+}
+
+test mix__ends_and_middle {
+    val a: Color = rgb(0.0, 0.0, 0.0);
+    val b: Color = rgb(1.0, 1.0, 1.0);
+    if (!same(mix(a, b, 0.0), a) || !same(mix(a, b, 1.0), b)) { ret 1; }
+    if (mix(a, b, 0.5).r != 0.5) { ret 2; }
+}

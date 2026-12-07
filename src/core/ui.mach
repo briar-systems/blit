@@ -1,0 +1,648 @@
+# the ui: one frame of input in, one draw list and output back
+#
+# a frame runs begin, the widgets, then end. widgets place themselves through
+# the layout frame stack (blit.core.layout), claim their rects through
+# interact, draw into dl and keep what must outlive a frame in the state
+# store under their id. input routes through the claims of the frame before:
+# the topmost claim under the pointer is hovered, whatever drew it, so paint
+# order and input order never disagree. everything here is in logical pixels.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.state;
+use blit.core.text;
+use th: blit.core.theme;
+use allo: std.allocator;
+use std.allocator.page;
+use std.memory;
+use vec: std.collections.vector;
+
+# seconds and logical pixels within which a second press makes a double click
+pub val DOUBLE_TIME: f64 = 0.3;
+pub val DOUBLE_DIST: f32 = 6.0;
+
+# what a claimed rect answers to: hover alone when all are false
+# ---
+# click: presses and clicks of the left button
+# drag:  holding the left button and moving after a press on it
+# key:   keyboard focus, as a tab stop, with enter and space as a click
+pub rec Sense {
+    click: bool;
+    drag:  bool;
+    key:   bool;
+}
+
+# what one claimed rect did this frame, the value every control returns
+# ---
+# id:        the claim's id
+# rect:      the claimed rect
+# hovered:   the pointer is over it and nothing above it
+# pressed:   the left button went down on it this frame
+# held:      the left button is held since a press on it
+# clicked:   released over it after a press on it, or activated by key
+# double:    the press this frame is the second of a double click
+# secondary: the right button went down on it this frame
+# changed:   the control changed its value, set by the control
+# focused:   it holds the keyboard focus
+# drag:      pointer motion this frame while held
+pub rec Response {
+    id:        u64;
+    rect:      geom.Rect;
+    hovered:   bool;
+    pressed:   bool;
+    held:      bool;
+    clicked:   bool;
+    double:    bool;
+    secondary: bool;
+    changed:   bool;
+    focused:   bool;
+    drag:      geom.Vec2;
+}
+
+# a size a widget asks the layout for along one axis
+pub tag Size: u8 {
+    px:   f32;
+    fill;
+}
+
+# the direction a layout frame places items in
+pub tag Axis: u8 {
+    column;
+    row;
+}
+
+# one level of layout: a content box and a pen moving through it
+# ---
+# area:  the content box
+# axis:  the direction items advance in
+# gap:   space between items
+# cols:  columns of a grid, 0 for a line of items
+# col:   the grid column the next item takes
+# pen:   offset of the next item from the box's top-left
+# line:  the extent across the axis of the grid row being filled
+# used:  the extent the items took, for a container that fits its content
+# put:   a rect pinned for the next item
+# pinned: whether put holds
+# want_w: a width overriding the next item's own
+# want_h: a height overriding the next item's own
+# wanted: whether want_w and want_h hold
+pub rec Frame {
+    area:   geom.Rect;
+    axis:   Axis;
+    gap:    f32;
+    cols:   u32;
+    col:    u32;
+    pen:    geom.Vec2;
+    line:   f32;
+    used:   geom.Vec2;
+    put:    geom.Rect;
+    pinned: bool;
+    want_w: Size;
+    want_h: Size;
+    wanted: bool;
+}
+
+# an open floating layer, restored by its end
+pub rec Open {
+    id:    u64;
+    key:   u64;
+    tier:  u64;
+    z:     u64;
+    clip:  geom.Rect;
+    layer: u64;
+    frame: usize;
+}
+
+# a rect claimed for input this frame, ordered by layer key then claim order
+pub rec Claim {
+    id:   u64;
+    rect: geom.Rect;
+    key:  u64;
+    ord:  u32;
+}
+
+pub rec Ui {
+    a:        *allo.Allocator;
+    in:       io.Input;
+    out:      io.Output;
+    dl:       draw.List;
+    text:     text.Text;
+    theme:    th.Theme;
+    store:    state.Store;
+    themes:   vec.Vector[th.Theme];
+    ids:      vec.Vector[u64];
+    frames:   vec.Vector[Frame];
+    layers:   vec.Vector[Open];
+    claims:   vec.Vector[Claim];
+    prior:    vec.Vector[Claim];
+    stops:    vec.Vector[u64];
+    before:   vec.Vector[u64];
+    copy:     vec.Vector[u8];
+    screen:   geom.Rect;
+    scale:    f32;
+    frame:    u64;
+    time:     f64;
+    dt:       f32;
+    mouse:    geom.Vec2;
+    last:     geom.Vec2;
+    wheel:    geom.Vec2;
+    hover:    u64;
+    over:     u64;
+    active:   u64;
+    focus:    u64;
+    seen:     bool;
+    ring:     bool;
+    pressed:  geom.Vec2;
+    clicked:  u64;
+    click_at: f64;
+    ordinal:  u32;
+    seq:      u32;
+    z_top:    u64;
+    disabled: u64;
+    faded:    f32;
+}
+
+# open a ui with the default theme over the built-in bitmap face
+pub fun init(ui: *Ui, a: *allo.Allocator) err[allo.Error] {
+    memory.zero[Ui](ui, 1);
+    ui.a     = a;
+    ui.theme = th.DEFAULT;
+    ui.scale = 1.0;
+    val et: err[allo.Error] = text.init(?ui.text, a);
+    if (sel et.err) { ret et; }
+    val ed: err[allo.Error] = draw.init(?ui.dl, a);
+    if (sel ed.err) { ret ed; }
+    state.init(?ui.store, a);
+    ui.themes = vec.init[th.Theme](a);
+    ui.ids    = vec.init[u64](a);
+    ui.frames = vec.init[Frame](a);
+    ui.layers = vec.init[Open](a);
+    ui.claims = vec.init[Claim](a);
+    ui.prior  = vec.init[Claim](a);
+    ui.stops  = vec.init[u64](a);
+    ui.before = vec.init[u64](a);
+    ui.copy   = vec.init[u8](a);
+    ret err[allo.Error].ok{};
+}
+
+fun keep(first: *err[allo.Error], e: err[allo.Error]) {
+    if (sel e.err && sel first.ok) { @first = e; }
+}
+
+pub fun free(ui: *Ui) err[allo.Error] {
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, draw.free(?ui.dl));
+    keep(?first, text.free(?ui.text));
+    keep(?first, state.free(?ui.store));
+    keep(?first, vec.dnit[th.Theme](?ui.themes));
+    keep(?first, vec.dnit[u64](?ui.ids));
+    keep(?first, vec.dnit[Frame](?ui.frames));
+    keep(?first, vec.dnit[Open](?ui.layers));
+    keep(?first, vec.dnit[Claim](?ui.claims));
+    keep(?first, vec.dnit[Claim](?ui.prior));
+    keep(?first, vec.dnit[u64](?ui.stops));
+    keep(?first, vec.dnit[u64](?ui.before));
+    keep(?first, vec.dnit[u8](?ui.copy));
+    ret first;
+}
+
+# set the interface scale, device pixels per logical pixel
+pub fun set_scale(ui: *Ui, s: f32) {
+    if (s > 0.0) { ui.scale = s; }
+}
+
+fun above(a: *Claim, key: u64, ord: u32) bool {
+    if (a.key != key) { ret a.key > key; }
+    ret a.ord > ord;
+}
+
+fun resolve(ui: *Ui) {
+    ui.hover = 0;
+    ui.over  = 0;
+    if (!ui.in.present) { ret; }
+    var best: usize = ui.prior.len;
+    var i:    usize = 0;
+    for (i < ui.prior.len) {
+        val c: *Claim = ?ui.prior.data[i];
+        if (geom.contains(c.rect, ui.mouse)) {
+            if (best == ui.prior.len || above(c, ui.prior.data[best].key, ui.prior.data[best].ord)) { best = i; }
+        }
+        i = i + 1;
+    }
+    if (best < ui.prior.len) {
+        ui.hover = ui.prior.data[best].id;
+        ui.over  = ui.prior.data[best].key;
+    }
+}
+
+fun tab(ui: *Ui) {
+    if (!key(ui, io.KEY_TAB)) { ret; }
+    val n: usize = ui.before.len;
+    if (n == 0) { ret; }
+    val back: bool  = (ui.in.mods & io.MOD_SHIFT) != 0;
+    var at:   usize = n;
+    var i:    usize = 0;
+    for (i < n) {
+        if (ui.before.data[i] == ui.focus) { at = i; }
+        i = i + 1;
+    }
+    if (at == n) {
+        if (back) { at = n - 1; }
+        or        { at = 0; }
+    }
+    or (back) { at = (at + n - 1) % n; }
+    or        { at = (at + 1) % n; }
+    ui.focus = ui.before.data[at];
+    ui.ring  = true;
+}
+
+fun swap_claims(ui: *Ui) {
+    val c: vec.Vector[Claim] = ui.claims;
+    ui.claims = ui.prior;
+    ui.prior  = c;
+    vec.clear[Claim](?ui.claims);
+    val s: vec.Vector[u64] = ui.stops;
+    ui.stops  = ui.before;
+    ui.before = s;
+    vec.clear[u64](?ui.stops);
+}
+
+fun push[T](ui: *Ui, v: *vec.Vector[T], x: T) {
+    val r: res[usize, allo.Error] = vec.push[T](v, x);
+    if (sel r.err) { ui.store.oom = true; }
+}
+
+# start a frame over a window w x h device pixels
+pub fun begin(ui: *Ui, in: io.Input, w: f32, h: f32) {
+    val then: f64 = ui.time;
+    ui.in   = in;
+    ui.time = in.time;
+    ui.dt   = 0.0;
+    if (ui.frame > 0 && in.time > then) { ui.dt = (in.time - then)::f32; }
+    ui.last   = ui.mouse;
+    ui.mouse  = geom.Vec2{x: in.mouse.x / ui.scale, y: in.mouse.y / ui.scale};
+    ui.wheel  = in.wheel;
+    ui.screen = geom.Rect{x: 0.0, y: 0.0, w: w / ui.scale, h: h / ui.scale};
+    ui.out    = io.Output{cursor: io.Cursor.arrow{}, copy: nil, paste: false, ime: false, caret: geom.Rect{}, wake: 0.0, redraw: false};
+    swap_claims(ui);
+    resolve(ui);
+    ui.ordinal  = 0;
+    ui.seq      = 0;
+    ui.disabled = 0;
+    ui.seen     = false;
+    vec.clear[u64](?ui.ids);
+    vec.clear[Frame](?ui.frames);
+    vec.clear[Open](?ui.layers);
+    vec.clear[th.Theme](?ui.themes);
+    push[u64](ui, ?ui.ids, bid.ROOT);
+    push[Frame](ui, ?ui.frames, frame_of(ui.screen, Axis.column{}, ui.theme.gap, 0));
+    draw.begin(?ui.dl, ui.screen, ui.scale);
+    text.begin_frame(?ui.text);
+    if ((ui.in.pressed & (io.BUTTON_LEFT | io.BUTTON_RIGHT)) != 0 && ui.hover != ui.focus) {
+        ui.focus = 0;
+        ui.ring  = false;
+    }
+    tab(ui);
+}
+
+fun draw_ring(ui: *Ui) {
+    if (ui.focus == 0 || !ui.ring) { ret; }
+    var i: usize = 0;
+    for (i < ui.claims.len) {
+        val c: *Claim = ?ui.claims.data[i];
+        if (c.id == ui.focus) {
+            draw.set_layer(?ui.dl, c.key);
+            draw.set_clip(?ui.dl, ui.screen);
+            draw.stroke(?ui.dl, geom.expand(c.rect, 2.0), geom.radii(ui.theme.radius + 2.0), 2.0, ui.theme.primary);
+            ret;
+        }
+        i = i + 1;
+    }
+}
+
+# finish the frame and hand back what it asks of the host
+pub fun end(ui: *Ui) io.Output {
+    draw_ring(ui);
+    if (!ui.seen) { ui.focus = 0; }
+    if ((ui.in.down & io.BUTTON_LEFT) == 0) { ui.active = 0; }
+    draw.finish(?ui.dl);
+    state.sweep(?ui.store);
+    ui.frame = ui.frame + 1;
+    ret ui.out;
+}
+
+# a fresh layout frame over a box
+pub fun frame_of(area: geom.Rect, axis: Axis, gap: f32, cols: u32) Frame {
+    var f: Frame;
+    f.area = area;
+    f.axis = axis;
+    f.gap  = gap;
+    f.cols = cols;
+    ret f;
+}
+
+# the layer key claims and draws carry now
+pub fun layer_key(ui: *Ui) u64 {
+    ret draw.layer(?ui.dl);
+}
+
+# claim a rect for an id and report what the pointer and keyboard did to it
+pub fun interact(ui: *Ui, id: u64, r: geom.Rect, s: Sense) Response {
+    var rs: Response;
+    rs.id   = id;
+    rs.rect = r;
+    val vis: geom.Rect = geom.intersect(r, draw.clip(?ui.dl));
+    push[Claim](ui, ?ui.claims, Claim{id: id, rect: vis, key: draw.layer(?ui.dl), ord: ui.ordinal});
+    ui.ordinal = ui.ordinal + 1;
+    if (s.key && ui.disabled == 0) { push[u64](ui, ?ui.stops, id); }
+    if (ui.disabled != 0) { ret rs; }
+    rs.hovered = ui.hover == id && geom.contains(vis, ui.mouse);
+    if (s.click || s.drag) {
+        if (rs.hovered && io.pressed(?ui.in, io.BUTTON_LEFT)) {
+            ui.active  = id;
+            rs.pressed = true;
+            val d: geom.Vec2 = geom.Vec2{x: ui.mouse.x - ui.pressed.x, y: ui.mouse.y - ui.pressed.y};
+            rs.double  = ui.clicked == id && ui.time - ui.click_at < DOUBLE_TIME && geom.abs(d.x) < DOUBLE_DIST && geom.abs(d.y) < DOUBLE_DIST;
+            ui.clicked  = id;
+            ui.click_at = ui.time;
+            if (rs.double) { ui.clicked = 0; }
+            ui.pressed = ui.mouse;
+            if (s.key) {
+                ui.focus = id;
+                ui.ring  = false;
+            }
+        }
+        if (ui.active == id) {
+            rs.held = io.held(?ui.in, io.BUTTON_LEFT);
+            rs.drag = geom.Vec2{x: ui.mouse.x - ui.last.x, y: ui.mouse.y - ui.last.y};
+            if (io.released(?ui.in, io.BUTTON_LEFT)) { rs.clicked = rs.hovered && s.click; }
+        }
+        rs.secondary = rs.hovered && io.pressed(?ui.in, io.BUTTON_RIGHT);
+    }
+    if (s.key && ui.focus == id) {
+        rs.focused = true;
+        ui.seen    = true;
+        if (s.click && (key(ui, io.KEY_ENTER) || key(ui, io.KEY_SPACE))) { rs.clicked = true; }
+    }
+    ret rs;
+}
+
+# take the keyboard focus for an id, as a field does when opened by code
+pub fun focus(ui: *Ui, id: u64) {
+    ui.focus = id;
+    ui.seen  = true;
+}
+
+# keep the keyboard focus on an id this frame without a claim of its own
+pub fun hold_focus(ui: *Ui, id: u64) {
+    if (ui.focus == id) { ui.seen = true; }
+}
+
+pub fun unfocus(ui: *Ui) {
+    ui.focus = 0;
+}
+
+pub fun focused(ui: *Ui, id: u64) bool {
+    ret ui.focus == id && id != 0;
+}
+
+# whether the pointer is over r within the clip with nothing above the current layer
+pub fun hovering(ui: *Ui, r: geom.Rect) bool {
+    if (!ui.in.present || ui.disabled != 0) { ret false; }
+    if (!geom.contains(geom.intersect(r, draw.clip(?ui.dl)), ui.mouse)) { ret false; }
+    ret ui.over <= draw.layer(?ui.dl);
+}
+
+# take the wheel motion if the pointer is over r, so the innermost scroller gets it
+pub fun take_wheel(ui: *Ui, r: geom.Rect) geom.Vec2 {
+    if ((ui.wheel.x == 0.0 && ui.wheel.y == 0.0) || !hovering(ui, r)) { ret geom.Vec2{}; }
+    val w: geom.Vec2 = ui.wheel;
+    ui.wheel = geom.Vec2{};
+    ret w;
+}
+
+# whether a key was pressed or repeated this frame, with any modifiers
+pub fun key(ui: *Ui, code: u32) bool {
+    var i: usize = 0;
+    for (i < ui.in.nkeys) {
+        if (ui.in.keys[i].code == code) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# whether a key was pressed this frame with exactly these modifiers
+pub fun chord(ui: *Ui, code: u32, mods: u8) bool {
+    var i: usize = 0;
+    for (i < ui.in.nkeys) {
+        if (ui.in.keys[i].code == code && ui.in.keys[i].mods == mods) { ret true; }
+        i = i + 1;
+    }
+    ret false;
+}
+
+# the id of a key under the current scope
+pub fun id(ui: *Ui, key: str) u64 {
+    ret bid.of(ui.ids.data[ui.ids.len - 1], key);
+}
+
+# the id of an integer key under the current scope
+pub fun id_int(ui: *Ui, n: u64) u64 {
+    ret bid.of_int(ui.ids.data[ui.ids.len - 1], n);
+}
+
+# scope the ids made until pop_id under a key, so repeated labels stay distinct
+pub fun push_id(ui: *Ui, key: str) {
+    push[u64](ui, ?ui.ids, id(ui, key));
+}
+
+pub fun push_id_int(ui: *Ui, n: u64) {
+    push[u64](ui, ?ui.ids, id_int(ui, n));
+}
+
+# scope ids under an id already made
+pub fun push_scope(ui: *Ui, sid: u64) {
+    push[u64](ui, ?ui.ids, sid);
+}
+
+pub fun pop_id(ui: *Ui) {
+    if (ui.ids.len > 1) { ui.ids.len = ui.ids.len - 1; }
+}
+
+# draw with t until pop_theme
+pub fun push_theme(ui: *Ui, t: th.Theme) {
+    push[th.Theme](ui, ?ui.themes, ui.theme);
+    ui.theme = t;
+}
+
+pub fun pop_theme(ui: *Ui) {
+    if (ui.themes.len == 0) { ret; }
+    ui.themes.len = ui.themes.len - 1;
+    ui.theme      = ui.themes.data[ui.themes.len];
+}
+
+# disable the widgets drawn until pop_disabled when on is true
+pub fun push_disabled(ui: *Ui, on: bool) {
+    val was: bool = ui.disabled != 0;
+    ui.disabled = (ui.disabled << 1) | on::u64;
+    if (on && !was) { ui.faded = draw.set_alpha(?ui.dl, ui.dl.alpha * 0.5); }
+}
+
+pub fun pop_disabled(ui: *Ui) {
+    val was: bool = ui.disabled != 0;
+    ui.disabled = ui.disabled >> 1;
+    if (was && ui.disabled == 0) { val a: f32 = draw.set_alpha(?ui.dl, ui.faded); }
+}
+
+pub fun disabled(ui: *Ui) bool {
+    ret ui.disabled != 0;
+}
+
+# the T an id keeps across frames (see blit.core.state)
+pub fun get[T](ui: *Ui, id: u64) *T {
+    ret state.get[T](?ui.store, id);
+}
+
+pub fun set_cursor(ui: *Ui, c: io.Cursor) {
+    ui.out.cursor = c;
+}
+
+# ask for another frame right away, as an animation does
+pub fun redraw(ui: *Ui) {
+    ui.out.redraw = true;
+}
+
+# ask for a frame at time t even with no input
+pub fun wake_at(ui: *Ui, t: f64) {
+    if (ui.out.wake == 0.0 || t < ui.out.wake) { ui.out.wake = t; }
+}
+
+# hand the host n bytes of text for the clipboard
+pub fun set_copy(ui: *Ui, s: str, n: usize) {
+    vec.clear[u8](?ui.copy);
+    val r: res[usize, allo.Error] = vec.ensure[u8](?ui.copy, n + 1);
+    if (sel r.err) { ret; }
+    memory.copy[u8](ui.copy.data, s, n);
+    ui.copy.data[n] = 0;
+    ui.copy.len     = n + 1;
+    ui.out.copy     = ui.copy.data;
+}
+
+# ask the host for the clipboard, delivered in the next frame's input
+pub fun request_paste(ui: *Ui) {
+    ui.out.paste = true;
+}
+
+# mark text input active with the caret at r, for the host's input method
+pub fun set_caret(ui: *Ui, r: geom.Rect) {
+    val k: f32 = ui.scale;
+    ui.out.ime   = true;
+    ui.out.caret = geom.Rect{x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k};
+}
+
+# the height of a line of body text
+pub fun line_height(ui: *Ui) f32 {
+    ret text.height(?ui.text, ui.theme.font, ui.scale);
+}
+
+# the width of body text
+pub fun text_width(ui: *Ui, s: str) f32 {
+    ret text.width(?ui.text, ui.theme.font, ui.scale, s);
+}
+
+# draw body text with its top-left at p
+pub fun label(ui: *Ui, s: str, p: geom.Vec2, c: color.Color) {
+    text.draw_text(?ui.text, ?ui.dl, ui.theme.font, s, p.x, p.y, c);
+}
+
+# draw one line of body text left in r, centred vertically, cut to fit with an ellipsis
+pub fun label_in(ui: *Ui, s: str, r: geom.Rect, c: color.Color) {
+    val y: f32 = r.y + (r.h - line_height(ui)) * 0.5;
+    text.draw_fit(?ui.text, ?ui.dl, ui.theme.font, s, r.x, y, r.w, c);
+}
+
+# draw one line of body text centred in r
+pub fun label_center(ui: *Ui, s: str, r: geom.Rect, c: color.Color) {
+    val w: f32 = geom.min(text_width(ui, s), r.w);
+    label_in(ui, s, geom.Rect{x: r.x + (r.w - w) * 0.5, y: r.y, w: w + 1.0, h: r.h}, c);
+}
+
+#[testing]
+fun click_input(t: f64, x: f32, y: f32, pressed: u8, released: u8, down: u8) io.Input {
+    var in: io.Input;
+    in.time     = t;
+    in.mouse    = geom.Vec2{x: x, y: y};
+    in.present  = true;
+    in.pressed  = pressed;
+    in.released = released;
+    in.down     = down;
+    ret in;
+}
+
+test interact__hover_routes_through_the_prior_frame {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+    val r:  geom.Rect = geom.rect(10.0, 10.0, 50.0, 20.0);
+    val bt: Sense     = Sense{click: true};
+    begin(?ui, click_input(0.0, 20.0, 20.0, 0, 0, 0), 200.0, 200.0);
+    val r0: Response = interact(?ui, 7, r, bt);
+    val o0: io.Output = end(?ui);
+    if (r0.hovered) { ret 2; }
+    begin(?ui, click_input(0.1, 20.0, 20.0, 1, 0, 1), 200.0, 200.0);
+    val r1: Response = interact(?ui, 7, r, bt);
+    val o1: io.Output = end(?ui);
+    if (!r1.hovered || !r1.pressed || !r1.held || r1.clicked) { ret 3; }
+    begin(?ui, click_input(0.2, 20.0, 20.0, 0, 1, 0), 200.0, 200.0);
+    val r2: Response = interact(?ui, 7, r, bt);
+    val o2: io.Output = end(?ui);
+    if (!r2.clicked || r2.held) { ret 4; }
+    val fe: err[allo.Error] = free(?ui);
+    if (sel fe.err) { ret 1; }
+}
+
+test interact__topmost_claim_wins_and_tab_moves_focus {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+    val r: geom.Rect = geom.rect(0.0, 0.0, 50.0, 50.0);
+    val k: Sense     = Sense{click: true, key: true};
+    begin(?ui, click_input(0.0, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
+    val a0: Response = interact(?ui, 1, r, k);
+    val b0: Response = interact(?ui, 2, r, k);
+    val o0: io.Output = end(?ui);
+    begin(?ui, click_input(0.1, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
+    val a1: Response = interact(?ui, 1, r, k);
+    val b1: Response = interact(?ui, 2, r, k);
+    val o1: io.Output = end(?ui);
+    if (a1.hovered || !b1.hovered) { ret 2; }
+    var tabkey: [1]io.Key;
+    tabkey[0] = io.Key{code: io.KEY_TAB, mods: 0};
+    var in: io.Input = click_input(0.2, 5.0, 5.0, 0, 0, 0);
+    in.keys  = ?tabkey[0];
+    in.nkeys = 1;
+    begin(?ui, in, 100.0, 100.0);
+    val a2: Response = interact(?ui, 1, r, k);
+    val b2: Response = interact(?ui, 2, r, k);
+    val o2: io.Output = end(?ui);
+    if (!a2.focused || b2.focused) { ret 3; }
+    val fe: err[allo.Error] = free(?ui);
+    if (sel fe.err) { ret 1; }
+}

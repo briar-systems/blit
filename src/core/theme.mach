@@ -1,0 +1,140 @@
+# the theme: a palette of color roles, the fonts and a few metrics
+#
+# widgets draw from roles, never from colors of their own, and derive hover
+# and press shades from the role by fixed rules. a theme is a plain value:
+# assign fields to restyle, copy and push one to restyle part of a frame.
+
+use std.types.bool.bool;
+use std.types.size.usize;
+
+use blit.core.color;
+use blit.core.text;
+
+# a look: color roles, fonts and metrics
+# ---
+# background: behind everything
+# surface:    panels, windows and other containers
+# raised:     controls at rest: buttons, tracks, fields
+# overlay:    popups, menus, tooltips
+# primary:    the accent: checked, selected, focused and filled parts
+# secondary:  a second accent, the second series of a chart
+# tertiary:   a third accent, the third series of a chart
+# text:       body text
+# muted:      hints, captions and other quiet text
+# on_primary: text drawn over primary
+# border:     outlines and separators
+# shadow:     shadows under floating surfaces
+# success:    good news
+# warning:    caution
+# danger:     destructive actions and errors
+# font:       body text
+# mono:       numbers and code
+# radius:     corner radius of controls and containers
+# border_w:   outline width
+# pad:        padding inside containers
+# gap:        space between items
+# row:        height of one control
+# bar:        thickness of scroll bars and slider tracks
+# motion:     seconds hover and open transitions take, 0 for none
+pub rec Theme {
+    background: color.Color;
+    surface:    color.Color;
+    raised:     color.Color;
+    overlay:    color.Color;
+    primary:    color.Color;
+    secondary:  color.Color;
+    tertiary:   color.Color;
+    text:       color.Color;
+    muted:      color.Color;
+    on_primary: color.Color;
+    border:     color.Color;
+    shadow:     color.Color;
+    success:    color.Color;
+    warning:    color.Color;
+    danger:     color.Color;
+    font:       text.Font;
+    mono:       text.Font;
+    radius:     f32;
+    border_w:   f32;
+    pad:        f32;
+    gap:        f32;
+    row:        f32;
+    bar:        f32;
+    motion:     f32;
+}
+
+# the theme every ui starts with, dark
+pub val DEFAULT: Theme = Theme{
+    background: color.Color{r: 0.075, g: 0.078, b: 0.090, a: 1.0},
+    surface:    color.Color{r: 0.110, g: 0.114, b: 0.129, a: 1.0},
+    raised:     color.Color{r: 0.176, g: 0.180, b: 0.204, a: 1.0},
+    overlay:    color.Color{r: 0.141, g: 0.145, b: 0.165, a: 1.0},
+    primary:    color.Color{r: 0.357, g: 0.553, b: 0.937, a: 1.0},
+    secondary:  color.Color{r: 0.937, g: 0.588, b: 0.290, a: 1.0},
+    tertiary:   color.Color{r: 0.400, g: 0.800, b: 0.600, a: 1.0},
+    text:       color.Color{r: 0.890, g: 0.898, b: 0.918, a: 1.0},
+    muted:      color.Color{r: 0.553, g: 0.565, b: 0.604, a: 1.0},
+    on_primary: color.Color{r: 1.000, g: 1.000, b: 1.000, a: 1.0},
+    border:     color.Color{r: 0.243, g: 0.247, b: 0.275, a: 1.0},
+    shadow:     color.Color{r: 0.000, g: 0.000, b: 0.000, a: 0.45},
+    success:    color.Color{r: 0.329, g: 0.761, b: 0.427, a: 1.0},
+    warning:    color.Color{r: 0.937, g: 0.749, b: 0.271, a: 1.0},
+    danger:     color.Color{r: 0.906, g: 0.333, b: 0.333, a: 1.0},
+    font:       text.Font{face: 0, size: 16.0},
+    mono:       text.Font{face: 0, size: 16.0},
+    radius:     4.0,
+    border_w:   1.0,
+    pad:        8.0,
+    gap:        6.0,
+    row:        28.0,
+    bar:        8.0,
+    motion:     0.12
+};
+
+pub fun dark() Theme {
+    ret DEFAULT;
+}
+
+pub fun light() Theme {
+    var t: Theme = DEFAULT;
+    t.background = color.Color{r: 0.937, g: 0.941, b: 0.949, a: 1.0};
+    t.surface    = color.Color{r: 0.976, g: 0.976, b: 0.980, a: 1.0};
+    t.raised     = color.Color{r: 0.886, g: 0.890, b: 0.906, a: 1.0};
+    t.overlay    = color.Color{r: 1.000, g: 1.000, b: 1.000, a: 1.0};
+    t.primary    = color.Color{r: 0.212, g: 0.420, b: 0.851, a: 1.0};
+    t.secondary  = color.Color{r: 0.851, g: 0.471, b: 0.165, a: 1.0};
+    t.tertiary   = color.Color{r: 0.180, g: 0.620, b: 0.420, a: 1.0};
+    t.text       = color.Color{r: 0.106, g: 0.110, b: 0.122, a: 1.0};
+    t.muted      = color.Color{r: 0.420, g: 0.431, b: 0.471, a: 1.0};
+    t.border     = color.Color{r: 0.780, g: 0.784, b: 0.804, a: 1.0};
+    t.shadow     = color.Color{r: 0.000, g: 0.000, b: 0.000, a: 0.18};
+    ret t;
+}
+
+# a role shaded for the pointer over it
+pub fun hover(t: *Theme, c: color.Color) color.Color {
+    ret color.mix(c, t.text, 0.08);
+}
+
+# a role shaded for a press held on it
+pub fun press(t: *Theme, c: color.Color) color.Color {
+    ret color.mix(c, t.text, 0.16);
+}
+
+# a role shaded by interaction state, the shade every control fill takes
+pub fun shade(t: *Theme, c: color.Color, hot: bool, held: bool) color.Color {
+    if (held) { ret press(t, c); }
+    if (hot) { ret hover(t, c); }
+    ret c;
+}
+
+# the series color for index i of a chart, cycling the accents
+pub fun series(t: *Theme, i: usize) color.Color {
+    val k: usize = i % 6;
+    if (k == 0) { ret t.primary; }
+    if (k == 1) { ret t.secondary; }
+    if (k == 2) { ret t.tertiary; }
+    if (k == 3) { ret t.warning; }
+    if (k == 4) { ret t.danger; }
+    ret t.success;
+}

@@ -1,0 +1,44 @@
+# the core: geometry, color, drawing, text, input, ids, state, theme and the ui
+#
+# every widget is built from these and nothing else, so a widget written
+# outside blit is a peer of the built-in ones.
+
+fwd blit.core.geom;
+fwd blit.core.color;
+fwd blit.core.path;
+fwd blit.core.tess;
+fwd blit.core.draw;
+fwd blit.core.glyph;
+fwd blit.core.bitmap;
+fwd blit.core.atlas;
+fwd blit.core.text;
+fwd blit.core.io;
+fwd blit.core.id;
+fwd blit.core.state;
+fwd blit.core.theme;
+fwd blit.core.ui;
+fwd blit.core.layout;
+fwd blit.core.layer;
+fwd blit.core.anim;
+
+fwd blit.core.geom.Vec2;
+fwd blit.core.geom.Rect;
+fwd blit.core.geom.Edges;
+fwd blit.core.geom.Radii;
+fwd blit.core.color.Color;
+fwd blit.core.color.rgb;
+fwd blit.core.color.rgba;
+fwd blit.core.color.hex;
+fwd blit.core.text.Font;
+fwd blit.core.io.Input;
+fwd blit.core.io.Output;
+fwd blit.core.theme.Theme;
+fwd blit.core.ui.Ui;
+fwd blit.core.ui.Sense;
+fwd blit.core.ui.Response;
+fwd blit.core.ui.Size;
+fwd blit.core.ui.init;
+fwd blit.core.ui.free;
+fwd blit.core.ui.begin;
+fwd blit.core.ui.end;
+fwd blit.core.ui.interact;

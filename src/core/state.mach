@@ -1,0 +1,238 @@
+# state that outlives a frame, kept by widget id and type
+#
+# get[T] hands back the T an id keeps, zeroed the first time. one id can keep
+# several types, each its own allocation, so a pointer stays valid while its
+# entry lives. an entry no frame reached for max_age frames is dropped at the
+# end of a frame unless pinned, so state of widgets that stopped drawing does
+# not pile up. when the allocator refuses, get hands back a zeroed scratch
+# block and sets oom, so a widget draws its default rather than failing.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+
+use allo: std.allocator;
+use std.allocator.page;
+use std.memory;
+
+pub val MAX_AGE: u64 = 120;
+
+val SCRATCH: usize = 1024;
+
+val INIT_SLOTS: usize = 64;
+
+rec Entry {
+    id:     u64;
+    kind:   u64;
+    data:   ptr;
+    size:   usize;
+    align:  usize;
+    seen:   u64;
+    pinned: bool;
+    used:   bool;
+}
+
+rec Scratch {
+    bytes: [1024]u8;
+}
+
+pub rec Store {
+    a:       *allo.Allocator;
+    slots:   *Entry;
+    cap:     usize;
+    len:     usize;
+    frame:   u64;
+    max_age: u64;
+    oom:     bool;
+    scratch: Scratch;
+}
+
+pub fun init(s: *Store, a: *allo.Allocator) {
+    s.a       = a;
+    s.slots   = nil;
+    s.cap     = 0;
+    s.len     = 0;
+    s.frame   = 0;
+    s.max_age = MAX_AGE;
+    s.oom     = false;
+}
+
+pub fun free(s: *Store) err[allo.Error] {
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    var i:     usize           = 0;
+    for (i < s.cap) {
+        if (s.slots[i].used) {
+            val e: err[allo.Error] = allo.deallocate_raw(s.a, s.slots[i].data, s.slots[i].size, s.slots[i].align);
+            if (sel e.err && sel first.ok) { first = e; }
+        }
+        i = i + 1;
+    }
+    if (s.slots != nil) {
+        val e: err[allo.Error] = allo.deallocate[Entry](s.a, s.slots, s.cap);
+        if (sel e.err && sel first.ok) { first = e; }
+    }
+    s.slots = nil;
+    s.cap   = 0;
+    s.len   = 0;
+    ret first;
+}
+
+fun home(id: u64, kind: u64, mask: usize) usize {
+    var h: u64 = id ^ (kind * 0x9E3779B97F4A7C15);
+    h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9;
+    h = (h ^ (h >> 27)) * 0x94D049BB133111EB;
+    h = h ^ (h >> 31);
+    ret h::usize & mask;
+}
+
+fun find(s: *Store, id: u64, kind: u64) usize {
+    if (s.cap == 0) { ret 0; }
+    val mask: usize = s.cap - 1;
+    var i:    usize = home(id, kind, mask);
+    for (s.slots[i].used) {
+        if (s.slots[i].id == id && s.slots[i].kind == kind) { ret i; }
+        i = (i + 1) & mask;
+    }
+    ret s.cap;
+}
+
+fun place(slots: *Entry, cap: usize, e: Entry) {
+    val mask: usize = cap - 1;
+    var i:    usize = home(e.id, e.kind, mask);
+    for (slots[i].used) { i = (i + 1) & mask; }
+    slots[i] = e;
+}
+
+fun grow(s: *Store) err[allo.Error] {
+    var n: usize = s.cap * 2;
+    if (n == 0) { n = INIT_SLOTS; }
+    val r: res[*Entry, allo.Error] = allo.allocate[Entry](s.a, n);
+    if (sel r.err) { ret err[allo.Error].err{r.err}; }
+    memory.zero[Entry](r.ok, n);
+    var i: usize = 0;
+    for (i < s.cap) {
+        if (s.slots[i].used) { place(r.ok, n, s.slots[i]); }
+        i = i + 1;
+    }
+    val old: *Entry = s.slots;
+    val was: usize  = s.cap;
+    s.slots = r.ok;
+    s.cap   = n;
+    if (old != nil) { ret allo.deallocate[Entry](s.a, old, was); }
+    ret err[allo.Error].ok{};
+}
+
+fun remove(s: *Store, i: usize) {
+    val mask: usize = s.cap - 1;
+    var hole: usize = i;
+    var j:    usize = (i + 1) & mask;
+    for (s.slots[j].used) {
+        val h: usize = home(s.slots[j].id, s.slots[j].kind, mask);
+        if (((j + s.cap - h) & mask) >= ((j + s.cap - hole) & mask)) {
+            s.slots[hole] = s.slots[j];
+            hole          = j;
+        }
+        j = (j + 1) & mask;
+    }
+    var empty: Entry;
+    s.slots[hole] = empty;
+    s.len         = s.len - 1;
+}
+
+fun slot(s: *Store, id: u64, kind: u64, size: usize, align: usize) ptr {
+    val at: usize = find(s, id, kind);
+    if (at < s.cap) {
+        s.slots[at].seen = s.frame;
+        ret s.slots[at].data;
+    }
+    if ((s.len + 1) * 2 > s.cap) {
+        val g: err[allo.Error] = grow(s);
+        if (sel g.err) { ret nil; }
+    }
+    var n: usize = size;
+    if (n == 0) { n = 1; }
+    val r: res[ptr, allo.Error] = allo.allocate_raw(s.a, n, align);
+    if (sel r.err) { ret nil; }
+    memory.raw_zero(r.ok, n);
+    place(s.slots, s.cap, Entry{id: id, kind: kind, data: r.ok, size: n, align: align, seen: s.frame, pinned: false, used: true});
+    s.len = s.len + 1;
+    ret r.ok;
+}
+
+# the T an id keeps, zeroed the first time it is asked for
+pub fun get[T](s: *Store, id: u64) *T {
+    $if ($size_of(T) > 1024) {
+        $error("state larger than the store's scratch block");
+    }
+    val p: ptr = slot(s, id, $type_id(T), $size_of(T), $align_of(T));
+    if (p == nil) {
+        s.oom = true;
+        memory.raw_zero(?s.scratch.bytes[0], SCRATCH);
+        ret (?s.scratch.bytes[0])::*T;
+    }
+    ret p::*T;
+}
+
+# the T an id keeps, or nil when it keeps none, without creating one
+pub fun find_of[T](s: *Store, id: u64) *T {
+    val at: usize = find(s, id, $type_id(T));
+    if (at >= s.cap) { ret nil; }
+    ret s.slots[at].data::*T;
+}
+
+# forget the T an id keeps
+pub fun drop[T](s: *Store, id: u64) {
+    val at: usize = find(s, id, $type_id(T));
+    if (at >= s.cap) { ret; }
+    val e: err[allo.Error] = allo.deallocate_raw(s.a, s.slots[at].data, s.slots[at].size, s.slots[at].align);
+    remove(s, at);
+}
+
+# keep the T an id keeps even while no frame reaches it
+pub fun pin[T](s: *Store, id: u64, on: bool) {
+    val at: usize = find(s, id, $type_id(T));
+    if (at < s.cap) { s.slots[at].pinned = on; }
+}
+
+# drop entries left unreached for max_age frames and start the next frame
+pub fun sweep(s: *Store) {
+    var i: usize = 0;
+    for (i < s.cap) {
+        val e: *Entry = ?s.slots[i];
+        if (e.used && !e.pinned && s.frame - e.seen >= s.max_age) {
+            val f: err[allo.Error] = allo.deallocate_raw(s.a, e.data, e.size, e.align);
+            remove(s, i);
+            cnt;
+        }
+        i = i + 1;
+    }
+    s.frame = s.frame + 1;
+}
+
+rec Count {
+    n: u64;
+}
+
+test get__zeroed_kept_and_swept {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var s: Store;
+    init(?s, ?a);
+    s.max_age = 2;
+    val c: *Count = get[Count](?s, 7);
+    if (c.n != 0) { ret 2; }
+    c.n = 5;
+    if (get[Count](?s, 7).n != 5) { ret 3; }
+    if (get[u64](?s, 7) == c::*u64) { ret 4; }
+    sweep(?s);
+    sweep(?s);
+    sweep(?s);
+    if (find_of[Count](?s, 7) != nil) { ret 5; }
+    pin[u64](?s, 7, true);
+    val fe: err[allo.Error] = free(?s);
+    if (sel fe.err) { ret 1; }
+}

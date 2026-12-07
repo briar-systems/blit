@@ -54,7 +54,3 @@ need    = []
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
 version = "^10.5.0"
-
-[dep.toml]
-git = "https://github.com/briar-systems/mach-toml"
-version = "^0.1.0"
