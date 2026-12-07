@@ -607,9 +607,10 @@ pub fun draw_line(t: *Text, l: *draw.List, f: Font, s: str, n: usize, x: f32, y:
         val sh: glyph.Shaped = t.run[i];
         val p:  Placed       = place(t, f, k, sh.id);
         if (p.drawn != 0) {
-            val gx: f32 = pen + sh.dx;
-            val gy: f32 = base + sh.dy;
-            draw.texel(l, p.page, gx + p.g.x0, gy + p.g.y0, gx + p.g.x1, gy + p.g.y1, p.u0, p.v0, p.u1, p.v1, c);
+            # whole device pixels keep coverage texels one to one with screen pixels
+            val gx: f32 = geom.round(pen + sh.dx + p.g.x0);
+            val gy: f32 = geom.round(base + sh.dy + p.g.y0);
+            draw.texel(l, p.page, gx, gy, gx + p.g.x1 - p.g.x0, gy + p.g.y1 - p.g.y0, p.u0, p.v0, p.u1, p.v1, c);
         }
         pen = pen + sh.advance;
         i   = i + 1;
