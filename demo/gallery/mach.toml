@@ -1,0 +1,48 @@
+[project]
+id      = "gallery"
+version = "0.1.0"
+mach    = "^7"
+src     = "src"
+work    = "out/{target.name}/{profile.name}"
+
+[target.linux-x86_64]
+arch = "x86_64"
+sys  = "linux"
+abi  = "sysv64"
+env  = "gnu"
+
+[profile.debug]
+optimize = false
+debug    = true
+simd     = "scalarize"
+default  = true
+
+[profile.release]
+optimize = true
+debug    = false
+simd     = "scalarize"
+
+[artifact.gallery]
+kind    = "bin"
+default = true
+entry   = "bin/main.mach"
+out     = "{project.work}/bin/gallery{artifact.suffix}"
+targets = ["*"]
+
+[dep.blit]
+path = "../.."
+
+[dep.std]
+path = "../../dep/std"
+
+[dep.glfw]
+git = "https://github.com/briar-systems/mach-glfw"
+version = "^0.12.1"
+
+[dep.gl]
+git = "https://github.com/briar-systems/mach-gl"
+ref = "branch/dev"
+
+[dep.font]
+git = "https://github.com/briar-systems/mach-font"
+version = "^0.11.0"

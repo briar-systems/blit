@@ -1,0 +1,149 @@
+# a truetype face as a blit glyph source, over mach-font
+#
+# blit asks a source for metrics and coverage at a pixel size and owns
+# everything else, so this is all a host writes to give blit real type.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.collections.vector.Vector;
+
+use blit.core;
+use font.error.FontError;
+use fglyf: font.glyf;
+use fhhea: font.hhea;
+use fhmtx: font.hmtx;
+use finfo: font.info;
+use fmaxp: font.maxp;
+use fraster: font.raster;
+use fs: std.filesystem;
+use allo: std.allocator;
+
+pub rec Face {
+    f:         finfo.Font;
+    bytes:     Vector[u8];
+    ascent:    f32;
+    descent:   f32;
+    gap:       f32;
+    span:      f32;
+    pts:       *fglyf.Point;
+    pts_cap:   usize;
+    ends:      *u16;
+    ends_cap:  usize;
+    edges:     *fraster.Edge;
+    edges_cap: usize;
+}
+
+# load a .ttf from a path, false when it cannot be read or parsed
+pub fun load(t: *Face, a: *allo.Allocator, path: str) bool {
+    val read: res[Vector[u8], fs.FsError] = fs.read_bytes(a, path);
+    if (sel read.err) { ret false; }
+    t.bytes = read.ok;
+    val parsed: res[finfo.Font, FontError] = finfo.init(t.bytes.data, t.bytes.len);
+    if (sel parsed.err) { ret false; }
+    t.f = parsed.ok;
+    if (sel t.f.hhea.none) { ret false; }
+    val h: fhhea.Hhea = t.f.hhea.some;
+    t.ascent  = h.ascent::f32;
+    t.descent = 0.0 - h.descent::f32;
+    t.gap     = h.line_gap::f32;
+    t.span    = t.ascent + t.descent;
+    var np: usize = 512;
+    var nc: usize = 64;
+    val mx: res[opt[fmaxp.Maxima], FontError] = finfo.outline_maxima(?t.f);
+    if (sel mx.ok) {
+        if (sel mx.ok.some) {
+            val m: fmaxp.Maxima = mx.ok.some;
+            if (m.max_points::usize > np) { np = m.max_points::usize; }
+            if (m.max_composite_points::usize > np) { np = m.max_composite_points::usize; }
+            if (m.max_contours::usize > nc) { nc = m.max_contours::usize; }
+            if (m.max_composite_contours::usize > nc) { nc = m.max_composite_contours::usize; }
+        }
+    }
+    val p: res[*fglyf.Point, allo.Error] = allo.allocate[fglyf.Point](a, np);
+    val e: res[*u16, allo.Error] = allo.allocate[u16](a, nc);
+    val g: res[*fraster.Edge, allo.Error] = allo.allocate[fraster.Edge](a, np * 24);
+    if (sel p.err) { ret false; }
+    if (sel e.err) { ret false; }
+    if (sel g.err) { ret false; }
+    t.pts       = p.ok;
+    t.pts_cap   = np;
+    t.ends      = e.ok;
+    t.ends_cap  = nc;
+    t.edges     = g.ok;
+    t.edges_cap = np * 24;
+    ret true;
+}
+
+# the glyph source over a loaded face
+pub fun source(t: *Face) core.glyph.Source {
+    ret core.glyph.Source{self: t::ptr, line: line, glyph: glyph, kern: kern, raster: raster, shape: nil};
+}
+
+fun scale(t: *Face, px: f32) f32 {
+    ret px / t.span;
+}
+
+fun line(self: ptr, px: f32) core.glyph.LineMetrics {
+    val t: *Face = self::*Face;
+    val s: f32   = scale(t, px);
+    ret core.glyph.LineMetrics{ascent: t.ascent * s, descent: t.descent * s, gap: t.gap * s};
+}
+
+fun index(t: *Face, cp: u32) u16 {
+    val g: res[u16, FontError] = finfo.glyph_index(?t.f, cp);
+    if (sel g.err) { ret 0; }
+    ret g.ok;
+}
+
+fun ceil(v: f32) f32 {
+    val i: f32 = v::i64::f32;
+    if (i < v) { ret i + 1.0; }
+    ret i;
+}
+
+fun glyph(self: ptr, cp: u32, px: f32, out: *core.glyph.Glyph) bool {
+    val t:  *Face = self::*Face;
+    val gi: u16   = index(t, cp);
+    if (gi == 0 && cp != ' ') { ret false; }
+    val s:  f32   = scale(t, px);
+    val hm: res[fhmtx.HMetrics, FontError] = finfo.glyph_hmetrics(?t.f, gi);
+    if (sel hm.err) { ret false; }
+    out.advance = hm.ok.advance::f32 * s;
+    out.w       = 0;
+    out.h       = 0;
+    val b: res[opt[fglyf.Bounds], FontError] = finfo.glyph_info(?t.f, gi, t.pts, t.pts_cap, t.ends, t.ends_cap);
+    if (sel b.err) { ret true; }
+    if (sel b.ok.none) { ret true; }
+    val bb: fglyf.Bounds = b.ok.some;
+    val w:  f32 = ceil((bb.x_max - bb.x_min)::f32 * s) + 1.0;
+    val h:  f32 = ceil((bb.y_max - bb.y_min)::f32 * s) + 1.0;
+    out.x0 = bb.x_min::f32 * s;
+    out.y1 = 0.0 - bb.y_min::f32 * s;
+    out.y0 = out.y1 - h;
+    out.x1 = out.x0 + w;
+    out.w  = w::u32;
+    out.h  = h::u32;
+    ret true;
+}
+
+fun kern(self: ptr, left: u32, right: u32, px: f32) f32 {
+    val t: *Face = self::*Face;
+    val k: res[i16, FontError] = finfo.glyph_kern_advance(?t.f, index(t, left), index(t, right));
+    if (sel k.err) { ret 0.0; }
+    ret k.ok::f32 * scale(t, px);
+}
+
+fun raster(self: ptr, cp: u32, px: f32, cov: *u8, stride: usize) bool {
+    val t: *Face = self::*Face;
+    var g: core.glyph.Glyph;
+    if (!glyph(self, cp, px, ?g)) { ret false; }
+    if (g.w == 0 || g.h == 0) { ret true; }
+    val r: err[FontError] = finfo.render_glyph(?t.f, index(t, cp), scale(t, px), t.pts, t.pts_cap, t.ends, t.ends_cap, t.edges, t.edges_cap, cov, g.w::u16, g.h::u16);
+    ret sel r.ok;
+}

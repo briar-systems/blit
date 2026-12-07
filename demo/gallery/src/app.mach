@@ -1,0 +1,59 @@
+# the gallery's interface, one function over its own state
+
+use std.types.bool.bool;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core;
+use w: blit.widgets;
+
+pub rec App {
+    running: bool;
+    grid:    bool;
+    dark:    bool;
+    rate:    f32;
+    zoom:    f32;
+    mode:    usize;
+    shape:   usize;
+    clicks:  u32;
+    name:    [64]u8;
+    buf:     w.Buffer;
+}
+
+pub fun init(s: *App) {
+    s.running = true;
+    s.dark    = true;
+    s.rate    = 0.4;
+    s.zoom    = 2.0;
+    s.buf     = w.buffer(?s.name[0], 64);
+}
+
+val MODES: [3]str = [3]str{"cells", "heat", "age"};
+
+pub fun frame(u: *core.Ui, s: *App) {
+    val full: core.Rect = u.screen;
+    core.layout.put(u, core.Rect{x: 16.0, y: 16.0, w: 360.0, h: 0.0});
+    val p: w.Panel = w.begin_panel(u, "controls");
+    val l: core.Response = w.label(u, "Simulation");
+    val b: core.Response = w.button(u, "step");
+    if (b.clicked) { s.clicks = s.clicks + 1; }
+    val c: core.Response = w.check(u, "running", ?s.running);
+    val g: core.Response = w.toggle(u, "grid lines", ?s.grid);
+    val r: core.Response = w.slider(u, "rate", ?s.rate, w.Range{lo: 0.0, hi: 1.0, places: 2});
+    val z: core.Response = w.slider(u, "zoom", ?s.zoom, w.Range{lo: 1.0, hi: 8.0, step: 1.0});
+    w.separator(u);
+    val m: core.Response = w.segmented(u, ?MODES[0], 3, ?s.mode);
+    core.layout.row(u);
+    val r0: core.Response = w.radio(u, "square", ?s.shape, 0);
+    val r1: core.Response = w.radio(u, "hex", ?s.shape, 1);
+    core.layout.end(u);
+    val f: core.Response = w.field(u, "name", ?s.buf, "name this run");
+    val pr: core.Response = w.progress(u, s.rate, "loading");
+    val sec: w.Section = w.begin_section(u, "about");
+    if (sec.open) {
+        val t: core.Response = w.paragraph(u, "blit is a minimal, composable immediate-mode ui toolkit in mach. every widget is built from blit.core alone.");
+    }
+    w.end_section(u, sec);
+    w.end_panel(u, p);
+}

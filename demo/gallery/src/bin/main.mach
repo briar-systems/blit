@@ -1,0 +1,45 @@
+# the blit gallery: every widget in one window
+
+use std.types.error.err;
+
+use allo: std.allocator;
+use std.allocator.page;
+use std.runtime;
+
+use blit.core;
+use gallery.host;
+use gallery.app;
+use gallery.ttf;
+
+#[symbol("main")]
+fun main(argc: i64, argv: **u8) i64 {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var h: host.Host;
+    if (!host.open(?h, 1280, 800, "blit gallery")) { ret 2; }
+    var u:  core.Ui;
+    val ie: err[allo.Error] = core.init(?u, ?a);
+    if (sel ie.err) { ret 3; }
+    var face: ttf.Face;
+    if (ttf.load(?face, ?a, "/usr/share/fonts/noto/NotoSans-Regular.ttf") || ttf.load(?face, ?a, "/usr/share/fonts/TTF/DejaVuSans.ttf")) {
+        core.text.set_face(?u.text, ttf.source(?face));
+    }
+    var st: app.App;
+    app.init(?st);
+    for (host.running(?h)) {
+        var w:  f32 = 0.0;
+        var ht: f32 = 0.0;
+        var sc: f32 = 1.0;
+        host.size(?h, ?w, ?ht, ?sc);
+        core.ui.set_scale(?u, sc);
+        core.begin(?u, host.input(?h), w, ht);
+        app.frame(?u, ?st);
+        val out: core.Output = core.end(?u);
+        host.serve(?h, out);
+        host.render(?h, ?u, w, ht);
+        host.wait(?h, out);
+    }
+    host.close(?h);
+    ret 0;
+}
