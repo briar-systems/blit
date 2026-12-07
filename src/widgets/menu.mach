@@ -1,0 +1,278 @@
+# menus: a menu bar, the menus it opens, submenus and context menus
+#
+# a menu is a popup of items. in a bar a press opens a menu and hovering
+# another header while one is open moves to it. inside a menu, hovering a
+# submenu opens it to the right. clicking an item closes the whole chain, as
+# does a press outside it or escape. a context menu opens at the pointer when
+# its widget takes a right press. draw a menu's items only while it is open,
+# and call end_menu either way.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+use blit.widgets.popup;
+use blit.widgets.probe;
+use blit.core.io;
+use allo: std.allocator;
+
+pub rec Bar {
+    id:   u64;
+    rect: geom.Rect;
+}
+
+pub rec Menu {
+    id:    u64;
+    open:  bool;
+    popup: popup.Popup;
+}
+
+val DEPTH: usize = 8;
+
+val BAR:     u8 = 0;
+val DROP:    u8 = 1;
+val CONTEXT: u8 = 2;
+
+rec Level {
+    id:   u64;
+    kind: u8;
+    w:    f32;
+}
+
+rec Chain {
+    n:     usize;
+    at:    [8]Level;
+    frame: u64;
+}
+
+rec Open {
+    child: u64;
+}
+
+rec Width {
+    w: f32;
+}
+
+rec Ctx {
+    open: bool;
+    at:   geom.Vec2;
+}
+
+fun chain(u: *ui.Ui) *Chain {
+    val c: *Chain = ui.get[Chain](u, bid.of(bid.ROOT, "#blit.menu"));
+    if (c.frame != u.frame) {
+        c.n     = 0;
+        c.frame = u.frame;
+    }
+    ret c;
+}
+
+fun push_level(u: *ui.Ui, id: u64, kind: u8) {
+    val c: *Chain = chain(u);
+    if (c.n >= DEPTH) { ret; }
+    c.at[c.n] = Level{id: id, kind: kind, w: 0.0};
+    c.n       = c.n + 1;
+}
+
+fun pop_level(u: *ui.Ui) Level {
+    val c: *Chain = chain(u);
+    if (c.n == 0) { ret Level{}; }
+    c.n = c.n - 1;
+    ret c.at[c.n];
+}
+
+fun top(u: *ui.Ui) *Level {
+    val c: *Chain = chain(u);
+    if (c.n == 0) { ret nil; }
+    ret ?c.at[c.n - 1];
+}
+
+fun close_all(u: *ui.Ui) {
+    val c: *Chain = chain(u);
+    var i: usize  = 0;
+    for (i < c.n) {
+        ui.get[Open](u, c.at[i].id).child = 0;
+        if (c.at[i].kind == CONTEXT) { ui.get[Ctx](u, c.at[i].id).open = false; }
+        i = i + 1;
+    }
+}
+
+# a bar across the frame holding menus side by side until end_bar
+pub fun begin_bar(u: *ui.Ui) Bar {
+    val id: u64       = ui.id(u, "#menubar");
+    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    draw.rect(?u.dl, r, u.theme.surface);
+    draw.rect(?u.dl, geom.Rect{x: r.x, y: r.y + r.h - u.theme.border_w, w: r.w, h: u.theme.border_w}, u.theme.border);
+    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
+    layout.push(u, r, ui.Axis.row{}, 0.0);
+    ui.push_scope(u, id);
+    push_level(u, id, BAR);
+    ret Bar{id: id, rect: r};
+}
+
+pub fun end_bar(u: *ui.Ui, b: Bar) {
+    val lv:   Level     = pop_level(u);
+    ui.pop_id(u);
+    val used: geom.Vec2 = layout.pop(u);
+}
+
+fun opened(u: *ui.Ui, id: u64, anchor: geom.Rect, open: bool, po: *Open, kind: u8) Menu {
+    ui.push_scope(u, id);
+    var o: bool        = open;
+    val p: popup.Popup = popup.begin_popup(u, "menu", anchor, ?o);
+    if (open && !o) { po.child = 0; }
+    if (!p.open) {
+        ui.pop_id(u);
+        ret Menu{id: id, open: false, popup: p};
+    }
+    push_level(u, id, kind);
+    ret Menu{id: id, open: true, popup: p};
+}
+
+# a menu under a bar header or a submenu inside another menu
+pub fun begin_menu(u: *ui.Ui, label: str) Menu {
+    val parent: *Level = top(u);
+    val id:     u64    = ui.id(u, label);
+    if (parent == nil) { ret Menu{id: id, open: false}; }
+    val po: *Open  = ui.get[Open](u, parent.id);
+    val wk: *Width = ui.get[Width](u, id);
+    if (parent.kind == BAR) {
+        val r:  geom.Rect   = layout.next(u, layout.px(ui.text_width(u, label) + u.theme.pad * 2.0), layout.fill());
+        val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
+        if (rs.pressed) {
+            if (po.child == id) { po.child = 0; }
+            or { po.child = id; }
+        }
+        or (rs.hovered && po.child != 0 && po.child != id) { po.child = id; }
+        val open: bool = po.child == id;
+        if (open) { draw.round(?u.dl, r, geom.radii(u.theme.radius), th.press(?u.theme, u.theme.surface)); }
+        or (rs.hovered) { draw.round(?u.dl, r, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.surface)); }
+        ui.label_center(u, label, r, u.theme.text);
+        ret opened(u, id, geom.Rect{x: r.x, y: r.y, w: geom.max(r.w, wk.w), h: r.h}, open, po, DROP);
+    }
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
+    if (rs.hovered) { po.child = id; }
+    val open: bool = po.child == id;
+    if (open || rs.hovered) { draw.round(?u.dl, r, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay)); }
+    val s: f32 = u.theme.row * 0.3;
+    ui.label_in(u, label, geom.Rect{x: r.x + u.theme.pad, y: r.y, w: geom.max(r.w - u.theme.pad * 2.0 - s, 0.0), h: r.h}, u.theme.text);
+    paint.chevron(u, geom.Vec2{x: r.x + r.w - u.theme.pad, y: r.y + r.h * 0.5}, s, paint.Dir.right{}, u.theme.muted);
+    parent.w = geom.max(parent.w, ui.text_width(u, label) + u.theme.pad * 3.0 + s * 2.0);
+    val pad: f32 = u.theme.pad * 0.5;
+    ret opened(u, id, geom.Rect{x: r.x + r.w + pad, y: r.y - pad, w: wk.w, h: 0.0}, open, po, DROP);
+}
+
+pub fun end_menu(u: *ui.Ui, m: Menu) {
+    if (!m.open) { ret; }
+    val lv: Level = pop_level(u);
+    ui.get[Width](u, m.id).w = lv.w;
+    popup.end_popup(u, m.popup);
+    ui.pop_id(u);
+}
+
+# a menu opening at the pointer when rs takes a right press
+pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
+    val cid: u64    = bid.of(rs.id, "context");
+    val k:   *Ctx   = ui.get[Ctx](u, cid);
+    val po:  *Open  = ui.get[Open](u, cid);
+    val wk:  *Width = ui.get[Width](u, cid);
+    if (rs.secondary) {
+        k.open   = true;
+        k.at     = u.mouse;
+        po.child = 0;
+    }
+    val m: Menu = opened(u, cid, geom.Rect{x: k.at.x, y: k.at.y, w: wk.w, h: 0.0}, k.open, po, CONTEXT);
+    if (!m.open) { k.open = rs.secondary; }
+    ret m;
+}
+
+# an item in an open menu with an optional shortcut shown on the right; a click closes the chain
+pub fun item(u: *ui.Ui, label: str, shortcut: str) ui.Response {
+    val lv: *Level      = top(u);
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
+    val rs: ui.Response = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true, key: true});
+    if (rs.hovered) {
+        draw.round(?u.dl, r, geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay));
+        if (lv != nil && lv.kind != BAR) { ui.get[Open](u, lv.id).child = 0; }
+    }
+    var sw: f32 = 0.0;
+    if (shortcut != nil && str_len(shortcut) > 0) {
+        sw = ui.text_width(u, shortcut);
+        ui.label_in(u, shortcut, geom.Rect{x: r.x + r.w - u.theme.pad - sw, y: r.y, w: sw + 1.0, h: r.h}, u.theme.muted);
+        sw = sw + u.theme.gap * 3.0;
+    }
+    ui.label_in(u, label, geom.Rect{x: r.x + u.theme.pad, y: r.y, w: geom.max(r.w - u.theme.pad * 2.0 - sw, 0.0), h: r.h}, u.theme.text);
+    if (lv != nil) { lv.w = geom.max(lv.w, ui.text_width(u, label) + u.theme.pad * 3.0 + sw); }
+    if (rs.clicked) { close_all(u); }
+    ret rs;
+}
+
+# a rule between groups of items
+pub fun separator(u: *ui.Ui) {
+    paint.rule(u, layout.next(u, layout.fill(), layout.px(u.theme.gap)));
+}
+
+#[testing]
+fun scene(u: *ui.Ui, item_at: *geom.Rect, clicked: *bool) bool {
+    val b: Bar  = begin_bar(u);
+    val m: Menu = begin_menu(u, "File");
+    if (m.open) {
+        val rs: ui.Response = item(u, "Quit", "Ctrl+Q");
+        @item_at = rs.rect;
+        if (rs.clicked) { @clicked = true; }
+    }
+    end_menu(u, m);
+    end_bar(u, b);
+    ret m.open;
+}
+
+#[testing]
+fun step(u: *ui.Ui, t: f64, s: probe.Step, at: *geom.Rect, clicked: *bool) bool {
+    probe.begin(u, t, s);
+    val open: bool      = scene(u, at, clicked);
+    val o:    io.Output = ui.end(u);
+    ret open;
+}
+
+test menu__item_click_closes_the_chain {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var at:      geom.Rect;
+    var clicked: bool = false;
+    if (step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked)) { ret 2; }
+    if (!step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked)) { ret 3; }
+    if (!step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked) || at.h <= 0.0) { ret 4; }
+    val x: f32 = at.x + 4.0;
+    val y: f32 = at.y + at.h * 0.5;
+    if (!step(?u, 0.3, probe.at(x, y), ?at, ?clicked)) { ret 5; }
+    if (!step(?u, 0.4, probe.press(x, y), ?at, ?clicked)) { ret 6; }
+    val o5: bool = step(?u, 0.5, probe.release(x, y), ?at, ?clicked);
+    if (!clicked) { ret 7; }
+    if (step(?u, 0.6, probe.at(x, y), ?at, ?clicked)) { ret 8; }
+}
+
+test menu__press_outside_closes {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var at:      geom.Rect;
+    var clicked: bool = false;
+    val o0: bool = step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked);
+    val o1: bool = step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked);
+    val o2: bool = step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked);
+    val o3: bool = step(?u, 0.3, probe.at(300.0, 250.0), ?at, ?clicked);
+    if (step(?u, 0.4, probe.press(300.0, 250.0), ?at, ?clicked)) { ret 2; }
+    if (step(?u, 0.5, probe.release(300.0, 250.0), ?at, ?clicked)) { ret 3; }
+}

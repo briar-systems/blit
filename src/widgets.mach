@@ -35,3 +35,4 @@ fwd blit.widgets.section.end_section;
 fwd blit.widgets.popup;
 fwd blit.widgets.select.select;
 fwd blit.widgets.tooltip;
+fwd blit.widgets.menu;
