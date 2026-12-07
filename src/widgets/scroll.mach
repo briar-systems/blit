@@ -39,7 +39,7 @@ pub fun begin_scroll(u: *ui.Ui, key: str, h: ui.Size) Scroll {
 
 pub fun end_scroll(u: *ui.Ui, s: Scroll) {
     ui.pop_id(u);
-    val used: geom.Vec2 = layout.pop(u);
+    val used: geom.Vec2 = layout.pop(u).used;
     draw.pop_clip(?u.dl);
     val k: *Kept     = ui.get[Kept](u, s.id);
     val r: geom.Rect = s.rect;

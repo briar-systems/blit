@@ -277,7 +277,7 @@ pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     if (rs.focused && e.caret != e.anchor) {
         val a: f32 = text.width_n(?u.text, f, k, b.data, sel_lo(e));
         val z: f32 = text.width_n(?u.text, f, k, b.data, sel_hi(e));
-        draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, th.chosen(?u.theme));
+        draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, th.selection(?u.theme));
     }
     if (b.len == 0 && !rs.focused && hint != nil) { text.draw_line(?u.text, ?u.dl, f, hint, str_len(hint), tx, ty, u.theme.muted); }
     text.draw_line(?u.text, ?u.dl, f, b.data, b.len, tx, ty, u.theme.text);

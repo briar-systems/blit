@@ -11,6 +11,11 @@ use w: blit.widgets;
 use blit.widgets.tabs;
 use blit.widgets.table;
 use blit.widgets.plot;
+use blit.widgets.menu;
+use blit.widgets.modal;
+use blit.widgets.toast;
+use blit.widgets.tooltip;
+use blit.widgets.window;
 
 
 pub rec App {
@@ -31,6 +36,9 @@ pub rec App {
     notes:   [256]u8;
     nbuf:    w.Buffer;
     row:     usize;
+    about:   bool;
+    inspect: bool;
+    toasts:  toast.Toasts;
 }
 
 pub fun init(s: *App) {
@@ -41,6 +49,7 @@ pub fun init(s: *App) {
     s.buf     = w.buffer(?s.name[0], 64);
     s.count   = 12.0;
     s.nbuf    = w.buffer(?s.notes[0], 256);
+    s.inspect = true;
 }
 
 val MODES: [3]str = [3]str{"cells", "heat", "age"};
@@ -55,11 +64,44 @@ val COLS:  [3]table.Column = [3]table.Column{
 
 pub fun frame(u: *core.Ui, s: *App) {
     val full: core.Rect = u.screen;
-    core.layout.put(u, core.Rect{x: 16.0, y: 16.0, w: 360.0, h: 0.0});
+    val bar: menu.Bar = menu.begin_bar(u);
+    val fm: menu.Menu = menu.begin(u, "File");
+    if (fm.open) {
+        val i0: core.Response = menu.item(u, "New", "Ctrl+N");
+        val i1: core.Response = menu.item(u, "Open", "Ctrl+O");
+        val i2: core.Response = menu.item(u, "Save", "Ctrl+S");
+        menu.separator(u);
+        val i3: core.Response = menu.item(u, "Quit", "Ctrl+Q");
+    }
+    menu.end(u, fm);
+    val vm: menu.Menu = menu.begin(u, "View");
+    if (vm.open) {
+        val v0: core.Response = menu.item(u, "Inspector", "");
+        if (v0.clicked) { s.inspect = !s.inspect; }
+        val sm: menu.Menu = menu.begin(u, "Theme");
+        if (sm.open) {
+            val d0: core.Response = menu.item(u, "Dark", "");
+            if (d0.clicked) { u.theme = core.theme.dark(); }
+            val d1: core.Response = menu.item(u, "Light", "");
+            if (d1.clicked) { u.theme = core.theme.light(); }
+        }
+        menu.end(u, sm);
+    }
+    menu.end(u, vm);
+    val hm: menu.Menu = menu.begin(u, "Help");
+    if (hm.open) {
+        val h0: core.Response = menu.item(u, "About blit", "");
+        if (h0.clicked) { s.about = true; }
+    }
+    menu.end(u, hm);
+    menu.end_bar(u, bar);
+
+    core.layout.put(u, core.Rect{x: 16.0, y: 36.0, w: 360.0, h: 0.0});
     val p: w.Panel = w.begin_panel(u, "controls");
     val l: core.Response = w.label(u, "Simulation");
     val b: core.Response = w.button(u, "step");
     if (b.clicked) { s.clicks = s.clicks + 1; }
+    val tip: bool = tooltip.show(u, b, "advance the simulation by one generation");
     val c: core.Response = w.check(u, "running", ?s.running);
     val g: core.Response = w.toggle(u, "grid lines", ?s.grid);
     val r: core.Response = w.slider(u, "rate", ?s.rate, w.Range{lo: 0.0, hi: 1.0, places: 2});
@@ -79,7 +121,7 @@ pub fun frame(u: *core.Ui, s: *App) {
     w.end_section(u, sec);
     w.end_panel(u, p);
 
-    core.layout.put(u, core.Rect{x: 392.0, y: 16.0, w: 360.0, h: 0.0});
+    core.layout.put(u, core.Rect{x: 392.0, y: 36.0, w: 360.0, h: 0.0});
     val q: w.Panel = w.begin_panel(u, "more");
     val tb: tabs.Tabs = tabs.begin(u, "tabs", ?s.tab);
     val t0: core.Response = tabs.tab(u, ?tb, "inputs", false);
@@ -90,7 +132,9 @@ pub fun frame(u: *core.Ui, s: *App) {
         val se: core.Response = w.select(u, "rule", ?s.pick, ?RULES[0], 4);
         core.layout.row(u);
         val b1: core.Response = w.button(u, "run");
-        val b2: core.Response = w.button(u, "reset");
+        if (b1.clicked) { toast.post(?s.toasts, "simulation started", 6.0, u.time); }
+        val b2: core.Response = w.button(u, "about");
+        if (b2.clicked) { s.about = true; }
         val sw0: core.Response = w.color.swatch(u, "c0", u.theme.primary);
         val sw1: core.Response = w.color.swatch(u, "c1", u.theme.secondary);
         val sw2: core.Response = w.color.swatch(u, "c2", core.color.with_alpha(u.theme.tertiary, 0.5));
@@ -99,7 +143,7 @@ pub fun frame(u: *core.Ui, s: *App) {
     }
     w.end_panel(u, q);
 
-    core.layout.put(u, core.Rect{x: 768.0, y: 16.0, w: 360.0, h: 0.0});
+    core.layout.put(u, core.Rect{x: 768.0, y: 36.0, w: 360.0, h: 0.0});
     val d: w.Panel = w.begin_panel(u, "data");
     {
         val li: core.Response = w.list(u, "patterns", ?ITEMS[0], 6, ?s.item, core.layout.px(u.theme.unit * 4.0));
@@ -118,4 +162,22 @@ pub fun frame(u: *core.Ui, s: *App) {
         val sp: core.Response = plot.sparkline(u, ?WAVE[0], 16, u.theme.unit * 2.0);
     }
     w.end_panel(u, d);
+
+    val win: window.Win = window.begin(u, "Inspector", window.Window{rect: core.Rect{x: 392.0, y: 300.0, w: 280.0, h: 180.0}, open: ?s.inspect});
+    if (win.open) {
+        val a0: core.Response = w.label(u, "generation 1204");
+        val a1: core.Response = w.label(u, "live cells 318");
+        val a2: core.Response = w.progress(u, 0.62, "62%");
+        val a3: core.Response = w.check(u, "follow", ?s.grid);
+    }
+    window.end(u, win);
+
+    val md: modal.Modal = modal.begin(u, "About blit", ?s.about);
+    if (md.open) {
+        val p0: core.Response = w.paragraph(u, "blit is a minimal immediate-mode ui toolkit in mach.");
+        val ok: core.Response = w.button(u, "close");
+        if (ok.clicked) { s.about = false; }
+    }
+    modal.end(u, md);
+    toast.show(u, ?s.toasts);
 }

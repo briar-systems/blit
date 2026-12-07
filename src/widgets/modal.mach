@@ -51,7 +51,7 @@ pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
         ret m;
     }
     val l:   layer.Layer = layer.begin(u, id, layer.Order.modal{}, u.screen);
-    draw.rect(?u.dl, u.screen, color.fade(u.theme.shadow, 0.8));
+    draw.rect(?u.dl, u.screen, color.fade(u.theme.background, 0.6));
     val k:   *Kept = ui.get[Kept](u, id);
     val row: f32   = u.theme.unit;
     val pad: f32   = u.theme.pad;
@@ -60,12 +60,10 @@ pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
     paint.overlay(u, r);
     ui.push_scope(u, id);
     val head: geom.Rect = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
-    ui.label_in(u, title, geom.Rect{x: head.x + pad, y: head.y, w: geom.max(head.w - pad * 2.0 - row, 0.0), h: row}, u.theme.text);
+    paint.title(u, r, title, row);
     val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
     val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
-    if (xs.hovered) { draw.round(?u.dl, paint.mark(u, xr), paint.corner(u, paint.mark(u, xr)), th.hover(?u.theme, u.theme.overlay)); }
-    paint.cross(u, geom.inset(xr, row * 0.35), u.theme.muted);
-    paint.rule(u, geom.Rect{x: r.x, y: r.y + row - 1.0, w: r.w, h: 2.0});
+    paint.close(u, xr, xs);
     if (xs.clicked) { @open = false; }
     val body: geom.Rect = geom.Rect{x: r.x, y: r.y + row, w: r.w, h: geom.max(r.h - row, 0.0)};
     draw.push_clip(?u.dl, body);
@@ -78,7 +76,7 @@ pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
 
 pub fun end(u: *ui.Ui, m: Modal) {
     if (!m.open) { ret; }
-    val used: geom.Vec2 = layout.pop(u);
+    val used: geom.Vec2 = layout.pop(u).fit;
     draw.pop_clip(?u.dl);
     ui.pop_id(u);
     val pad: f32   = u.theme.pad;

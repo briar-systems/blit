@@ -132,7 +132,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
         if (k.edit.caret != k.edit.anchor) {
             val a: f32 = text.width_n(?u.text, f, u.scale, ?k.bytes[0], field.sel_lo(?k.edit));
             val z: f32 = text.width_n(?u.text, f, u.scale, ?k.bytes[0], field.sel_hi(?k.edit));
-            draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, th.chosen(?u.theme));
+            draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, th.selection(?u.theme));
         }
         text.draw_line(?u.text, ?u.dl, f, ?k.bytes[0], k.len, tx, ty, u.theme.text);
         val cx:    f32       = text.width_n(?u.text, f, u.scale, ?k.bytes[0], k.edit.caret);

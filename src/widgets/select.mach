@@ -48,11 +48,11 @@ pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) u
     if (p.open) {
         var i: usize = 0;
         for (i < n) {
-            val ir: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+            val ir: geom.Rect   = layout.next(u, layout.fill_min(m * 2.0 + geom.ceil(ui.text_width(u, options[i]))), layout.px(u.theme.unit));
             val is: ui.Response = ui.interact(u, ui.id_int(u, i::u64), ir, ui.Sense{click: true});
             if (i == c) { paint.accent(u, ir, is); }
             or (is.hovered) { paint.control(u, ir, is); }
-            ui.label_in(u, options[i], geom.Rect{x: ir.x + m, y: ir.y, w: geom.max(ir.w - m * 2.0, 0.0), h: ir.h}, u.theme.text);
+            ui.label_in(u, options[i], geom.Rect{x: ir.x + m, y: ir.y, w: geom.max(ir.w - m * 2.0, 0.0), h: ir.h}, paint.ink(u, i == c));
             if (is.clicked) {
                 c      = i;
                 k.open = false;

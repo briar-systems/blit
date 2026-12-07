@@ -96,7 +96,7 @@ pub fun begin(u: *ui.Ui, rs: ui.Response) Tip {
 pub fun end(u: *ui.Ui, t: Tip) {
     if (!t.open) { ret; }
     ui.pop_id(u);
-    val used: geom.Vec2 = layout.pop(u);
+    val used: geom.Vec2 = layout.pop(u).fit;
     draw.pop_clip(?u.dl);
     val pad: f32   = u.theme.pad;
     val k:   *Kept = ui.get[Kept](u, t.id);

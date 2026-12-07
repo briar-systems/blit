@@ -71,9 +71,21 @@ pub rec Response {
 }
 
 # a size a widget asks the layout for along one axis
+# ---
+# px:   exactly this many logical pixels
+# fill: the rest of the frame, needing at least this many to show its content
 pub tag Size: u8 {
     px:   f32;
-    fill;
+    fill: f32;
+}
+
+# what a closed frame's items took
+# ---
+# used: the extent they covered, fill items counting the room they were given
+# fit:  the extent they need, fill items counting only their least size
+pub rec Extent {
+    used: geom.Vec2;
+    fit:  geom.Vec2;
 }
 
 # the direction a layout frame places items in
@@ -91,7 +103,8 @@ pub tag Axis: u8 {
 # col:   the grid column the next item takes
 # pen:   offset of the next item from the box's top-left
 # line:  the extent across the axis of the grid row being filled
-# used:  the extent the items took, for a container that fits its content
+# used:  the extent the items took
+# fit:   the extent the items need, for a container that fits its content
 # put:   a rect pinned for the next item
 # pinned: whether put holds
 # want_w: a width overriding the next item's own
@@ -106,6 +119,7 @@ pub rec Frame {
     pen:    geom.Vec2;
     line:   f32;
     used:   geom.Vec2;
+    fit:    geom.Vec2;
     put:    geom.Rect;
     pinned: bool;
     want_w: Size;

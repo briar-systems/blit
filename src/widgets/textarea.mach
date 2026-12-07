@@ -206,7 +206,7 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
                 val a: f32 = x_of(u, b, l, lo);
                 var z: f32 = x_of(u, b, l, hi);
                 if (hi > l.end) { z = z + 4.0; }
-                draw.rect(?u.dl, geom.Rect{x: view.x + a, y: y, w: z - a, h: lh}, th.chosen(?u.theme));
+                draw.rect(?u.dl, geom.Rect{x: view.x + a, y: y, w: z - a, h: lh}, th.selection(?u.theme));
             }
             text.draw_line(?u.text, ?u.dl, u.theme.font, ?b.data[l.start], l.end - l.start, view.x, y, u.theme.text);
         }

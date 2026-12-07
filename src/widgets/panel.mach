@@ -41,7 +41,7 @@ pub fun begin_panel(u: *ui.Ui, key: str) Panel {
 
 pub fun end_panel(u: *ui.Ui, p: Panel) {
     ui.pop_id(u);
-    val used: geom.Vec2 = layout.pop(u);
+    val used: geom.Vec2 = layout.pop(u).used;
     val k:    *Kept     = ui.get[Kept](u, p.id);
     k.h = used.y + u.theme.pad * 2.0;
 }

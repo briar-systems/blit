@@ -11,7 +11,7 @@ use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.paint;
 
-# n labels across the row, the chosen one in the accent; changed when the choice moves
+# n labels across the row, the chosen one in primary, changed when the choice moves
 pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response {
     val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val r:   geom.Rect   = paint.labelled(u, row, nil);
@@ -30,7 +30,7 @@ pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response
         }
         if (@choice == i) { paint.accent(u, c, cr); }
         or { paint.control(u, c, cr); }
-        ui.label_center(u, labels[i], c, u.theme.text);
+        ui.label_center(u, labels[i], c, paint.ink(u, @choice == i));
         i = i + 1;
     }
     ui.pop_id(u);

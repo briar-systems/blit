@@ -82,15 +82,13 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     val r: geom.Rect = k.r;
     head = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
     paint.overlay(u, r);
-    ui.label_in(u, title, geom.Rect{x: head.x + paint.margin(u), y: head.y, w: geom.max(head.w - paint.margin(u) * 2.0 - xw, 0.0), h: row}, u.theme.text);
+    paint.title(u, r, title, xw);
     if (w.open != nil) {
         val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
         val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
-        if (xs.hovered) { draw.round(?u.dl, paint.mark(u, xr), paint.corner(u, paint.mark(u, xr)), th.hover(?u.theme, u.theme.overlay)); }
-        paint.cross(u, geom.inset(xr, row * 0.35), u.theme.muted);
+        paint.close(u, xr, xs);
         if (xs.clicked) { @w.open = false; }
     }
-    paint.rule(u, geom.Rect{x: r.x, y: r.y + row - 1.0, w: r.w, h: 2.0});
     val body: geom.Rect = geom.Rect{x: r.x, y: r.y + row, w: r.w, h: geom.max(r.h - row, 0.0)};
     draw.push_clip(?u.dl, body);
     layout.push(u, geom.pad(body, geom.edges(u.theme.pad)), ui.Axis.column{}, u.theme.gap);
@@ -103,10 +101,10 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
 
 pub fun end(u: *ui.Ui, win: Win) {
     if (!win.open) { ret; }
-    val used: geom.Vec2 = layout.pop(u);
+    val used: geom.Vec2 = layout.pop(u).used;
     draw.pop_clip(?u.dl);
     val k:  *Kept       = ui.get[Kept](u, win.id);
-    val g:  f32         = 12.0;
+    val g:  f32         = u.theme.unit * 0.75;
     val gr: geom.Rect   = geom.Rect{x: win.rect.x + win.rect.w - g, y: win.rect.y + win.rect.h - g, w: g, h: g};
     val gs: ui.Response = ui.interact(u, ui.id(u, "#grip"), gr, ui.Sense{drag: true});
     if (gs.hovered || gs.held) { ui.set_cursor(u, io.Cursor.resize_nwse{}); }
@@ -114,9 +112,8 @@ pub fun end(u: *ui.Ui, win: Win) {
         k.r.w = geom.max(k.r.w + gs.drag.x, MIN_W);
         k.r.h = geom.max(k.r.h + gs.drag.y, MIN_H);
     }
-    val c: geom.Vec2 = geom.Vec2{x: gr.x + g - 3.0, y: gr.y + g - 3.0};
-    draw.line(?u.dl, geom.Vec2{x: c.x - 8.0, y: c.y}, geom.Vec2{x: c.x, y: c.y - 8.0}, 1.0, th.shade(?u.theme, u.theme.muted, gs.hovered, gs.held));
-    draw.line(?u.dl, geom.Vec2{x: c.x - 4.0, y: c.y}, geom.Vec2{x: c.x, y: c.y - 4.0}, 1.0, th.shade(?u.theme, u.theme.muted, gs.hovered, gs.held));
+    val e: f32 = u.theme.border_w;
+    draw.triangle(?u.dl, geom.Vec2{x: gr.x + g - e, y: gr.y}, geom.Vec2{x: gr.x + g - e, y: gr.y + g - e}, geom.Vec2{x: gr.x, y: gr.y + g - e}, th.shade(?u.theme, u.theme.raised, gs.hovered, gs.held));
     ui.pop_id(u);
     layer.end(u, win.layer);
 }

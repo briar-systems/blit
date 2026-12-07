@@ -231,7 +231,7 @@ pub fun begin_pane(u: *ui.Ui, d: *Dock, title: str) Pane {
 pub fun end_pane(u: *ui.Ui, d: *Dock, p: Pane) {
     if (!p.open) { ret; }
     ui.pop_id(u);
-    val used: geom.Vec2 = layout.pop(u);
+    val used: geom.Vec2 = layout.pop(u).used;
     draw.pop_clip(?u.dl);
 }
 

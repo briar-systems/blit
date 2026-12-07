@@ -171,7 +171,7 @@ pub fun select(u: *ui.Ui, r: *Rows, selected: *usize) ui.Response {
         rs.changed = true;
     }
     rs.changed = rs.changed || moved;
-    if (@selected == r.index) { draw.rect(?u.dl, r.rect, th.chosen(?u.theme)); }
+    if (@selected == r.index) { draw.rect(?u.dl, r.rect, u.theme.primary); }
     or (rs.hovered) { draw.rect(?u.dl, r.rect, th.hover(?u.theme, u.theme.surface)); }
     rs.focused = r.focused && @selected == r.index;
     ret rs;
@@ -180,7 +180,7 @@ pub fun select(u: *ui.Ui, r: *Rows, selected: *usize) ui.Response {
 # close the view and draw its scroll bar
 pub fun end(u: *ui.Ui, r: *Rows) {
     ui.pop_id(u);
-    val used: geom.Vec2 = layout.pop(u);
+    val used: geom.Vec2 = layout.pop(u).used;
     draw.pop_clip(?u.dl);
     val mx: f64 = most(r);
     if (mx <= 0.0) { ret; }

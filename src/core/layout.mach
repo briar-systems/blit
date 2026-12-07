@@ -2,11 +2,13 @@
 #
 # the ui keeps a stack of frames. a widget asks next for a rect of a size per
 # axis, its natural size as px or fill to take the rest, and the top frame
-# places it and moves its pen. row, column and grid open a frame inside the
-# current one over the space left and end advances the parent by what the
-# items used, so nested frames size to their content. put pins the next rect
-# and size overrides the next widget's own sizes. a grid cell always takes
-# its column's full width.
+# places it and moves its pen. a fill names the least size its content needs,
+# so a frame knows both what its items covered and what they need, and a
+# container that fits its content (a popup, menu or tooltip) sizes to the
+# need. row, column and grid open a frame inside the current one over the
+# space left and end advances the parent by what the items used. put pins the
+# next rect and size overrides the next widget's own sizes. a grid cell always
+# takes its column's full width.
 
 use std.types.bool.false;
 use std.types.bool.true;
@@ -21,13 +23,25 @@ use vec: std.collections.vector;
 fwd blit.core.ui.Size;
 fwd blit.core.ui.Axis;
 fwd blit.core.ui.Frame;
+fwd blit.core.ui.Extent;
 
 pub fun px(v: f32) ui.Size {
     ret ui.Size.px{v};
 }
 
 pub fun fill() ui.Size {
-    ret ui.Size.fill{};
+    ret ui.Size.fill{0.0};
+}
+
+# the rest of the frame, needing at least least logical pixels
+pub fun fill_min(least: f32) ui.Size {
+    ret ui.Size.fill{least};
+}
+
+# what an item of size s needs, given the room r it was placed in
+fun need(s: ui.Size, r: f32) f32 {
+    if (sel s.fill) { ret s.fill; }
+    ret r;
 }
 
 fun top(u: *ui.Ui) *ui.Frame {
@@ -71,6 +85,7 @@ pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
         f.line = geom.max(f.line, r.h);
         f.col  = f.col + 1;
         f.used = geom.Vec2{x: f.area.w, y: geom.max(f.used.y, f.pen.y + f.line)};
+        f.fit  = geom.Vec2{x: geom.max(f.fit.x, need(ww, r.w) * n + f.gap * (n - 1.0)), y: f.used.y};
         if (f.col >= f.cols) {
             f.col   = 0;
             f.pen.y = f.pen.y + f.line + f.gap;
@@ -83,7 +98,10 @@ pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
         r.y = f.area.y;
         r.w = along(ww, f.area.w - f.pen.x);
         r.h = across(hh, f.area.h);
+        var lead: f32 = 0.0;
+        if (f.pen.x > 0.0) { lead = f.gap; }
         f.used  = geom.Vec2{x: f.pen.x + r.w, y: geom.max(f.used.y, r.h)};
+        f.fit   = geom.Vec2{x: f.fit.x + lead + need(ww, r.w), y: geom.max(f.fit.y, need(hh, r.h))};
         f.pen.x = f.pen.x + r.w + f.gap;
         ret r;
     }
@@ -92,6 +110,7 @@ pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
     r.w = across(ww, f.area.w);
     r.h = along(hh, f.area.h - f.pen.y);
     f.used  = geom.Vec2{x: geom.max(f.used.x, r.w), y: f.pen.y + r.h};
+    f.fit   = geom.Vec2{x: geom.max(f.fit.x, need(ww, r.w)), y: f.pen.y + r.h};
     f.pen.y = f.pen.y + r.h + f.gap;
     ret r;
 }
@@ -131,11 +150,12 @@ pub fun push(u: *ui.Ui, r: geom.Rect, axis: ui.Axis, gap: f32) {
     if (sel e.err) { u.store.oom = true; }
 }
 
-# close a frame opened by push, returning the extent its items used
-pub fun pop(u: *ui.Ui) geom.Vec2 {
-    if (u.frames.len <= 1) { ret geom.Vec2{}; }
+# close a frame opened by push, returning what its items covered and need
+pub fun pop(u: *ui.Ui) ui.Extent {
+    if (u.frames.len <= 1) { ret ui.Extent{}; }
     u.frames.len = u.frames.len - 1;
-    ret u.frames.data[u.frames.len].used;
+    val f: *ui.Frame = ?u.frames.data[u.frames.len];
+    ret ui.Extent{used: f.used, fit: f.fit};
 }
 
 fun open(u: *ui.Ui, axis: ui.Axis, cols: u32) {
@@ -163,11 +183,11 @@ pub fun grid(u: *ui.Ui, cols: u32) {
 
 # close a row, column or grid and advance the parent past what it used
 pub fun end(u: *ui.Ui) {
-    val used: geom.Vec2 = pop(u);
-    val f:    *ui.Frame = top(u);
+    val e: ui.Extent = pop(u);
+    val f: *ui.Frame = top(u);
     if (f.cols == 0 && sel f.axis.row) {
-        val r: geom.Rect = next(u, ui.Size.px{used.x}, ui.Size.px{used.y});
+        val r: geom.Rect = next(u, ui.Size.px{e.used.x}, ui.Size.px{e.used.y});
         ret;
     }
-    val r: geom.Rect = next(u, ui.Size.fill{}, ui.Size.px{used.y});
+    val r: geom.Rect = next(u, ui.Size.fill{e.fit.x}, ui.Size.px{e.used.y});
 }

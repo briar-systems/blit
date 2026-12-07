@@ -116,7 +116,7 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
     val face: geom.Rect = geom.Rect{x: geom.round(r.x), y: r.y, w: geom.max(geom.round(r.w) - 1.0, 0.0), h: r.h};
     if (on) { paint.accent(u, face, rs); }
     or { paint.control(u, face, rs); }
-    val c: color.Color = u.theme.text;
+    val c: color.Color = paint.ink(u, on);
     ui.label_in(u, label, geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad - cw, 0.0), h: r.h}, c);
     if (closable && (on || rs.hovered || close.hovered)) {
         val m: geom.Rect = paint.mark(u, mark);
@@ -128,7 +128,7 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
 
 pub fun end(u: *ui.Ui, t: *Tabs) {
     ui.pop_id(u);
-    draw.rect(?u.dl, geom.Rect{x: t.rect.x, y: t.rect.y + t.rect.h - 1.0, w: t.rect.w, h: 1.0}, th.chosen(?u.theme));
+    draw.rect(?u.dl, geom.Rect{x: t.rect.x, y: t.rect.y + t.rect.h - 1.0, w: t.rect.w, h: 1.0}, u.theme.primary);
     val k: *Kept = ui.get[Kept](u, t.id);
     k.natural = t.natural;
 }

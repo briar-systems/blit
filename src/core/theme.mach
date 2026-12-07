@@ -14,9 +14,9 @@ use blit.core.text;
 # ---
 # background: behind everything
 # surface:    panels, windows and other containers
-# raised:     control frames at rest: buttons, tracks, fields
+# raised:     control frames at rest: buttons, tracks, fields, neutral
 # overlay:    popups, menus, tooltips
-# primary:    the accent: checked, selected, focused and filled parts
+# primary:    the accent, only on values and choices: marks, grabs, fills and chosen parts
 # secondary:  a second accent, the second series of a chart
 # tertiary:   a third accent, the third series of a chart
 # text:       body text
@@ -67,7 +67,7 @@ pub rec Theme {
 pub val DEFAULT: Theme = Theme{
     background: color.Color{r: 0.060, g: 0.060, b: 0.060, a: 1.0},
     surface:    color.Color{r: 0.090, g: 0.090, b: 0.095, a: 1.0},
-    raised:     color.Color{r: 0.250, g: 0.090, b: 0.250, a: 1.0},
+    raised:     color.Color{r: 0.200, g: 0.200, b: 0.210, a: 1.0},
     overlay:    color.Color{r: 0.080, g: 0.080, b: 0.080, a: 1.0},
     primary:    color.Color{r: 1.000, g: 0.000, b: 1.000, a: 1.0},
     secondary:  color.Color{r: 1.000, g: 0.700, b: 0.000, a: 1.0},
@@ -99,7 +99,7 @@ pub fun light() Theme {
     var t: Theme = DEFAULT;
     t.background = color.Color{r: 0.940, g: 0.940, b: 0.940, a: 1.0};
     t.surface    = color.Color{r: 0.980, g: 0.980, b: 0.980, a: 1.0};
-    t.raised     = color.Color{r: 0.930, g: 0.800, b: 0.930, a: 1.0};
+    t.raised     = color.Color{r: 0.860, g: 0.860, b: 0.870, a: 1.0};
     t.overlay    = color.Color{r: 1.000, g: 1.000, b: 1.000, a: 1.0};
     t.text       = color.Color{r: 0.000, g: 0.000, b: 0.000, a: 1.0};
     t.muted      = color.Color{r: 0.600, g: 0.600, b: 0.600, a: 1.0};
@@ -107,19 +107,19 @@ pub fun light() Theme {
     ret t;
 }
 
-# a role shaded for the pointer over it, a quarter of the way to primary
+# a role shaded for the pointer over it, a tenth of the way to text
 pub fun hover(t: *Theme, c: color.Color) color.Color {
-    ret color.mix(c, t.primary, 0.25);
+    ret color.mix(c, t.text, 0.1);
 }
 
-# a role shaded for a press held on it, half way to primary
+# a role shaded for a press held on it, a fifth of the way to text
 pub fun press(t: *Theme, c: color.Color) color.Color {
-    ret color.mix(c, t.primary, 0.5);
+    ret color.mix(c, t.text, 0.2);
 }
 
-# the fill of a chosen part: a selected row, segment, tab or option
-pub fun chosen(t: *Theme) color.Color {
-    ret color.mix(t.raised, t.primary, 0.45);
+# the highlight behind selected text, a neutral shade so the text stays readable
+pub fun selection(t: *Theme) color.Color {
+    ret color.mix(t.raised, t.text, 0.3);
 }
 
 # a role shaded by interaction state, the shade every control fill takes

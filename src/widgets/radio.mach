@@ -21,11 +21,9 @@ pub fun radio(u: *ui.Ui, s: str, choice: *usize, value: usize) ui.Response {
         rs.changed = true;
     }
     val box: geom.Rect = paint.cell(u, r);
-    paint.control(u, box, rs);
-    if (@choice == value) {
-        val m: geom.Rect = paint.mark(u, box);
-        draw.round(?u.dl, m, paint.corner(u, m), u.theme.primary);
-    }
+    val o:   geom.Vec2 = geom.center(box);
+    draw.circle(?u.dl, o, b * 0.5, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
+    if (@choice == value) { draw.circle(?u.dl, o, b * 0.5 - paint.space(u), u.theme.primary); }
     ui.label_in(u, s, geom.Rect{x: box.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;
 }

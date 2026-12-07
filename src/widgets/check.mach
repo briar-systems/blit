@@ -22,7 +22,10 @@ pub fun check(u: *ui.Ui, s: str, v: *bool) ui.Response {
     }
     val box: geom.Rect = paint.cell(u, r);
     paint.control(u, box, rs);
-    if (@v) { paint.check(u, paint.mark(u, box), u.theme.primary); }
+    if (@v) {
+        val m: geom.Rect = paint.mark(u, box);
+        draw.round(?u.dl, m, paint.corner(u, m), u.theme.primary);
+    }
     ui.label_in(u, s, geom.Rect{x: box.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;
 }

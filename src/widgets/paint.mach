@@ -5,6 +5,7 @@
 
 use std.types.bool.bool;
 use std.types.bool.false;
+use std.types.bool.true;
 use std.types.string.str;
 
 use blit.core.color;
@@ -106,9 +107,9 @@ pub fun fill(u: *ui.Ui, r: geom.Rect, c: color.Color) {
     draw.stroke(?u.dl, r, q, u.theme.border_w, u.theme.border);
 }
 
-# the frame of a part that is chosen: a selected segment, row, tab or option
+# the frame of a part that is chosen, a selected segment, row, tab or option, in primary
 pub fun accent(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
-    draw.round(?u.dl, r, corner(u, r), th.shade(?u.theme, th.chosen(?u.theme), rs.hovered, rs.held));
+    draw.round(?u.dl, r, corner(u, r), lit(u, rs));
 }
 
 # a container's background
@@ -120,6 +121,21 @@ pub fun surface(u: *ui.Ui, r: geom.Rect) {
 pub fun overlay(u: *ui.Ui, r: geom.Rect) {
     draw.shadow(?u.dl, geom.offset(r, geom.Vec2{x: 0.0, y: 2.0}), u.theme.radius, 10.0, u.theme.shadow);
     fill(u, r, u.theme.overlay);
+}
+
+# the title bar across the top unit of a floating surface r, inside its border, with the title at margin
+pub fun title(u: *ui.Ui, r: geom.Rect, s: str, right: f32) {
+    val b: f32       = u.theme.border_w;
+    val h: geom.Rect = geom.Rect{x: r.x + b, y: r.y + b, w: geom.max(r.w - b * 2.0, 0.0), h: u.theme.unit - b};
+    draw.rect(?u.dl, h, u.theme.raised);
+    ui.label_in(u, s, geom.Rect{x: r.x + margin(u), y: r.y, w: geom.max(r.w - margin(u) * 2.0 - right, 0.0), h: u.theme.unit}, u.theme.text);
+}
+
+# a close mark in the unit square r, its mark lit while hot
+pub fun close(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
+    val m: geom.Rect = mark(u, r);
+    if (rs.hovered || rs.held) { draw.round(?u.dl, m, corner(u, m), th.shade(?u.theme, u.theme.raised, true, rs.held)); }
+    cross(u, geom.inset(m, space(u)), u.theme.text);
 }
 
 # a solid arrowhead of size s centred on p pointing along d
