@@ -25,7 +25,7 @@ rec Kept {
     open: bool;
 }
 
-# a dropdown over options; changed when the choice moves
+# a dropdown over options, changed when the choice moves
 pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) ui.Response {
     val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.row));
     var lw: f32       = 0.0;

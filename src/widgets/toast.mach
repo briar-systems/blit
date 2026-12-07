@@ -14,12 +14,12 @@ use std.types.string.str_len;
 use blit.core.draw;
 use blit.core.geom;
 use bid: blit.core.id;
+use blit.core.io;
 use blit.core.layer;
 use blit.core.text;
 use blit.core.ui;
 use blit.widgets.paint;
 use blit.widgets.probe;
-use blit.core.io;
 use allo: std.allocator;
 use std.memory;
 

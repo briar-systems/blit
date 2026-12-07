@@ -17,13 +17,13 @@ use std.types.string.str_len;
 use blit.core.draw;
 use blit.core.geom;
 use bid: blit.core.id;
+use blit.core.io;
 use blit.core.layout;
 use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.paint;
 use blit.widgets.popup;
 use blit.widgets.probe;
-use blit.core.io;
 use allo: std.allocator;
 
 pub rec Bar {
@@ -197,7 +197,7 @@ pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
     ret m;
 }
 
-# an item in an open menu with an optional shortcut shown on the right; a click closes the chain
+# an item in an open menu with an optional shortcut shown on the right, closing the chain when clicked
 pub fun item(u: *ui.Ui, label: str, shortcut: str) ui.Response {
     val lv: *Level      = top(u);
     val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));

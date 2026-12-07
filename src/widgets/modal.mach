@@ -87,7 +87,7 @@ pub fun end_modal(u: *ui.Ui, m: Modal) {
     layer.end(u, m.layer);
 }
 
-# ask a question with n answers, giving the index chosen or n while undecided; escape picks the last
+# ask a question with n answers, giving the index chosen or n while undecided, escape picking the last
 pub fun confirm(u: *ui.Ui, key: str, title: str, message: str, labels: *str, n: usize) usize {
     ui.push_id(u, key);
     var open:   bool  = true;

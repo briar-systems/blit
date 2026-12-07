@@ -1,0 +1,177 @@
+# floating windows: moved by the title bar, resized from the corner, raised by a press
+#
+# a window keeps its rect in the state store, seeded from Window.rect the
+# first time, and its title bar always stays reachable on screen. a close
+# button shows when the options carry an open flag, and clears it. draw the
+# content only while the window is open, and call end_window either way.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layer;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# smallest size a resize leaves a window
+pub val MIN_W: f32 = 120.0;
+pub val MIN_H: f32 = 64.0;
+
+# a window's options
+# ---
+# rect: where it first opens
+# open: a flag the close button clears, or nil for no close button
+pub rec Window {
+    rect: geom.Rect;
+    open: *bool;
+}
+
+pub rec Win {
+    id:    u64;
+    open:  bool;
+    rect:  geom.Rect;
+    body:  geom.Rect;
+    layer: layer.Layer;
+}
+
+rec Kept {
+    r:   geom.Rect;
+    set: bool;
+}
+
+fun reachable(u: *ui.Ui, r: geom.Rect) geom.Rect {
+    var o: geom.Rect = r;
+    val s: geom.Rect = u.screen;
+    o.x = geom.clamp(o.x, s.x + 40.0 - o.w, s.x + s.w - 40.0);
+    o.y = geom.clamp(o.y, s.y, s.y + s.h - u.theme.row);
+    ret o;
+}
+
+# open a window titled title, its id and kept rect keyed by the title
+pub fun begin_window(u: *ui.Ui, title: str, w: Window) Win {
+    val id: u64 = ui.id(u, title);
+    var win: Win;
+    win.id = id;
+    if (w.open != nil && !@w.open) { ret win; }
+    val k: *Kept = ui.get[Kept](u, id);
+    if (!k.set) {
+        k.r   = w.rect;
+        k.set = true;
+    }
+    k.r = reachable(u, k.r);
+    val l:   layer.Layer = layer.begin(u, id, layer.Order.window{}, k.r);
+    val row: f32         = u.theme.row;
+    ui.push_scope(u, id);
+    var head: geom.Rect = geom.Rect{x: k.r.x, y: k.r.y, w: k.r.w, h: row};
+    var xw:   f32       = 0.0;
+    if (w.open != nil) { xw = row; }
+    val hs: ui.Response = ui.interact(u, ui.id(u, "#title"), geom.Rect{x: head.x, y: head.y, w: head.w - xw, h: row}, ui.Sense{drag: true});
+    if (hs.held) {
+        k.r.x = k.r.x + hs.drag.x;
+        k.r.y = k.r.y + hs.drag.y;
+        ui.set_cursor(u, io.Cursor.move{});
+    }
+    val r: geom.Rect = k.r;
+    head = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
+    paint.overlay(u, r);
+    ui.label_in(u, title, geom.Rect{x: head.x + u.theme.pad, y: head.y, w: geom.max(head.w - u.theme.pad * 2.0 - xw, 0.0), h: row}, u.theme.text);
+    if (w.open != nil) {
+        val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
+        val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
+        if (xs.hovered) { draw.round(?u.dl, geom.inset(xr, 4.0), geom.radii(u.theme.radius), th.hover(?u.theme, u.theme.overlay)); }
+        paint.cross(u, geom.inset(xr, row * 0.35), u.theme.muted);
+        if (xs.clicked) { @w.open = false; }
+    }
+    paint.rule(u, geom.Rect{x: r.x, y: r.y + row - 1.0, w: r.w, h: 2.0});
+    val body: geom.Rect = geom.Rect{x: r.x, y: r.y + row, w: r.w, h: geom.max(r.h - row, 0.0)};
+    draw.push_clip(?u.dl, body);
+    layout.push(u, geom.pad(body, geom.edges(u.theme.pad)), ui.Axis.column{}, u.theme.gap);
+    win.open  = true;
+    win.rect  = r;
+    win.body  = body;
+    win.layer = l;
+    ret win;
+}
+
+pub fun end_window(u: *ui.Ui, win: Win) {
+    if (!win.open) { ret; }
+    val used: geom.Vec2 = layout.pop(u);
+    draw.pop_clip(?u.dl);
+    val k:  *Kept       = ui.get[Kept](u, win.id);
+    val g:  f32         = 12.0;
+    val gr: geom.Rect   = geom.Rect{x: win.rect.x + win.rect.w - g, y: win.rect.y + win.rect.h - g, w: g, h: g};
+    val gs: ui.Response = ui.interact(u, ui.id(u, "#grip"), gr, ui.Sense{drag: true});
+    if (gs.hovered || gs.held) { ui.set_cursor(u, io.Cursor.resize_nwse{}); }
+    if (gs.held) {
+        k.r.w = geom.max(k.r.w + gs.drag.x, MIN_W);
+        k.r.h = geom.max(k.r.h + gs.drag.y, MIN_H);
+    }
+    val c: geom.Vec2 = geom.Vec2{x: gr.x + g - 3.0, y: gr.y + g - 3.0};
+    draw.line(?u.dl, geom.Vec2{x: c.x - 8.0, y: c.y}, geom.Vec2{x: c.x, y: c.y - 8.0}, 1.0, th.shade(?u.theme, u.theme.muted, gs.hovered, gs.held));
+    draw.line(?u.dl, geom.Vec2{x: c.x - 4.0, y: c.y}, geom.Vec2{x: c.x, y: c.y - 4.0}, 1.0, th.shade(?u.theme, u.theme.muted, gs.hovered, gs.held));
+    ui.pop_id(u);
+    layer.end(u, win.layer);
+}
+
+#[testing]
+fun scene(u: *ui.Ui) geom.Rect {
+    val win: Win = begin_window(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}});
+    end_window(u, win);
+    ret win.rect;
+}
+
+#[testing]
+fun step(u: *ui.Ui, t: f64, s: probe.Step) geom.Rect {
+    probe.begin(u, t, s);
+    val r: geom.Rect = scene(u);
+    val o: io.Output = ui.end(u);
+    ret r;
+}
+
+test window__title_drag_moves_and_grip_resizes {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    val r0: geom.Rect = step(?u, 0.0, probe.at(60.0, 60.0));
+    val r1: geom.Rect = step(?u, 0.1, probe.press(60.0, 60.0));
+    val r2: geom.Rect = step(?u, 0.2, probe.Step{x: 90.0, y: 70.0, down: io.BUTTON_LEFT});
+    val r3: geom.Rect = step(?u, 0.3, probe.release(90.0, 70.0));
+    if (r3.x != 80.0 || r3.y != 60.0) { ret 2; }
+    val gx: f32       = r3.x + r3.w - 4.0;
+    val gy: f32       = r3.y + r3.h - 4.0;
+    val r4: geom.Rect = step(?u, 0.4, probe.at(gx, gy));
+    val r5: geom.Rect = step(?u, 0.5, probe.press(gx, gy));
+    val r6: geom.Rect = step(?u, 0.6, probe.Step{x: gx + 20.0, y: gy + 10.0, down: io.BUTTON_LEFT});
+    val r7: geom.Rect = step(?u, 0.7, probe.release(gx + 20.0, gy + 10.0));
+    if (r7.w != 220.0 || r7.h != 160.0) { ret 3; }
+}
+
+test window__close_button_clears_open {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var open: bool  = true;
+    val opts: Window = Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}, open: ?open};
+    val x: f32 = 50.0 + 200.0 - 10.0;
+    var steps: [3]probe.Step;
+    steps[0] = probe.at(x, 60.0);
+    steps[1] = probe.press(x, 60.0);
+    steps[2] = probe.release(x, 60.0);
+    var i: u64 = 0;
+    for (i < 3) {
+        probe.begin(?u, i::f64 * 0.1, steps[i]);
+        val win: Win = begin_window(?u, "Tools", opts);
+        end_window(?u, win);
+        val o: io.Output = ui.end(?u);
+        i = i + 1;
+    }
+    if (open) { ret 2; }
+}
