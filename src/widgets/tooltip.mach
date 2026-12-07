@@ -1,0 +1,149 @@
+# tooltips: text or custom content near the pointer once it rests on a widget
+#
+# a tooltip waits until the pointer has rested on its widget for DELAY
+# seconds, asking the host to wake for it, then floats in the tooltip tier
+# beside the pointer, kept on screen and never under the pointer itself.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.layer;
+use blit.core.layout;
+use blit.core.text;
+use blit.core.ui;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# seconds the pointer rests before a tooltip shows
+pub val DELAY: f64 = 0.5;
+
+# widest a text tooltip grows before it wraps
+pub val WIDTH: f32 = 280.0;
+
+pub rec Tip {
+    id:    u64;
+    open:  bool;
+    rect:  geom.Rect;
+    layer: layer.Layer;
+}
+
+rec Rest {
+    since: f64;
+    at:    geom.Vec2;
+    on:    bool;
+}
+
+rec Kept {
+    size: geom.Vec2;
+}
+
+# whether the pointer has rested on rs long enough to show its tooltip
+pub fun due(u: *ui.Ui, rs: ui.Response) bool {
+    val k: *Rest = ui.get[Rest](u, rs.id);
+    if (!rs.hovered) {
+        k.on = false;
+        ret false;
+    }
+    val moved: bool = k.at.x != u.mouse.x || k.at.y != u.mouse.y;
+    if (!k.on || (moved && u.time - k.since < DELAY)) {
+        k.on    = true;
+        k.since = u.time;
+        k.at    = u.mouse;
+    }
+    if (u.time - k.since < DELAY) {
+        ui.wake_at(u, k.since + DELAY);
+        ret false;
+    }
+    ret true;
+}
+
+fun near(u: *ui.Ui, w: f32, h: f32) geom.Rect {
+    var r: geom.Rect = geom.keep_inside(geom.Rect{x: u.mouse.x + 12.0, y: u.mouse.y + 18.0, w: w, h: h}, u.screen);
+    if (geom.contains(geom.expand(r, 2.0), u.mouse)) {
+        r.y = u.mouse.y - h - 6.0;
+        r   = geom.keep_inside(r, u.screen);
+    }
+    ret r;
+}
+
+# open custom tooltip content for the widget rs once due, as a padded column
+pub fun begin_tooltip(u: *ui.Ui, rs: ui.Response) Tip {
+    var t: Tip;
+    t.id = bid.of(rs.id, "tip");
+    if (!due(u, rs)) { ret t; }
+    val k: *Kept     = ui.get[Kept](u, t.id);
+    val r: geom.Rect = near(u, k.size.x, k.size.y);
+    t.open  = true;
+    t.rect  = r;
+    t.layer = layer.begin(u, t.id, layer.Order.tooltip{}, r);
+    paint.overlay(u, r);
+    draw.push_clip(?u.dl, r);
+    val pad: f32 = u.theme.pad * 0.5;
+    layout.push(u, geom.Rect{x: r.x + pad, y: r.y + pad, w: WIDTH, h: 100000.0}, ui.Axis.column{}, u.theme.gap);
+    ui.push_scope(u, t.id);
+    ret t;
+}
+
+pub fun end_tooltip(u: *ui.Ui, t: Tip) {
+    if (!t.open) { ret; }
+    ui.pop_id(u);
+    val used: geom.Vec2 = layout.pop(u);
+    draw.pop_clip(?u.dl);
+    val pad: f32   = u.theme.pad * 0.5;
+    val k:   *Kept = ui.get[Kept](u, t.id);
+    k.size = geom.Vec2{x: used.x + pad * 2.0, y: used.y + pad * 2.0};
+    layer.end(u, t.layer);
+}
+
+# show s beside the pointer once it rests on rs, returning whether it shows
+pub fun tooltip(u: *ui.Ui, rs: ui.Response, s: str) bool {
+    if (!due(u, rs)) { ret false; }
+    val n:   usize     = str_len(s);
+    val k:   f32       = u.scale;
+    val pad: f32       = u.theme.pad * 0.5;
+    val w:   f32       = geom.min(text.width_n(?u.text, u.theme.font, k, s, n), WIDTH);
+    val h:   f32       = text.lines(?u.text, u.theme.font, k, s, n, w + 1.0)::f32 * ui.line_height(u);
+    val r:   geom.Rect = near(u, w + pad * 2.0 + 1.0, h + pad * 2.0);
+    val l:   layer.Layer = layer.begin(u, bid.of(rs.id, "tip"), layer.Order.tooltip{}, r);
+    paint.overlay(u, r);
+    val used: f32 = text.draw_wrapped(?u.text, ?u.dl, u.theme.font, s, n, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
+    layer.end(u, l);
+    ret true;
+}
+
+#[testing]
+fun scene(u: *ui.Ui) bool {
+    val r:  geom.Rect   = layout.next(u, layout.px(60.0), layout.px(20.0));
+    val rs: ui.Response = ui.interact(u, ui.id(u, "w"), r, ui.Sense{});
+    ret tooltip(u, rs, "hello");
+}
+
+test tooltip__shows_after_a_rest {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    probe.begin(?u, 0.0, probe.at(10.0, 10.0));
+    val s0: bool      = scene(?u);
+    val o0: io.Output = ui.end(?u);
+    probe.begin(?u, 0.1, probe.at(10.0, 10.0));
+    val s1: bool      = scene(?u);
+    val o1: io.Output = ui.end(?u);
+    if (s0 || s1 || o1.wake <= 0.1) { ret 2; }
+    probe.begin(?u, 0.7, probe.at(10.0, 10.0));
+    val s2: bool      = scene(?u);
+    val o2: io.Output = ui.end(?u);
+    if (!s2) { ret 3; }
+    probe.begin(?u, 0.8, probe.at(200.0, 200.0));
+    val s3: bool      = scene(?u);
+    val o3: io.Output = ui.end(?u);
+    if (s3) { ret 4; }
+}
