@@ -1,12 +1,17 @@
 # the gallery's interface, one function over its own state
 
 use std.types.bool.bool;
+use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
 
 use blit.core;
 use w: blit.widgets;
+use blit.widgets.tabs;
+use blit.widgets.table;
+use blit.widgets.plot;
+
 
 pub rec App {
     running: bool;
@@ -19,6 +24,13 @@ pub rec App {
     clicks:  u32;
     name:    [64]u8;
     buf:     w.Buffer;
+    count:   f32;
+    pick:    usize;
+    item:    usize;
+    tab:     usize;
+    notes:   [256]u8;
+    nbuf:    w.Buffer;
+    row:     usize;
 }
 
 pub fun init(s: *App) {
@@ -27,9 +39,19 @@ pub fun init(s: *App) {
     s.rate    = 0.4;
     s.zoom    = 2.0;
     s.buf     = w.buffer(?s.name[0], 64);
+    s.count   = 12.0;
+    s.nbuf    = w.buffer(?s.notes[0], 256);
 }
 
 val MODES: [3]str = [3]str{"cells", "heat", "age"};
+val RULES: [4]str = [4]str{"conway", "highlife", "seeds", "day and night"};
+val ITEMS: [6]str = [6]str{"glider", "blinker", "pulsar", "toad", "beacon", "spaceship"};
+val WAVE:  [16]f32 = [16]f32{0.2, 0.5, 0.4, 0.8, 0.6, 0.9, 0.3, 0.5, 0.7, 0.4, 0.6, 1.0, 0.8, 0.5, 0.6, 0.3};
+val COLS:  [3]table.Column = [3]table.Column{
+    table.Column{title: "pattern", width: 120.0, min: 40.0},
+    table.Column{title: "period", width: 70.0, min: 40.0},
+    table.Column{title: "cells", width: 70.0, min: 40.0}
+};
 
 pub fun frame(u: *core.Ui, s: *App) {
     val full: core.Rect = u.screen;
@@ -56,4 +78,44 @@ pub fun frame(u: *core.Ui, s: *App) {
     }
     w.end_section(u, sec);
     w.end_panel(u, p);
+
+    core.layout.put(u, core.Rect{x: 392.0, y: 16.0, w: 360.0, h: 0.0});
+    val q: w.Panel = w.begin_panel(u, "more");
+    val tb: tabs.Tabs = tabs.begin(u, "tabs", ?s.tab);
+    val t0: core.Response = tabs.tab(u, ?tb, "inputs", false);
+    val t1: core.Response = tabs.tab(u, ?tb, "data", false);
+    tabs.end(u, ?tb);
+    if (s.tab == 0) {
+        val n:  core.Response = w.number(u, "count", ?s.count, w.Range{lo: 0.0, hi: 100.0, step: 1.0});
+        val se: core.Response = w.select(u, "rule", ?s.pick, ?RULES[0], 4);
+        core.layout.row(u);
+        val b1: core.Response = w.button(u, "run");
+        val b2: core.Response = w.button(u, "reset");
+        val sw0: core.Response = w.color.swatch(u, "c0", u.theme.primary);
+        val sw1: core.Response = w.color.swatch(u, "c1", u.theme.secondary);
+        val sw2: core.Response = w.color.swatch(u, "c2", core.color.with_alpha(u.theme.tertiary, 0.5));
+        core.layout.end(u);
+        val ta: core.Response = w.textarea(u, "notes", ?s.nbuf, core.layout.px(u.theme.unit * 3.0));
+    }
+    w.end_panel(u, q);
+
+    core.layout.put(u, core.Rect{x: 768.0, y: 16.0, w: 360.0, h: 0.0});
+    val d: w.Panel = w.begin_panel(u, "data");
+    {
+        val li: core.Response = w.list(u, "patterns", ?ITEMS[0], 6, ?s.item, core.layout.px(u.theme.unit * 4.0));
+        var t: table.Table = table.begin(u, "table", ?COLS[0], 3, 6, core.layout.px(u.theme.unit * 5.0));
+        var rsel: usize = s.row;
+        for (table.next(u, ?t)) {
+            val i: usize = t.rows.index;
+            val c0: core.Rect = table.cell(u, ?t, 0);
+            core.ui.label_in(u, ITEMS[i], c0, u.theme.text);
+            val c1: core.Rect = table.cell(u, ?t, 1);
+            core.ui.label_in(u, "2", c1, u.theme.muted);
+            val c2: core.Rect = table.cell(u, ?t, 2);
+            core.ui.label_in(u, "5", c2, u.theme.muted);
+        }
+        table.end(u, ?t);
+        val sp: core.Response = plot.sparkline(u, ?WAVE[0], 16, u.theme.unit * 2.0);
+    }
+    w.end_panel(u, d);
 }
