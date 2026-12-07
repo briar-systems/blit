@@ -34,3 +34,4 @@ fwd blit.widgets.section.begin_section;
 fwd blit.widgets.section.end_section;
 fwd blit.widgets.dnd;
 fwd blit.widgets.tabs;
+fwd blit.widgets.dock;

@@ -1,0 +1,509 @@
+# a dock space: panes arranged in a tree of splits, the panes of a leaf as tabs
+#
+# the panes are declared each frame between begin_dock and end_dock, and a
+# pane's open field says it is its leaf's shown tab so its content should be
+# drawn. the tree lives in the state store as one fixed record, so a dock
+# holds at most NODE_MAX nodes (8 leaves) and PANE_MAX panes, and a split
+# that would pass the bound is refused. a new pane joins the first leaf.
+# splitter bars drag to resize. dragging a pane's tab over a leaf shows its
+# drop zones, and a drop on the left, right, top or bottom splits that leaf
+# while the centre joins it, the leaf the pane left collapsing when empty. a
+# pane not declared for IDLE_MAX frames leaves the tree. panes cannot float
+# outside the dock.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.dnd;
+use blit.widgets.probe;
+use blit.widgets.tabs;
+use allo: std.allocator;
+
+pub val NODE_MAX: usize = 15;
+pub val PANE_MAX: usize = 32;
+pub val IDLE_MAX: u32 = 60;
+
+val NIL:   u8 = 0xFF;
+val FREE:  u8 = 0;
+val LEAF:  u8 = 1;
+val SPLIT: u8 = 2;
+
+# thickness of a splitter bar in logical pixels
+val GAP: f32 = 4.0;
+
+# a split's axis 0 puts a left of b, axis 1 puts a above b
+rec Node {
+    sel:    u64;
+    share:  f32;
+    kind:   u8;
+    axis:   u8;
+    a:      u8;
+    b:      u8;
+    parent: u8;
+}
+
+rec Slot {
+    id:    u64;
+    last:  u32;
+    leaf:  u8;
+    order: u8;
+    used:  bool;
+}
+
+rec Tree {
+    nodes: [15]Node;
+    panes: [32]Slot;
+    root:  u8;
+    init:  bool;
+}
+
+# an open dock space
+# ---
+# id:     the dock's id
+# rect:   the space it fills
+# rects:  each node's rect this frame
+# titles: each pane slot's title, as declared this frame
+pub rec Dock {
+    id:     u64;
+    rect:   geom.Rect;
+    rects:  [15]geom.Rect;
+    titles: [32]str;
+}
+
+# a declared pane
+# ---
+# id:   the pane's id
+# open: it is the shown tab of its leaf, so draw its content between begin_pane and end_pane
+# rect: its content rect
+pub rec Pane {
+    id:   u64;
+    open: bool;
+    rect: geom.Rect;
+}
+
+fun tree(u: *ui.Ui, d: *Dock) *Tree {
+    val t: *Tree = ui.get[Tree](u, d.id);
+    if (!t.init) {
+        t.init = true;
+        t.root = 0;
+        var i: usize = 0;
+        for (i < NODE_MAX) {
+            t.nodes[i] = Node{sel: 0, share: 0.5, kind: FREE, axis: 0, a: NIL, b: NIL, parent: NIL};
+            i          = i + 1;
+        }
+        t.nodes[0].kind = LEAF;
+    }
+    ret t;
+}
+
+fun place(t: *Tree, n: u8, r: geom.Rect, out: *[15]geom.Rect) {
+    out[0][n] = r;
+    val nd: *Node = ?t.nodes[n];
+    if (nd.kind != SPLIT) { ret; }
+    if (nd.axis == 0) {
+        val wa: f32 = geom.max((r.w - GAP) * nd.share, 0.0);
+        place(t, nd.a, geom.Rect{x: r.x, y: r.y, w: wa, h: r.h}, out);
+        place(t, nd.b, geom.Rect{x: r.x + wa + GAP, y: r.y, w: geom.max(r.w - wa - GAP, 0.0), h: r.h}, out);
+        ret;
+    }
+    val ha: f32 = geom.max((r.h - GAP) * nd.share, 0.0);
+    place(t, nd.a, geom.Rect{x: r.x, y: r.y, w: r.w, h: ha}, out);
+    place(t, nd.b, geom.Rect{x: r.x, y: r.y + ha + GAP, w: r.w, h: geom.max(r.h - ha - GAP, 0.0)}, out);
+}
+
+fun content(u: *ui.Ui, r: geom.Rect) geom.Rect {
+    val bar: f32 = geom.min(u.theme.row, r.h);
+    ret geom.Rect{x: r.x, y: r.y + bar, w: r.w, h: r.h - bar};
+}
+
+fun splitter(u: *ui.Ui, d: *Dock, t: *Tree, i: usize) {
+    val nd: *Node     = ?t.nodes[i];
+    val r:  geom.Rect = d.rects[i];
+    val a:  geom.Rect = d.rects[nd.a];
+    var bar:  geom.Rect;
+    var span: f32;
+    if (nd.axis == 0) {
+        bar  = geom.Rect{x: a.x + a.w, y: r.y, w: GAP, h: r.h};
+        span = r.w - GAP;
+    }
+    or {
+        bar  = geom.Rect{x: r.x, y: a.y + a.h, w: r.w, h: GAP};
+        span = r.h - GAP;
+    }
+    val rs: ui.Response = ui.interact(u, ui.id_int(u, 0x5000 + i::u64), bar, ui.Sense{click: true, drag: true});
+    if (rs.hovered || rs.held) {
+        if (nd.axis == 0) { ui.set_cursor(u, io.Cursor.resize_h{}); }
+        or { ui.set_cursor(u, io.Cursor.resize_v{}); }
+    }
+    if (rs.held && span > 0.0) {
+        var d0: f32 = rs.drag.x;
+        if (nd.axis != 0) { d0 = rs.drag.y; }
+        nd.share = geom.clamp(nd.share + d0 / span, 0.05, 0.95);
+    }
+    if (rs.hovered || rs.held) { draw.rect(?u.dl, bar, th.shade(?u.theme, u.theme.border, rs.hovered, rs.held)); }
+}
+
+# open a dock space filling the rest of the frame
+pub fun begin_dock(u: *ui.Ui, key: str) Dock {
+    var d: Dock;
+    d.id   = ui.id(u, key);
+    d.rect = layout.next(u, layout.fill(), layout.fill());
+    val t:  *Tree       = tree(u, ?d);
+    val rs: ui.Response = ui.interact(u, d.id, d.rect, ui.Sense{});
+    place(t, t.root, d.rect, ?d.rects);
+    draw.rect(?u.dl, d.rect, u.theme.background);
+    ui.push_scope(u, d.id);
+    var i: usize = 0;
+    for (i < NODE_MAX) {
+        if (t.nodes[i].kind == LEAF) { draw.rect(?u.dl, content(u, d.rects[i]), u.theme.surface); }
+        or (t.nodes[i].kind == SPLIT) { splitter(u, ?d, t, i); }
+        i = i + 1;
+    }
+    ret d;
+}
+
+fun stamp(u: *ui.Ui) u32 {
+    ret (u.frame & 0xFFFFFFFF)::u32;
+}
+
+fun first_leaf(t: *Tree) u8 {
+    var n: u8 = t.root;
+    for (t.nodes[n].kind == SPLIT) { n = t.nodes[n].a; }
+    ret n;
+}
+
+fun next_order(t: *Tree, leaf: u8) u8 {
+    var m: u8    = 0;
+    var i: usize = 0;
+    for (i < PANE_MAX) {
+        if (t.panes[i].used && t.panes[i].leaf == leaf && t.panes[i].order >= m) { m = t.panes[i].order + 1; }
+        i = i + 1;
+    }
+    ret m;
+}
+
+fun find(t: *Tree, id: u64) usize {
+    var i: usize = 0;
+    for (i < PANE_MAX) {
+        if (t.panes[i].used && t.panes[i].id == id) { ret i; }
+        i = i + 1;
+    }
+    ret PANE_MAX;
+}
+
+# declare a pane titled title, its content drawn between here and end_pane when open
+pub fun begin_pane(u: *ui.Ui, d: *Dock, title: str) Pane {
+    var p: Pane;
+    p.id = ui.id(u, title);
+    val t: *Tree = tree(u, d);
+    var s: usize = find(t, p.id);
+    if (s == PANE_MAX) {
+        s = 0;
+        for (s < PANE_MAX && t.panes[s].used) { s = s + 1; }
+        if (s == PANE_MAX) { ret p; }
+        val leaf: u8 = first_leaf(t);
+        t.panes[s] = Slot{id: p.id, last: stamp(u), leaf: leaf, order: next_order(t, leaf), used: true};
+    }
+    val slot: *Slot = ?t.panes[s];
+    slot.last    = stamp(u);
+    d.titles[s]  = title;
+    val leaf: *Node = ?t.nodes[slot.leaf];
+    if (leaf.sel == 0) { leaf.sel = p.id; }
+    p.open = leaf.sel == p.id;
+    p.rect = content(u, d.rects[slot.leaf]);
+    if (p.open) {
+        draw.push_clip(?u.dl, p.rect);
+        layout.push(u, geom.inset(p.rect, u.theme.pad), ui.Axis.column{}, u.theme.gap);
+        ui.push_scope(u, p.id);
+    }
+    ret p;
+}
+
+pub fun end_pane(u: *ui.Ui, d: *Dock, p: Pane) {
+    if (!p.open) { ret; }
+    ui.pop_id(u);
+    val used: geom.Vec2 = layout.pop(u);
+    draw.pop_clip(?u.dl);
+}
+
+fun alloc(t: *Tree) u8 {
+    var i: usize = 0;
+    for (i < NODE_MAX) {
+        if (t.nodes[i].kind == FREE) { ret i::u8; }
+        i = i + 1;
+    }
+    ret NIL;
+}
+
+# put node n where node old sat in the tree
+fun replace(t: *Tree, old: u8, n: u8) {
+    val p: u8 = t.nodes[old].parent;
+    t.nodes[n].parent = p;
+    if (p == NIL) {
+        t.root = n;
+        ret;
+    }
+    if (t.nodes[p].a == old) { t.nodes[p].a = n; }
+    or { t.nodes[p].b = n; }
+}
+
+fun count(t: *Tree, leaf: u8) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < PANE_MAX) {
+        if (t.panes[i].used && t.panes[i].leaf == leaf) { n = n + 1; }
+        i = i + 1;
+    }
+    ret n;
+}
+
+# fold away every empty leaf but the root, its sibling taking its parent's place
+fun collapse(t: *Tree) {
+    var again: bool = true;
+    for (again) {
+        again = false;
+        var i: usize = 0;
+        for (i < NODE_MAX) {
+            val n: u8 = i::u8;
+            if (t.nodes[i].kind == LEAF && n != t.root && count(t, n) == 0) {
+                val p:  u8 = t.nodes[i].parent;
+                var sb: u8 = t.nodes[p].a;
+                if (sb == n) { sb = t.nodes[p].b; }
+                replace(t, p, sb);
+                t.nodes[p].kind = FREE;
+                t.nodes[i].kind = FREE;
+                t.nodes[i].sel  = 0;
+                again = true;
+            }
+            i = i + 1;
+        }
+    }
+}
+
+val ZONE_LEFT:   usize = 0;
+val ZONE_RIGHT:  usize = 1;
+val ZONE_TOP:    usize = 2;
+val ZONE_BOTTOM: usize = 3;
+val ZONE_CENTRE: usize = 4;
+
+fun zone(c: geom.Rect, z: usize) geom.Rect {
+    val qw: f32 = c.w * 0.25;
+    val qh: f32 = c.h * 0.25;
+    if (z == ZONE_LEFT) { ret geom.Rect{x: c.x, y: c.y, w: qw, h: c.h}; }
+    if (z == ZONE_RIGHT) { ret geom.Rect{x: c.x + c.w - qw, y: c.y, w: qw, h: c.h}; }
+    if (z == ZONE_TOP) { ret geom.Rect{x: c.x + qw, y: c.y, w: c.w - qw - qw, h: qh}; }
+    if (z == ZONE_BOTTOM) { ret geom.Rect{x: c.x + qw, y: c.y + c.h - qh, w: c.w - qw - qw, h: qh}; }
+    ret geom.Rect{x: c.x + qw, y: c.y + qh, w: c.w - qw - qw, h: c.h - qh - qh};
+}
+
+# move pane slot s into leaf by drop zone z
+fun move(t: *Tree, s: usize, leaf: u8, z: usize) {
+    val slot: *Slot = ?t.panes[s];
+    val old:  u8    = slot.leaf;
+    if (z == ZONE_CENTRE) {
+        if (leaf == old) { ret; }
+        slot.order        = next_order(t, leaf);
+        slot.leaf         = leaf;
+        t.nodes[leaf].sel = slot.id;
+    }
+    or {
+        val sp: u8 = alloc(t);
+        if (sp == NIL) { ret; }
+        t.nodes[sp].kind = SPLIT;
+        val nl: u8 = alloc(t);
+        if (nl == NIL) {
+            t.nodes[sp].kind = FREE;
+            ret;
+        }
+        replace(t, leaf, sp);
+        val split: *Node = ?t.nodes[sp];
+        split.share = 0.5;
+        split.axis  = 0;
+        if (z == ZONE_TOP || z == ZONE_BOTTOM) { split.axis = 1; }
+        if (z == ZONE_LEFT || z == ZONE_TOP) {
+            split.a = nl;
+            split.b = leaf;
+        }
+        or {
+            split.a = leaf;
+            split.b = nl;
+        }
+        t.nodes[leaf].parent = sp;
+        t.nodes[nl] = Node{sel: slot.id, share: 0.5, kind: LEAF, axis: 0, a: NIL, b: NIL, parent: sp};
+        slot.leaf  = nl;
+        slot.order = 0;
+    }
+    if (t.nodes[old].sel == slot.id) { t.nodes[old].sel = 0; }
+    collapse(t);
+}
+
+# draw each leaf's tabs, take tab drops on the leaves and close the dock space
+pub fun end_dock(u: *ui.Ui, d: *Dock) {
+    val t:   *Tree = tree(u, d);
+    val now: u32   = stamp(u);
+    var i:   usize = 0;
+    for (i < PANE_MAX) {
+        if (t.panes[i].used && now - t.panes[i].last > IDLE_MAX) {
+            t.panes[i].used = false;
+            if (t.nodes[t.panes[i].leaf].sel == t.panes[i].id) { t.nodes[t.panes[i].leaf].sel = 0; }
+        }
+        i = i + 1;
+    }
+    collapse(t);
+    var lists: [15][32]u8;
+    var lens:  [15]usize;
+    var bars:  [15]u64;
+    var n: usize = 0;
+    for (n < NODE_MAX) {
+        lens[n] = 0;
+        bars[n] = 0;
+        if (t.nodes[n].kind == LEAF) {
+            var s: usize = 0;
+            for (s < PANE_MAX) {
+                if (t.panes[s].used && t.panes[s].leaf == n::u8 && t.panes[s].last == now) {
+                    var k: usize = lens[n];
+                    for (k > 0 && t.panes[lists[n][k - 1]].order > t.panes[s].order) {
+                        lists[n][k] = lists[n][k - 1];
+                        k           = k - 1;
+                    }
+                    lists[n][k] = s::u8;
+                    lens[n]     = lens[n] + 1;
+                }
+                s = s + 1;
+            }
+            leaf_tabs(u, d, t, n, ?lists[n], lens[n], ?bars[n]);
+        }
+        n = n + 1;
+    }
+    val held: *tabs.TabDrag = dnd.peek(u, tabs.KIND)::*tabs.TabDrag;
+    if (held != nil) {
+        var src_leaf: usize = NODE_MAX;
+        n = 0;
+        for (n < NODE_MAX) {
+            if (t.nodes[n].kind == LEAF && bars[n] == held.bar && held.index < lens[n]) { src_leaf = n; }
+            n = n + 1;
+        }
+        if (src_leaf < NODE_MAX) {
+            val s: usize = lists[src_leaf][held.index]::usize;
+            n = 0;
+            for (n < NODE_MAX) {
+                if (t.nodes[n].kind == LEAF) {
+                    val c: geom.Rect = content(u, d.rects[n]);
+                    var z: usize     = 0;
+                    for (z < 5) {
+                        val dr: dnd.Drop = dnd.target(u, zone(c, z), tabs.KIND);
+                        if (dr.dropped) {
+                            move(t, s, n::u8, z);
+                            ui.pop_id(u);
+                            ret;
+                        }
+                        z = z + 1;
+                    }
+                }
+                n = n + 1;
+            }
+        }
+    }
+    ui.pop_id(u);
+}
+
+fun leaf_tabs(u: *ui.Ui, d: *Dock, t: *Tree, n: usize, list: *[32]u8, len: usize, bar: *u64) {
+    val leaf: *Node = ?t.nodes[n];
+    var pick: usize = 0;
+    var k:    usize = 0;
+    for (k < len) {
+        if (t.panes[list[0][k]].id == leaf.sel) { pick = k; }
+        k = k + 1;
+    }
+    if (len > 0) { leaf.sel = t.panes[list[0][pick]].id; }
+    val r: geom.Rect = d.rects[n];
+    ui.push_id_int(u, n::u64);
+    layout.put(u, geom.Rect{x: r.x, y: r.y, w: r.w, h: geom.min(u.theme.row, r.h)});
+    var tb: tabs.Tabs = tabs.begin_tabs(u, "tabs", ?pick);
+    @bar = tb.id;
+    k = 0;
+    for (k < len) {
+        val rs: ui.Response = tabs.tab(u, ?tb, d.titles[list[0][k]], false);
+        k = k + 1;
+    }
+    tabs.end_tabs(u, ?tb);
+    ui.pop_id(u);
+    if (len == 0) { ret; }
+    leaf.sel = t.panes[list[0][pick]].id;
+    if (tb.moved_from < len && tb.moved_to < len) {
+        val mv: u8    = list[0][tb.moved_from];
+        var j:  usize = tb.moved_from;
+        for (j < tb.moved_to) {
+            list[0][j] = list[0][j + 1];
+            j          = j + 1;
+        }
+        for (j > tb.moved_to) {
+            list[0][j] = list[0][j - 1];
+            j          = j - 1;
+        }
+        list[0][tb.moved_to] = mv;
+        k = 0;
+        for (k < len) {
+            t.panes[list[0][k]].order = k::u8;
+            k = k + 1;
+        }
+    }
+}
+
+#[testing]
+fun frame(u: *ui.Ui, at: f64, s: probe.Step, a: *Pane, b: *Pane) {
+    probe.begin(u, at, s);
+    var d: Dock = begin_dock(u, "dock");
+    @a = begin_pane(u, ?d, "A");
+    end_pane(u, ?d, @a);
+    @b = begin_pane(u, ?d, "B");
+    end_pane(u, ?d, @b);
+    end_dock(u, ?d);
+    val o: io.Output = ui.end(u);
+}
+
+#[testing]
+fun held(x: f32, y: f32) probe.Step {
+    var s: probe.Step = probe.at(x, y);
+    s.down = io.BUTTON_LEFT;
+    ret s;
+}
+
+test dock__two_panes_share_a_leaf_then_split_and_resize {
+    var al: allo.Allocator;
+    var u:  ui.Ui;
+    if (!probe.open(?u, ?al)) { ret 1; }
+    var a: Pane;
+    var b: Pane;
+    frame(?u, 0.0, probe.at(48.0, 14.0), ?a, ?b);
+    frame(?u, 0.1, probe.at(48.0, 14.0), ?a, ?b);
+    if (!a.open || b.open) { ret 2; }
+    if (a.rect.w != probe.W) { ret 3; }
+    # drag tab B onto the right zone of the leaf
+    frame(?u, 0.2, probe.press(48.0, 14.0), ?a, ?b);
+    frame(?u, 0.3, held(200.0, 14.0), ?a, ?b);
+    frame(?u, 0.4, held(350.0, 150.0), ?a, ?b);
+    frame(?u, 0.5, probe.release(350.0, 150.0), ?a, ?b);
+    frame(?u, 0.6, probe.at(350.0, 150.0), ?a, ?b);
+    frame(?u, 0.7, probe.at(350.0, 150.0), ?a, ?b);
+    if (!a.open || !b.open) { ret 4; }
+    if (a.rect.w >= probe.W * 0.6 || b.rect.x <= a.rect.x) { ret 5; }
+    val before: f32 = a.rect.w;
+    # drag the splitter 50 to the left
+    val sx: f32 = a.rect.x + a.rect.w + 2.0;
+    frame(?u, 0.8, probe.at(sx, 150.0), ?a, ?b);
+    frame(?u, 0.9, probe.press(sx, 150.0), ?a, ?b);
+    frame(?u, 1.0, held(sx - 50.0, 150.0), ?a, ?b);
+    frame(?u, 1.1, probe.release(sx - 50.0, 150.0), ?a, ?b);
+    frame(?u, 1.2, probe.at(sx - 50.0, 150.0), ?a, ?b);
+    if (a.rect.w > before - 40.0 || a.rect.w < before - 60.0) { ret 6; }
+}
