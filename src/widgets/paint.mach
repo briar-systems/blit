@@ -19,6 +19,11 @@ pub tag Dir: u8 {
     up;
 }
 
+# the theme's corner radius, capped at half the short side of r
+pub fun corner(u: *ui.Ui, r: geom.Rect) geom.Radii {
+    ret geom.radii(geom.min(u.theme.radius, geom.min(r.w, r.h) * 0.5));
+}
+
 # the face of a control at rest, hovered or held, in the raised role
 pub fun control(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
     fill(u, r, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
@@ -26,14 +31,14 @@ pub fun control(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
 
 # a filled rounded rect in the theme's radius with a border
 pub fun fill(u: *ui.Ui, r: geom.Rect, c: color.Color) {
-    val q: geom.Radii = geom.radii(u.theme.radius);
+    val q: geom.Radii = corner(u, r);
     draw.round(?u.dl, r, q, c);
     draw.stroke(?u.dl, r, q, u.theme.border_w, u.theme.border);
 }
 
 # the face of a control that is on or chosen, in the primary role
 pub fun accent(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
-    draw.round(?u.dl, r, geom.radii(u.theme.radius), th.shade(?u.theme, u.theme.primary, rs.hovered, rs.held));
+    draw.round(?u.dl, r, corner(u, r), th.shade(?u.theme, u.theme.primary, rs.hovered, rs.held));
 }
 
 # a container's background

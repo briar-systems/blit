@@ -11,6 +11,7 @@ use blit.core.geom;
 use blit.core.layout;
 use th: blit.core.theme;
 use blit.core.ui;
+use blit.widgets.paint;
 
 pub fun toggle(u: *ui.Ui, s: str, v: *bool) ui.Response {
     val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.row));
@@ -24,9 +25,9 @@ pub fun toggle(u: *ui.Ui, s: str, v: *bool) ui.Response {
     val track: geom.Rect = geom.Rect{x: r.x + r.w - w, y: r.y + (r.h - h) * 0.5, w: w, h: h};
     val k:     f32       = anim.fade(u, rs.id, @v);
     val c:     color.Color = color.mix(u.theme.raised, u.theme.primary, k);
-    draw.round(?u.dl, track, geom.radii(h * 0.5), th.shade(?u.theme, c, rs.hovered, rs.held));
-    val knob: f32 = h * 0.5 - 2.0;
-    draw.circle(?u.dl, geom.Vec2{x: track.x + h * 0.5 + (w - h) * k, y: track.y + h * 0.5}, knob, u.theme.text);
+    draw.round(?u.dl, track, paint.corner(u, track), th.shade(?u.theme, c, rs.hovered, rs.held));
+    val knob: geom.Rect = geom.inset(geom.Rect{x: track.x + (w - h) * k, y: track.y, w: h, h: h}, 2.0);
+    draw.round(?u.dl, knob, paint.corner(u, knob), u.theme.text);
     ui.label_in(u, s, geom.Rect{x: r.x, y: r.y, w: r.w - w - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;
 }

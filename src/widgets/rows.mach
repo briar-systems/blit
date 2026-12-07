@@ -194,8 +194,8 @@ pub fun end(u: *ui.Ui, r: *Rows) {
     val rs:   ui.Response = ui.interact(u, ui.id_int(u, r.id), bar, ui.Sense{click: true, drag: true});
     if (rs.held && room > 0.0) { k.off = clamp64(k.off + rs.drag.y::f64 * mx / room::f64, 0.0, mx); }
     val thumb: geom.Rect = geom.Rect{x: bar.x, y: bar.y + (room::f64 * k.off / mx)::f32, w: bw, h: th_h};
-    draw.round(?u.dl, bar, geom.radii(bw * 0.5), th.hover(?u.theme, u.theme.surface));
-    draw.round(?u.dl, thumb, geom.radii(bw * 0.5), th.shade(?u.theme, u.theme.border, rs.hovered, rs.held));
+    draw.round(?u.dl, bar, paint.corner(u, bar), th.hover(?u.theme, u.theme.surface));
+    draw.round(?u.dl, thumb, paint.corner(u, thumb), th.shade(?u.theme, u.theme.border, rs.hovered, rs.held));
 }
 
 #[testing]

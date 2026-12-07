@@ -9,6 +9,8 @@ use std.types.string.str;
 
 use blit.core.geom;
 use blit.core.io;
+use th: blit.core.theme;
+use blit.core.text;
 use blit.core.ui;
 use allo: std.allocator;
 use std.allocator.page;
@@ -38,7 +40,23 @@ pub fun open(u: *ui.Ui, a: *allo.Allocator) bool {
     if (sel made.err) { ret false; }
     val e: err[allo.Error] = ui.init(u, a);
     if (sel e.err) { ret false; }
+    u.theme = metrics();
     ret true;
+}
+
+# the default palette on fixed metrics, so test geometry never follows the default look
+#[testing]
+pub fun metrics() th.Theme {
+    var t: th.Theme = th.DEFAULT;
+    t.font   = text.Font{face: 0, size: 16.0};
+    t.mono   = text.Font{face: 0, size: 16.0};
+    t.radius = 4.0;
+    t.pad    = 8.0;
+    t.gap    = 6.0;
+    t.row    = 28.0;
+    t.bar    = 8.0;
+    t.motion = 0.12;
+    ret t;
 }
 
 # begin a frame at time t with the input of s

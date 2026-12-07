@@ -11,6 +11,7 @@ use blit.core.layout;
 use blit.core.text;
 use th: blit.core.theme;
 use blit.core.ui;
+use blit.widgets.paint;
 
 # the values a slider or number moves through: lo to hi in steps of step, 0 for none
 pub rec Range {
@@ -56,10 +57,12 @@ pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
     if (span != 0.0) { t = geom.clamp((@v - rg.lo) / span, 0.0, 1.0); }
     val bh:  f32       = u.theme.bar;
     val bar: geom.Rect = geom.Rect{x: track.x, y: track.y + (track.h - bh) * 0.5, w: track.w, h: bh};
-    draw.round(?u.dl, bar, geom.radii(bh * 0.5), u.theme.raised);
-    draw.round(?u.dl, geom.Rect{x: bar.x, y: bar.y, w: bar.w * t, h: bh}, geom.radii(bh * 0.5), u.theme.primary);
-    val kr: f32 = r.h * 0.3;
-    draw.circle(?u.dl, geom.Vec2{x: bar.x + bar.w * t, y: bar.y + bh * 0.5}, kr, th.shade(?u.theme, u.theme.text, rs.hovered, rs.held));
+    val fill: geom.Rect = geom.Rect{x: bar.x, y: bar.y, w: bar.w * t, h: bh};
+    draw.round(?u.dl, bar, paint.corner(u, bar), u.theme.raised);
+    draw.round(?u.dl, fill, paint.corner(u, fill), u.theme.primary);
+    val kw:   f32       = geom.max(bh * 0.75, 4.0);
+    val knob: geom.Rect = geom.Rect{x: bar.x + bar.w * t - kw * 0.5, y: r.y + r.h * 0.2, w: kw, h: r.h * 0.6};
+    draw.round(?u.dl, knob, paint.corner(u, knob), th.shade(?u.theme, u.theme.text, rs.hovered, rs.held));
     if (lw > 0.0) { ui.label_in(u, s, geom.Rect{x: r.x, y: r.y, w: lw, h: r.h}, u.theme.text); }
     ui.label_in(u, shown, geom.Rect{x: r.x + r.w - vw + u.theme.gap, y: r.y, w: vw, h: r.h}, u.theme.muted);
     ret rs;

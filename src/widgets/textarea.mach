@@ -194,7 +194,7 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
     if (rs.focused) { draw.stroke(?u.dl, r, geom.radii(u.theme.radius), u.theme.border_w, u.theme.primary); }
     if (most > 0.0) {
         val thumb: geom.Rect = geom.Rect{x: bar.x, y: bar.y + room * e.scroll.y / most, w: bw, h: thumb_h};
-        draw.round(?u.dl, thumb, geom.radii(bw * 0.5), th.shade(?u.theme, u.theme.border, br.hovered, br.held));
+        draw.round(?u.dl, thumb, paint.corner(u, thumb), th.shade(?u.theme, u.theme.border, br.hovered, br.held));
     }
     draw.push_clip(?u.dl, view);
     val lo: usize = field.sel_lo(e);

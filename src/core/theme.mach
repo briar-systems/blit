@@ -63,32 +63,32 @@ pub rec Theme {
     motion:     f32;
 }
 
-# the theme every ui starts with, dark
+# the theme every ui starts with: dark, square and tight
 pub val DEFAULT: Theme = Theme{
-    background: color.Color{r: 0.075, g: 0.078, b: 0.090, a: 1.0},
-    surface:    color.Color{r: 0.110, g: 0.114, b: 0.129, a: 1.0},
-    raised:     color.Color{r: 0.176, g: 0.180, b: 0.204, a: 1.0},
-    overlay:    color.Color{r: 0.141, g: 0.145, b: 0.165, a: 1.0},
-    primary:    color.Color{r: 0.357, g: 0.553, b: 0.937, a: 1.0},
-    secondary:  color.Color{r: 0.937, g: 0.588, b: 0.290, a: 1.0},
-    tertiary:   color.Color{r: 0.400, g: 0.800, b: 0.600, a: 1.0},
-    text:       color.Color{r: 0.890, g: 0.898, b: 0.918, a: 1.0},
-    muted:      color.Color{r: 0.553, g: 0.565, b: 0.604, a: 1.0},
-    on_primary: color.Color{r: 1.000, g: 1.000, b: 1.000, a: 1.0},
-    border:     color.Color{r: 0.243, g: 0.247, b: 0.275, a: 1.0},
-    shadow:     color.Color{r: 0.000, g: 0.000, b: 0.000, a: 0.45},
-    success:    color.Color{r: 0.329, g: 0.761, b: 0.427, a: 1.0},
-    warning:    color.Color{r: 0.937, g: 0.749, b: 0.271, a: 1.0},
-    danger:     color.Color{r: 0.906, g: 0.333, b: 0.333, a: 1.0},
-    font:       text.Font{face: 0, size: 16.0},
-    mono:       text.Font{face: 0, size: 16.0},
-    radius:     4.0,
+    background: color.Color{r: 0.075, g: 0.075, b: 0.090, a: 1.0},
+    surface:    color.Color{r: 0.100, g: 0.100, b: 0.120, a: 1.0},
+    raised:     color.Color{r: 0.250, g: 0.250, b: 0.300, a: 1.0},
+    overlay:    color.Color{r: 0.120, g: 0.120, b: 0.145, a: 1.0},
+    primary:    color.Color{r: 0.550, g: 0.850, b: 0.550, a: 1.0},
+    secondary:  color.Color{r: 0.960, g: 0.620, b: 0.300, a: 1.0},
+    tertiary:   color.Color{r: 0.360, g: 0.620, b: 0.950, a: 1.0},
+    text:       color.Color{r: 0.920, g: 0.920, b: 0.950, a: 1.0},
+    muted:      color.Color{r: 0.600, g: 0.600, b: 0.660, a: 1.0},
+    on_primary: color.Color{r: 0.060, g: 0.100, b: 0.060, a: 1.0},
+    border:     color.Color{r: 0.200, g: 0.200, b: 0.250, a: 1.0},
+    shadow:     color.Color{r: 0.000, g: 0.000, b: 0.000, a: 0.0},
+    success:    color.Color{r: 0.470, g: 0.800, b: 0.500, a: 1.0},
+    warning:    color.Color{r: 0.900, g: 0.800, b: 0.360, a: 1.0},
+    danger:     color.Color{r: 0.910, g: 0.500, b: 0.420, a: 1.0},
+    font:       text.Font{face: 0, size: 13.0},
+    mono:       text.Font{face: 0, size: 13.0},
+    radius:     0.0,
     border_w:   1.0,
-    pad:        8.0,
-    gap:        6.0,
-    row:        28.0,
-    bar:        8.0,
-    motion:     0.12
+    pad:        4.0,
+    gap:        4.0,
+    row:        20.0,
+    bar:        6.0,
+    motion:     0.08
 };
 
 pub fun dark() Theme {
@@ -107,18 +107,18 @@ pub fun light() Theme {
     t.text       = color.Color{r: 0.106, g: 0.110, b: 0.122, a: 1.0};
     t.muted      = color.Color{r: 0.420, g: 0.431, b: 0.471, a: 1.0};
     t.border     = color.Color{r: 0.780, g: 0.784, b: 0.804, a: 1.0};
-    t.shadow     = color.Color{r: 0.000, g: 0.000, b: 0.000, a: 0.18};
+    t.on_primary = color.Color{r: 1.000, g: 1.000, b: 1.000, a: 1.0};
     ret t;
 }
 
 # a role shaded for the pointer over it
 pub fun hover(t: *Theme, c: color.Color) color.Color {
-    ret color.mix(c, t.text, 0.08);
+    ret color.mix(c, t.text, 0.12);
 }
 
 # a role shaded for a press held on it
 pub fun press(t: *Theme, c: color.Color) color.Color {
-    ret color.mix(c, t.text, 0.16);
+    ret color.mix(c, t.text, 0.22);
 }
 
 # a role shaded by interaction state, the shade every control fill takes
