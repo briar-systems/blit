@@ -33,3 +33,4 @@ fwd blit.widgets.section.Section;
 fwd blit.widgets.section.begin_section;
 fwd blit.widgets.section.end_section;
 fwd blit.widgets.popup;
+fwd blit.widgets.select.select;
