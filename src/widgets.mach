@@ -32,3 +32,4 @@ fwd blit.widgets.scroll.end_scroll;
 fwd blit.widgets.section.Section;
 fwd blit.widgets.section.begin_section;
 fwd blit.widgets.section.end_section;
+fwd blit.widgets.popup;
