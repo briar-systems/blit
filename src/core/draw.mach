@@ -2,7 +2,7 @@
 #
 # every call takes logical pixels and emits device pixels, scaled by the
 # list's scale. a command is a range of indices sharing a texture, a clip rect
-# and a layer key; finish orders commands by layer, so a floating surface
+# and a layer key. finish orders commands by layer, so a floating surface
 # paints above what was drawn before it whatever the call order. vertex colors
 # are premultiplied, and solid shapes sample the white block of an atlas page
 # so they batch with text.

@@ -115,7 +115,7 @@ fun place(u: *ui.Ui, e: *field.Edit, at: usize) {
     if ((u.in.mods & io.MOD_SHIFT) == 0) { e.anchor = at; }
 }
 
-# a text area h tall across the frame; changed when its text changes
+# a text area h tall across the frame, changed when its text changes
 pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response {
     val r:    geom.Rect   = layout.next(u, layout.fill(), h);
     var rs:   ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});

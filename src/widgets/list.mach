@@ -24,7 +24,9 @@ pub fun list(u: *ui.Ui, key: str, items: *str, n: usize, selected: *usize, h: ui
         out.changed = out.changed || rs.changed;
         out.clicked = out.clicked || rs.clicked;
         out.double  = out.double || rs.double;
-        out.hovered = out.hovered || rs.hovered;
+        out.hovered   = out.hovered || rs.hovered;
+        out.pressed   = out.pressed || rs.pressed;
+        out.secondary = out.secondary || rs.secondary;
         ui.label_in(u, items[r.index], geom.Rect{x: r.rect.x + paint.margin(u), y: r.rect.y, w: geom.max(r.rect.w - paint.margin(u) * 2.0, 0.0), h: r.rect.h}, paint.ink(u, @selected == r.index));
     }
     rows.end(u, ?r);

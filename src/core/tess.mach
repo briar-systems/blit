@@ -981,7 +981,7 @@ pub fun fill(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
     # lobes wound against each other can cancel: any orientation then serves
     if (o == 0.0::f32) { o = 1.0::f32; }
 
-    # inset and outset rings, parallel to pts; a contour too small to fill
+    # inset and outset rings, parallel to pts. a contour too small to fill
     # keeps its points but adds no edges
     val h: f32 = FEATHER * 0.5::f32;
     vec.clear[geom.Vec2](?sc.ring);
@@ -1077,7 +1077,7 @@ fun by_top(a: *Edge, b: *Edge) i64 {
     ret 0;
 }
 
-# where edges a and z cross, a made first; false when they run parallel
+# where edges a and z cross, a made first, false when they run parallel
 fun meet(a: Edge, z: Edge, y: *f32) bool {
     val sa: f32 = (a.x1 - a.x0) / (a.y1 - a.y0);
     val sz: f32 = (z.x1 - z.x0) / (z.y1 - z.y0);
@@ -1406,7 +1406,7 @@ test fill__nonzero_with_a_hole_and_overlaps {
     point(?sc, 15.0::f32, 15.0::f32);
     point(?sc, 5.0::f32, 15.0::f32);
     val e2: err[allo.Error] = fill(?dl, ?sc, ?b);
-    # the interior is exact; the feathers along the hidden edges add a little
+    # the interior is exact, and the feathers along the hidden edges add a little
     val cov: f32 = coverage(?dl);
     if (cov < 175.0::f32 || cov > 190.0::f32) { ret 4; }
 

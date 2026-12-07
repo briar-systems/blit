@@ -45,7 +45,7 @@ pub fun item(u: *ui.Ui, w: f32) f32 {
     ret geom.floor(w * 0.65);
 }
 
-# split a row into its frame and a label on the right, drawing the label; the frame is all of r without one
+# split a row into its frame and a label on the right, drawing the label. without a label the frame still takes the item width
 pub fun labelled(u: *ui.Ui, r: geom.Rect, s: str) geom.Rect {
     if (s == nil || s[0] == 0) { ret geom.Rect{x: r.x, y: r.y, w: item(u, r.w), h: r.h}; }
     val f: geom.Rect = geom.Rect{x: r.x, y: r.y, w: item(u, r.w), h: r.h};

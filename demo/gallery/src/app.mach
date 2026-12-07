@@ -16,6 +16,7 @@ use blit.widgets.modal;
 use blit.widgets.toast;
 use blit.widgets.tooltip;
 use blit.widgets.window;
+use blit.widgets.dock;
 
 
 pub rec App {
@@ -39,6 +40,7 @@ pub rec App {
     about:   bool;
     inspect: bool;
     toasts:  toast.Toasts;
+    tint:    core.Color;
 }
 
 pub fun init(s: *App) {
@@ -50,6 +52,7 @@ pub fun init(s: *App) {
     s.count   = 12.0;
     s.nbuf    = w.buffer(?s.notes[0], 256);
     s.inspect = true;
+    s.tint    = core.rgba(1.0, 0.0, 1.0, 1.0);
 }
 
 val MODES: [3]str = [3]str{"cells", "heat", "age"};
@@ -147,6 +150,14 @@ pub fun frame(u: *core.Ui, s: *App) {
     val d: w.Panel = w.begin_panel(u, "data");
     {
         val li: core.Response = w.list(u, "patterns", ?ITEMS[0], 6, ?s.item, core.layout.px(u.theme.unit * 4.0));
+        val cm: menu.Menu = menu.begin_context(u, li);
+        if (cm.open) {
+            val c0: core.Response = menu.item(u, "Place", "Enter");
+            val c1: core.Response = menu.item(u, "Rotate", "R");
+            menu.separator(u);
+            val c2: core.Response = menu.item(u, "Delete", "Del");
+        }
+        menu.end(u, cm);
         var t: table.Table = table.begin(u, "table", ?COLS[0], 3, 6, core.layout.px(u.theme.unit * 5.0));
         var rsel: usize = s.row;
         for (table.next(u, ?t)) {
@@ -163,7 +174,32 @@ pub fun frame(u: *core.Ui, s: *App) {
     }
     w.end_panel(u, d);
 
-    val win: window.Win = window.begin(u, "Inspector", window.Window{rect: core.Rect{x: 392.0, y: 300.0, w: 280.0, h: 180.0}, open: ?s.inspect});
+    core.layout.put(u, core.Rect{x: 16.0, y: 400.0, w: 736.0, h: 380.0});
+    var dk: dock.Dock = dock.begin(u, "dock");
+    val pa: dock.Pane = dock.begin_pane(u, ?dk, "color");
+    if (pa.open) {
+        val pk: core.Response = w.color.picker(u, "tint", ?s.tint, true);
+        core.layout.row(u);
+        val k0: core.Response = w.color.swatch(u, "k0", s.tint);
+        val k1: core.Response = w.label(u, "picked tint");
+        core.layout.end(u);
+    }
+    dock.end_pane(u, ?dk, pa);
+    val pb: dock.Pane = dock.begin_pane(u, ?dk, "log");
+    if (pb.open) {
+        val l0: core.Response = w.label(u, "[0.00] world created, 64 x 64");
+        val l1: core.Response = w.label(u, "[0.42] rule set to conway");
+        val l2: core.Response = w.label(u, "[1.10] 318 live cells");
+    }
+    dock.end_pane(u, ?dk, pb);
+    val pc: dock.Pane = dock.begin_pane(u, ?dk, "notes");
+    if (pc.open) {
+        val n0: core.Response = w.paragraph(u, "drag a tab onto the edge of a pane to split the dock, or onto another tab bar to move it.");
+    }
+    dock.end_pane(u, ?dk, pc);
+    dock.end(u, ?dk);
+
+    val win: window.Win = window.begin(u, "Inspector", window.Window{rect: core.Rect{x: 784.0, y: 400.0, w: 280.0, h: 180.0}, open: ?s.inspect});
     if (win.open) {
         val a0: core.Response = w.label(u, "generation 1204");
         val a1: core.Response = w.label(u, "live cells 318");

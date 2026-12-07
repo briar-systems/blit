@@ -178,7 +178,9 @@ fun draw_row(w: *Walk, r: *rows.Rows, c: Node, depth: usize, op: bool) {
     val rs: ui.Response = rows.select(u, r, ?w.sel);
     w.out.clicked = w.out.clicked || rs.clicked;
     w.out.double  = w.out.double || rs.double;
-    w.out.hovered = w.out.hovered || rs.hovered;
+    w.out.hovered   = w.out.hovered || rs.hovered;
+    w.out.pressed   = w.out.pressed || rs.pressed;
+    w.out.secondary = w.out.secondary || rs.secondary;
     if (rs.changed && w.sel == r.index) {
         w.hit   = c.key;
         w.found = true;

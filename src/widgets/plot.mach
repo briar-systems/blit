@@ -156,7 +156,7 @@ pub fun to_screen(p: *Plot, v: geom.Vec2) geom.Vec2 {
     ret geom.Vec2{x: a.x + (v.x - p.x0) / (p.x1 - p.x0) * a.w, y: a.y + a.h - (v.y - p.y0) / (p.y1 - p.y0) * a.h};
 }
 
-# open a plot across the frame h tall, drawing its axes; marks follow, then end
+# open a plot across the frame h tall and draw its axes. marks follow, then end
 pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
     var p: Plot;
     val r: geom.Rect = layout.next(u, layout.fill(), h);

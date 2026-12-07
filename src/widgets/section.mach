@@ -20,7 +20,7 @@ rec Kept {
     open: bool;
 }
 
-# a header that toggles open; draw the content only when the result is open, then end_section either way
+# a header that toggles open. draw the content only when the result is open, then end_section either way
 pub fun begin_section(u: *ui.Ui, title: str) Section {
     val id: u64       = ui.id(u, title);
     val k:  *Kept     = ui.get[Kept](u, id);

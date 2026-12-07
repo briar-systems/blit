@@ -236,7 +236,7 @@ pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, multiline: bool) bool {
     ret changed;
 }
 
-# a field across the frame; changed when its text changes and clicked when enter submits it
+# a field labelled key on the right, changed when its text changes and clicked when enter submits it
 pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val r:   geom.Rect   = paint.labelled(u, row, key);
