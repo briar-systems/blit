@@ -1,0 +1,259 @@
+# drag and drop: one typed payload in flight per ui
+#
+# a source starts a drag once its control is held and the pointer has moved
+# past THRESHOLD, copying up to PAYLOAD_MAX bytes of payload, so a source may
+# hand over a record on its stack. the drag belongs to the ui, not the
+# source, and lives in the state store under a fixed id, so it reaches
+# targets in any container or layer. a target names the kind it takes, and
+# kinds compare as strings. the frame the button is released is the drop
+# frame: a target under the pointer reports dropped, and the next frame the
+# drag is gone whether a target took it or not. escape cancels a drag.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_equals;
+use std.types.string.str_len;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.state;
+use blit.core.ui;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+use std.memory;
+
+# logical pixels the pointer moves while held before a drag starts
+pub val THRESHOLD: f32 = 4.0;
+
+# most payload bytes a drag carries
+pub val PAYLOAD_MAX: usize = 512;
+
+val KIND_MAX: usize = 32;
+
+val PREVIEW_MAX: usize = 64;
+
+# the layer key previews draw in, the top of the tooltip tier
+val TOP: u64 = 0x04FFFFFFFFFFFFFF;
+
+# what a target saw this frame
+# ---
+# hovering: a drag of its kind is over it
+# dropped:  that drag was released over it this frame
+# data:     the payload, valid this frame
+# n:        payload bytes
+pub rec Drop {
+    hovering: bool;
+    dropped:  bool;
+    data:     ptr;
+    n:        usize;
+}
+
+val IDLE:    u8 = 0;
+val PENDING: u8 = 1;
+val FLYING:  u8 = 2;
+
+rec Session {
+    phase:   u8;
+    ended:   bool;
+    source:  u64;
+    frame:   u64;
+    origin:  geom.Vec2;
+    n:       usize;
+    kind:    [32]u8;
+    preview: [64]u8;
+    data:    [512]u8;
+}
+
+fun session(u: *ui.Ui) *Session {
+    val sid: u64      = bid.of(bid.ROOT, "#blit.dnd");
+    val s:   *Session = ui.get[Session](u, sid);
+    state.pin[Session](?u.store, sid, true);
+    if (s.frame == u.frame + 1) { ret s; }
+    s.frame = u.frame + 1;
+    if (s.ended) {
+        s.phase = IDLE;
+        s.ended = false;
+    }
+    if (s.phase == PENDING && !io.held(?u.in, io.BUTTON_LEFT)) { s.phase = IDLE; }
+    if (s.phase == FLYING) {
+        if (ui.key(u, io.KEY_ESCAPE)) { s.phase = IDLE; }
+        or (io.released(?u.in, io.BUTTON_LEFT)) { s.ended = true; }
+        or (!io.held(?u.in, io.BUTTON_LEFT)) { s.phase = IDLE; }
+    }
+    ret s;
+}
+
+fun copy_str(dst: *u8, cap: usize, s: str) {
+    var n: usize = 0;
+    if (s != nil) { n = str_len(s); }
+    if (n > cap - 1) { n = cap - 1; }
+    if (n > 0) { memory.copy[u8](dst, s, n); }
+    dst[n] = 0;
+}
+
+fun preview(u: *ui.Ui, s: *Session) {
+    val p:   str       = ?s.preview[0];
+    if (p[0] == 0) { ret; }
+    val was: u64       = draw.layer(?u.dl);
+    val cl:  geom.Rect = draw.clip(?u.dl);
+    draw.set_layer(?u.dl, TOP);
+    draw.set_clip(?u.dl, u.screen);
+    val pad: f32       = u.theme.pad * 0.5;
+    val r:   geom.Rect = geom.Rect{x: u.mouse.x + 12.0, y: u.mouse.y + 8.0, w: ui.text_width(u, p) + pad * 2.0, h: u.theme.row};
+    paint.overlay(u, r);
+    ui.label_in(u, p, geom.inset(r, pad), u.theme.text);
+    draw.set_layer(?u.dl, was);
+    draw.set_clip(?u.dl, cl);
+}
+
+# make rs a drag source of n payload bytes at data, returning true while its drag flies
+pub fun source(u: *ui.Ui, rs: ui.Response, kind: str, data: ptr, n: usize, label: str) bool {
+    val s: *Session = session(u);
+    if (rs.pressed) {
+        s.phase  = PENDING;
+        s.ended  = false;
+        s.source = rs.id;
+        s.origin = u.mouse;
+    }
+    if (s.phase == PENDING && s.source == rs.id && rs.held) {
+        val dx: f32 = u.mouse.x - s.origin.x;
+        val dy: f32 = u.mouse.y - s.origin.y;
+        if (dx * dx + dy * dy > THRESHOLD * THRESHOLD) {
+            var m: usize = n;
+            if (m > PAYLOAD_MAX) { m = PAYLOAD_MAX; }
+            if (m > 0 && data != nil) { memory.copy[u8](?s.data[0], data::*u8, m); }
+            s.n     = m;
+            s.phase = FLYING;
+            copy_str(?s.kind[0], KIND_MAX, kind);
+            copy_str(?s.preview[0], PREVIEW_MAX, label);
+        }
+    }
+    if (s.phase != FLYING || s.source != rs.id) { ret false; }
+    preview(u, s);
+    ret true;
+}
+
+fun matches(s: *Session, kind: str) bool {
+    ret s.phase == FLYING && kind != nil && str_equals(?s.kind[0], kind);
+}
+
+# whether a drag of kind is in flight, the drop frame included
+pub fun dragging(u: *ui.Ui, kind: str) bool {
+    ret matches(session(u), kind);
+}
+
+# the payload of a drag of kind in flight, or nil
+pub fun peek(u: *ui.Ui, kind: str) ptr {
+    val s: *Session = session(u);
+    if (!matches(s, kind)) { ret nil; }
+    ret (?s.data[0])::ptr;
+}
+
+# a drop target over r taking drags of kind, highlighted while one hovers it
+pub fun target(u: *ui.Ui, r: geom.Rect, kind: str) Drop {
+    var d: Drop;
+    val s: *Session = session(u);
+    if (!matches(s, kind) || !ui.hovering(u, r)) { ret d; }
+    d.hovering = true;
+    d.dropped  = s.ended;
+    d.data     = (?s.data[0])::ptr;
+    d.n        = s.n;
+    draw.round(?u.dl, r, geom.radii(u.theme.radius), color.fade(u.theme.primary, 0.18));
+    draw.stroke(?u.dl, r, geom.radii(u.theme.radius), 2.0, u.theme.primary);
+    ret d;
+}
+
+rec Card {
+    a: u64;
+    b: u32;
+}
+
+#[testing]
+fun frame(u: *ui.Ui, card: *Card, got: *Card, dropped: *bool) bool {
+    val sr: geom.Rect   = geom.Rect{x: 10.0, y: 10.0, w: 40.0, h: 20.0};
+    val rs: ui.Response = ui.interact(u, 11, sr, ui.Sense{click: true, drag: true});
+    val fl: bool        = source(u, rs, "card", card::ptr, $size_of(Card), "card");
+    val miss: Drop = target(u, geom.Rect{x: 200.0, y: 10.0, w: 40.0, h: 40.0}, "other");
+    val d:    Drop = target(u, geom.Rect{x: 100.0, y: 10.0, w: 40.0, h: 40.0}, "card");
+    if (miss.hovering) { ret false; }
+    if (d.dropped) {
+        @dropped = true;
+        memory.copy[u8](got::*u8, d.data::*u8, d.n);
+    }
+    ret fl;
+}
+
+test drag__payload_reaches_the_target_intact {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var got:     Card;
+    var dropped: bool = false;
+    var flying:  bool = false;
+    {
+        var card: Card = Card{a: 0x1122334455667788, b: 99};
+        probe.begin(?u, 0.0, probe.at(20.0, 20.0));
+        flying = frame(?u, ?card, ?got, ?dropped);
+        val o0: io.Output = ui.end(?u);
+        probe.begin(?u, 0.1, probe.press(20.0, 20.0));
+        flying = frame(?u, ?card, ?got, ?dropped);
+        val o1: io.Output = ui.end(?u);
+        var held: probe.Step = probe.at(60.0, 20.0);
+        held.down = io.BUTTON_LEFT;
+        probe.begin(?u, 0.2, held);
+        flying = frame(?u, ?card, ?got, ?dropped);
+        val o2: io.Output = ui.end(?u);
+        if (!flying) { ret 2; }
+        card.a = 0;
+    }
+    var over: probe.Step = probe.at(110.0, 20.0);
+    over.down = io.BUTTON_LEFT;
+    var junk: Card;
+    probe.begin(?u, 0.3, over);
+    flying = frame(?u, ?junk, ?got, ?dropped);
+    val mid: bool = dragging(?u, "card");
+    val o3: io.Output = ui.end(?u);
+    if (!mid || dropped) { ret 3; }
+    probe.begin(?u, 0.4, probe.release(110.0, 20.0));
+    flying = frame(?u, ?junk, ?got, ?dropped);
+    val o4: io.Output = ui.end(?u);
+    if (!dropped) { ret 4; }
+    if (got.a != 0x1122334455667788 || got.b != 99) { ret 5; }
+    probe.begin(?u, 0.5, probe.at(110.0, 20.0));
+    if (dragging(?u, "card")) { ret 6; }
+    val o5: io.Output = ui.end(?u);
+}
+
+test drag__released_over_nothing_just_ends {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var card:    Card = Card{a: 1, b: 2};
+    var got:     Card;
+    var dropped: bool = false;
+    probe.begin(?u, 0.0, probe.at(20.0, 20.0));
+    val f0: bool      = frame(?u, ?card, ?got, ?dropped);
+    val o0: io.Output = ui.end(?u);
+    probe.begin(?u, 0.1, probe.press(20.0, 20.0));
+    val f1: bool      = frame(?u, ?card, ?got, ?dropped);
+    val o1: io.Output = ui.end(?u);
+    var held: probe.Step = probe.at(30.0, 80.0);
+    held.down = io.BUTTON_LEFT;
+    probe.begin(?u, 0.2, held);
+    val f2: bool      = frame(?u, ?card, ?got, ?dropped);
+    val o2: io.Output = ui.end(?u);
+    probe.begin(?u, 0.3, probe.release(30.0, 80.0));
+    val f3: bool      = frame(?u, ?card, ?got, ?dropped);
+    val o3: io.Output = ui.end(?u);
+    if (dropped) { ret 2; }
+    probe.begin(?u, 0.4, probe.at(30.0, 80.0));
+    if (dragging(?u, "card")) { ret 3; }
+    val o4: io.Output = ui.end(?u);
+}

@@ -37,3 +37,6 @@ fwd blit.widgets.list.list;
 fwd blit.widgets.rows;
 fwd blit.widgets.tree;
 fwd blit.widgets.table;
+fwd blit.widgets.dnd;
+fwd blit.widgets.tabs;
+fwd blit.widgets.dock;
