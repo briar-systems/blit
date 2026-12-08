@@ -821,10 +821,10 @@ fun faded(u: *ui.Ui, t: f64, fade: f32, outer: f32) geom.Vec2 {
     ret geom.Vec2{x: in, y: tess.coverage(?u.dl.mesh)};
 }
 
-# whether a is within a thousandth of b
+# whether a is within a hundredth of b, as a vertex holds its alpha in a byte
 #[testing]
 fun near(a: f32, b: f32) bool {
-    ret geom.abs(a - b) < 0.001 * geom.max(geom.abs(b), 1.0);
+    ret geom.abs(a - b) < 0.01 * geom.max(geom.abs(b), 1.0);
 }
 
 test window__fade_reaches_the_draw_list_and_nests {
