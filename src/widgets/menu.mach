@@ -13,7 +13,8 @@
 # an open menu holds the keyboard. up and down move the highlight, enter or
 # space fires the highlighted item, right or enter opens a highlighted
 # submenu and left closes the submenu it is in. a context menu opens at the
-# pointer when its widget takes a right press. call end for every begin.
+# pointer when its widget takes a right press, and a menu under a widget
+# opens and closes by a press on it. call end for every begin.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -135,10 +136,10 @@ rec Open {
     rows:  u32;
 }
 
-# what a context menu keeps
+# what a context menu or a menu under a widget keeps
 # ---
 # open: it shows
-# at:   where it opened
+# at:   where it opened, for a context menu
 rec Ctx {
     open: bool;
     at:   geom.Vec2;
@@ -483,6 +484,28 @@ pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
     ret m;
 }
 
+# a menu hanging under the widget rs, opened and closed by a press on it, as
+# a title bar item or a toolbar button opens one
+# ---
+# u:   the ui to draw into
+# rs:  the widget's response, closing the menu while its rect is empty
+# ret: the menu, to pass to end
+pub fun begin_under(u: *ui.Ui, rs: ui.Response) Menu {
+    val cid: u64   = bid.of(rs.id, "under");
+    val k:   *Ctx  = ui.get[Ctx](u, cid);
+    val po:  *Open = ui.get[Open](u, cid);
+    if (rs.pressed) {
+        k.open   = !k.open;
+        po.child = 0;
+    }
+    if (rs.rect.w <= 0.0 || rs.rect.h <= 0.0) { k.open = false; }
+
+    val m: Menu = opened(u, cid, rs.rect, k.open, po, CONTEXT);
+    if (!m.open) { k.open = false; }
+
+    ret m;
+}
+
 # an item of a menu, drawn while the menu is open
 # ---
 # u:     the ui to draw into
@@ -584,6 +607,44 @@ test menu__item_click_closes_the_chain {
     step(?u, 0.5, probe.release(x, y), ?at, ?clicked);
     if (!clicked)                                     { ret 7; }
     if (step(?u, 0.6, probe.at(x, y), ?at, ?clicked)) { ret 8; }
+}
+
+# one frame of a button at the top left with a menu under it holding one item
+#[testing]
+fun under(u: *ui.Ui, t: f64, s: probe.Step, clicked: *bool) bool {
+    probe.begin(u, t, s);
+    val r:  geom.Rect   = geom.Rect{x: 0.0, y: 0.0, w: 40.0, h: 20.0};
+    val rs: ui.Response = ui.interact(u, ui.id(u, "b"), r, ui.Sense{click: true});
+    val m:  Menu        = begin_under(u, rs);
+    if (item(u, "go", NONE).clicked) { @clicked = true; }
+    end(u, m);
+    ui.end(u);
+
+    ret m.open;
+}
+
+test menu__under_a_widget_toggles_by_its_press_and_closes_on_an_item {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var clicked: bool = false;
+    under(?u, 0.0, probe.at(10.0, 10.0), ?clicked);
+    if (!under(?u, 0.1, probe.press(10.0, 10.0), ?clicked))   { ret 2; }
+    if (!under(?u, 0.2, probe.release(10.0, 10.0), ?clicked)) { ret 3; }
+
+    # a second press on the widget closes it, and the release keeps it shut
+    if (under(?u, 0.3, probe.press(10.0, 10.0), ?clicked))   { ret 4; }
+    if (under(?u, 0.4, probe.release(10.0, 10.0), ?clicked)) { ret 5; }
+
+    # it hangs below the widget, and its item closes it
+    under(?u, 0.5, probe.press(10.0, 10.0), ?clicked);
+    under(?u, 0.6, probe.release(10.0, 10.0), ?clicked);
+    under(?u, 0.7, probe.at(10.0, 32.0), ?clicked);
+    under(?u, 0.8, probe.press(10.0, 32.0), ?clicked);
+    under(?u, 0.9, probe.release(10.0, 32.0), ?clicked);
+    if (!clicked)                                       { ret 6; }
+    if (under(?u, 1.0, probe.at(10.0, 32.0), ?clicked)) { ret 7; }
 }
 
 test menu__press_outside_closes {
