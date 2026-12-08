@@ -31,6 +31,9 @@ Source: [`src/core/geom.mach`](../../../src/core/geom.mach)
 | [`pad`](#pad) | the rect moved in by e, never negative in size |
 | [`expand`](#expand) | the rect moved out by d on every side |
 | [`offset`](#offset) | the rect moved by d |
+| [`fit`](#fit) | corner radii made non-negative and scaled down together until they fit r |
+| [`sharp`](#sharp) | whether no corner is rounded |
+| [`scale_radii`](#scale_radii) | radii scaled by k |
 | [`cut_left`](#cut_left) | cut a strip of width w off the left of r, shrinking r |
 | [`cut_right`](#cut_right) | cut a strip of width w off the right of r, shrinking r |
 | [`cut_top`](#cut_top) | cut a strip of height h off the top of r, shrinking r |
@@ -348,6 +351,47 @@ the rect moved by d
 | `d` | the shift |
 | **returns** | the moved rect |
 
+### fit
+
+```mach
+pub fun fit(r: Rect, q: Radii) Radii
+```
+
+corner radii made non-negative and scaled down together until they fit r
+
+| Parameter | |
+| :--- | :--- |
+| `r` | the rect |
+| `q` | the asked radii |
+| **returns** | the radii that fit |
+
+### sharp
+
+```mach
+pub fun sharp(q: Radii) bool
+```
+
+whether no corner is rounded
+
+| Parameter | |
+| :--- | :--- |
+| `q` | the radii |
+| **returns** | true when every radius is 0 or less |
+
+### scale_radii
+
+```mach
+pub fun scale_radii(q: Radii, k: f32) Radii
+```
+
+radii scaled by k
+
+| Parameter | |
+| :--- | :--- |
+| `q` | the radii |
+| `k` | the scale |
+| **returns** | every radius times k |
+
 ### cut_left
 
 ```mach
@@ -436,6 +480,7 @@ r shifted to lie inside bounds where it fits
 ### min
 
 ```mach
+#[inline("always")]
 pub fun min(a: f32, b: f32) f32
 ```
 
@@ -450,6 +495,7 @@ the smaller of two numbers
 ### max
 
 ```mach
+#[inline("always")]
 pub fun max(a: f32, b: f32) f32
 ```
 
@@ -464,6 +510,7 @@ the larger of two numbers
 ### clamp
 
 ```mach
+#[inline("always")]
 pub fun clamp(v: f32, lo: f32, hi: f32) f32
 ```
 
@@ -492,6 +539,7 @@ the magnitude of a number
 ### floor
 
 ```mach
+#[inline("always")]
 pub fun floor(v: f32) f32
 ```
 
@@ -505,6 +553,7 @@ the largest whole number not above v, for values within i64 range
 ### ceil
 
 ```mach
+#[inline("always")]
 pub fun ceil(v: f32) f32
 ```
 
@@ -518,6 +567,7 @@ the smallest whole number not below v, for values within i64 range
 ### round
 
 ```mach
+#[inline("always")]
 pub fun round(v: f32) f32
 ```
 

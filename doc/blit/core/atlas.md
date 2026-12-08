@@ -192,6 +192,7 @@ start a frame, so pages drawn from in earlier frames become evictable
 ### touch
 
 ```mach
+#[inline("always")]
 pub fun touch(at: *Atlas, index: usize)
 ```
 
@@ -281,6 +282,7 @@ a page's version, bumped on every write to it
 ### page_gen
 
 ```mach
+#[inline("always")]
 pub fun page_gen(at: *Atlas, index: usize) u32
 ```
 

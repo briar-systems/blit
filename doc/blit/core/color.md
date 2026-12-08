@@ -9,6 +9,7 @@ Source: [`src/core/color.mach`](../../../src/core/color.mach)
 | Type | | |
 | :--- | :--- | :--- |
 | [`Color`](#color) | `rec` | a straight-alpha color |
+| [`Rgba8`](#rgba8) | `def` | a premultiplied color packed as rgba8, red in the low byte, as a vertex holds it |
 
 | Functions | |
 | :--- | :--- |
@@ -19,6 +20,8 @@ Source: [`src/core/color.mach`](../../../src/core/color.mach)
 | [`fade`](#fade) | c with its alpha scaled by k |
 | [`with_alpha`](#with_alpha) | c with its alpha replaced |
 | [`premultiply`](#premultiply) | c with its color scaled by its alpha, as vertices carry it |
+| [`pack`](#pack) | a premultiplied color packed for a vertex |
+| [`unpack`](#unpack) | a packed color back as four channels, the inverse of pack |
 | [`luma`](#luma) | relative luminance, for picking legible text over a fill |
 | [`same`](#same) | whether two colors match channel for channel |
 
@@ -46,11 +49,20 @@ a straight-alpha color
 | `b` | `f32` | blue, 0 to 1 |
 | `a` | `f32` | alpha, 0 to 1 |
 
+### Rgba8
+
+```mach
+pub def Rgba8: u32
+```
+
+a premultiplied color packed as rgba8, red in the low byte, as a vertex holds it
+
 ## Functions
 
 ### rgba
 
 ```mach
+#[inline("always")]
 pub fun rgba(r: f32, g: f32, b: f32, a: f32) Color
 ```
 
@@ -110,6 +122,7 @@ the color a fraction t of the way from a to b
 ### fade
 
 ```mach
+#[inline("always")]
 pub fun fade(c: Color, k: f32) Color
 ```
 
@@ -138,6 +151,7 @@ c with its alpha replaced
 ### premultiply
 
 ```mach
+#[inline("always")]
 pub fun premultiply(c: Color) Color
 ```
 
@@ -147,6 +161,34 @@ c with its color scaled by its alpha, as vertices carry it
 | :--- | :--- |
 | `c` | the straight-alpha color |
 | **returns** | the premultiplied color |
+
+### pack
+
+```mach
+#[inline("always")]
+pub fun pack(c: Color) Rgba8
+```
+
+a premultiplied color packed for a vertex
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the premultiplied color |
+| **returns** | the packed color |
+
+### unpack
+
+```mach
+#[inline("always")]
+pub fun unpack(c: Rgba8) Color
+```
+
+a packed color back as four channels, the inverse of pack
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the packed premultiplied color |
+| **returns** | the premultiplied color, each channel a byte over 255 |
 
 ### luma
 
