@@ -1,8 +1,8 @@
 # blit
 
-<img src="doc/images/banner.png" alt="The blit wordmark beside a mixer window and a scope window" width="832">
+<img src="doc/images/banner.png" width="832">
 
-A small, composable immediate-mode UI toolkit in [Mach](https://machlang.org).
+A small, composable immediate-mode UI toolkit written in [Mach](https://machlang.org).
 
 blit takes input and hands back triangles. It owns no window and no GPU, so it
 drops into any host that can draw an indexed mesh. The look is crisp and
@@ -42,8 +42,8 @@ val out: core.Output = core.end(?u);
   viewers and anything else.
 
 <p>
-  <img src="doc/images/viewer.png" alt="A wireframe torus in a canvas under a camera window" width="408">
-  <img src="doc/images/sketch.png" alt="Paint strokes on a canvas with its context menu open" width="408">
+  <img src="doc/images/viewer.png" width="408">
+  <img src="doc/images/sketch.png" width="408">
 </p>
 
 
