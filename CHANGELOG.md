@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `draw.area` fills between a polyline whose x never falls and a horizontal line, and `draw.trace` draws a thin line as one feathered quad a segment. Both cost one pass over their points whatever the shape (#228).
 - `draw.run` and `draw.run_quad` draw a run of atlas quads in one color, the glyphs of a line, with the room reserved, the color premultiplied and the clip tested once (#228).
 - `ui.points` lends a grow-only buffer of points the ui owns, for a widget that fills points and draws them before it returns (#228).
+- A window's header response (#232): `Win.header` is the title bar's `Response` after the window took its own drag and collapse, so an app sees a right click, a double click or a hover on the title bar, for a context menu or a tooltip of its own. A press that moves past `dnd.THRESHOLD` is a drag and reports no click on its release.
 
 ### Changed
 - `plot.area`, `plot.line` and `sparkline` draw with `draw.area` and `draw.trace` and allocate nothing per frame. A filled area of 300 points cost about a millisecond a frame through the path filler and now costs a few microseconds. A series whose x never falls is thinned to the lowest and highest point of each device pixel column it crowds (#228).
