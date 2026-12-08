@@ -1,13 +1,13 @@
 # blit
 
+<img src="doc/images/banner.png" alt="The blit wordmark beside a mixer window and a scope window" width="832">
+
 A small, composable immediate-mode UI toolkit in [Mach](https://machlang.org).
 
 blit takes input and hands back triangles. It owns no window and no GPU, so it
 drops into any host that can draw an indexed mesh. The look is crisp and
 pixel-exact: a built-in pixel font, whole-pixel edges and one accent color,
 all of it driven by a plain theme record.
-
-![The blit gallery: controls, text fields, a list, a table, a docked color picker and plot, and floating windows](doc/images/gallery.png)
 
 ```mach
 core.begin(?u, input, width, height);
@@ -42,11 +42,9 @@ val out: core.Output = core.end(?u);
   viewers and anything else.
 
 <p>
-  <img src="doc/images/menu.png" alt="A menu bar with a submenu open and a keyboard shortcut shown" height="240">
-  <img src="doc/images/dock.png" alt="A tab dragged over a dock space, its drop zones showing" height="240">
+  <img src="doc/images/menu.png" alt="An open Edit menu with keyboard shortcuts over a panel in the light theme" width="408">
+  <img src="doc/images/dock.png" alt="A Log tab dragged over a dock space beside a color picker, its drop zones showing" width="408">
 </p>
-
-![The light theme](doc/images/light.png)
 
 
 ## Design
@@ -76,7 +74,8 @@ scissor. `demo/gallery` is a complete host on GLFW and OpenGL that shows every
 widget:
 
 ```sh
-cd demo/gallery
+git clone https://github.com/briar-systems/blit
+cd blit/demo/gallery
 mach dep pull .
 mach build .
 mach run .
