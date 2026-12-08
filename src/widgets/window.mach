@@ -60,8 +60,8 @@ use allo: std.allocator;
 pub val MIN_W: f32 = 120.0;
 pub val MIN_H: f32 = 64.0;
 
-pub val KIND:      str = "blit.window";  # the drag kind a window's title bar carries, its payload the window's id
-pub val LABEL_MAX: usize = 64;           # longest tab label a docked window keeps, in bytes
+pub val KIND:      str   = "blit.window"; # the drag kind a window's title bar carries, its payload the window's id
+pub val LABEL_MAX: usize = 64; # longest tab label a docked window keeps, in bytes
 
 # where a dock holds a window, kept under the window's id while it is docked
 # ---
@@ -633,7 +633,7 @@ val HANDLES: [8]Handle = [8]Handle{
     Handle{sx: 1, sy: 1}
 };
 
-val HANDLE_SEED: u64 = 0x77696e656467;  # id seed for the resize handles, "winedg"
+val HANDLE_SEED: u64 = 0x77696e656467; # id seed for the resize handles, "winedg"
 
 # the span of a handle along one axis of a window spanning lo by len
 # ---

@@ -31,7 +31,7 @@ use allo: std.allocator;
 use vec:  std.collections.vector;
 use std.memory;
 
-pub val VERSION: u32 = 1;  # the blob format version
+pub val VERSION: u32 = 1; # the blob format version
 
 # a kind of record to save and load
 # ---

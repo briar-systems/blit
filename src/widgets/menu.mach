@@ -63,7 +63,7 @@ pub rec Shortcut {
     mods: u8;
 }
 
-pub val NONE: Shortcut = Shortcut{key: 0, mods: 0};  # no shortcut
+pub val NONE: Shortcut = Shortcut{key: 0, mods: 0}; # no shortcut
 
 # a shortcut of key and mods, as keys('S', io.MOD_CTRL)
 # ---
@@ -74,9 +74,9 @@ pub fun keys(key: u32, mods: u8) Shortcut {
     ret Shortcut{key: key, mods: mods};
 }
 
-pub val SHORTCUT_TEXT: usize = 32;  # bytes a shortcut's shown text takes at most, the terminator included
+pub val SHORTCUT_TEXT: usize = 32; # bytes a shortcut's shown text takes at most, the terminator included
 
-val DEPTH: usize = 8;  # deepest a chain of menus opens, menus nested deeper stay closed
+val DEPTH: usize = 8; # deepest a chain of menus opens, menus nested deeper stay closed
 
 # the kinds of menu on a chain
 val BAR:     u8 = 0;

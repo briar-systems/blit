@@ -9,4 +9,4 @@ use std.types.string.str;
 fwd blit.core;
 fwd blit.widgets;
 
-pub val VERSION: str = $mach.project.version;  # the library version
+pub val VERSION: str = $mach.project.version; # the library version

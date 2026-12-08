@@ -26,7 +26,7 @@ use blit.widgets.paint;
 use blit.widgets.probe;
 use allo: std.allocator;
 
-pub val MIN_W: f32 = 320.0;  # narrowest a dialog is drawn
+pub val MIN_W: f32 = 320.0; # narrowest a dialog is drawn
 
 # an open or closed dialog, passed from begin to end
 # ---

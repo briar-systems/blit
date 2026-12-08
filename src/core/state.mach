@@ -18,10 +18,10 @@ use allo: std.allocator;
 use std.allocator.page;
 use std.memory;
 
-pub val MAX_AGE: u64 = 120;  # frames an unreached entry lives before a sweep drops it
+pub val MAX_AGE: u64 = 120; # frames an unreached entry lives before a sweep drops it
 
-val SCRATCH:    usize = 1024;  # bytes in the block handed back when the allocator refuses
-val INIT_SLOTS: usize = 64;    # slots in the table when it first grows
+val SCRATCH:    usize = 1024; # bytes in the block handed back when the allocator refuses
+val INIT_SLOTS: usize = 64; # slots in the table when it first grows
 
 # one kept block in the open addressed table
 # ---

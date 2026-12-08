@@ -29,14 +29,14 @@ use blit.widgets.probe;
 use allo: std.allocator;
 use std.memory;
 
-pub val THRESHOLD:   f32 = 4.0;    # logical pixels the pointer moves while held before a drag starts
-pub val PAYLOAD_MAX: usize = 512;  # most payload bytes a drag carries
+pub val THRESHOLD:   f32   = 4.0; # logical pixels the pointer moves while held before a drag starts
+pub val PAYLOAD_MAX: usize = 512; # most payload bytes a drag carries
 
 # most bytes of a kind name and of a preview label, terminator included
 val KIND_MAX:    usize = 32;
 val PREVIEW_MAX: usize = 64;
 
-val TOP: u64 = 0x04FFFFFFFFFFFFFF;  # the layer key previews draw in, the top of the tooltip tier
+val TOP: u64 = 0x04FFFFFFFFFFFFFF; # the layer key previews draw in, the top of the tooltip tier
 
 # what a target saw this frame
 # ---
