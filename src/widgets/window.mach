@@ -6,9 +6,24 @@
 # closed in and saves with blit.widgets.persist. its title bar always stays
 # reachable on screen. the chevron or a double click on the title collapses
 # it, a pinned window stays above every unpinned one and a locked one neither
-# moves, resizes nor docks. a close button shows when the options carry an
-# open flag, and clears it. draw the content only while the window is open,
-# and call end either way.
+# moves, resizes nor docks. draw the content only while the window is open,
+# and call end either way. Win.header is the title bar's response after the
+# window took its own drag and collapse, for a context menu, a double click
+# or a tooltip of the app's.
+#
+# the title bar holds items: the collapse chevron at its left, then from its
+# right edge leftward a close button when the options carry an open flag, a
+# pin toggle bound to State.pinned when they ask for one, and the app's own
+# items in the order given. every item, built in or not, is an Item: an icon
+# or a short label, a tooltip, and either a button or a toggle of a flag. begin
+# writes each app item's response back into it, so the app reads its click,
+# or hangs a menu under it with menu.begin_under. items that do not fit beside
+# one unit of title, kept to drag the window by, hide with all after them.
+#
+# a window fades by Window.fade, a per-frame amount, and by State.fade, one
+# kept with its place, each 0 for opaque to 1 for unseen, so the zeroed
+# options and state draw opaque. both multiply the opacity drawing already
+# has, so a window inside an outer draw.set_alpha fades with it.
 #
 # the title bar is a drag source of KIND carrying the window's id, which a
 # dock space takes to dock the window. a docked window keeps a Docked under
@@ -24,17 +39,21 @@ use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_len;
 
+use blit.core.color;
 use blit.core.draw;
 use blit.core.geom;
 use blit.core.io;
 use blit.core.layer;
 use blit.core.layout;
 use blit.core.state;
+use blit.core.tess;
 use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.dnd;
+use blit.widgets.menu;
 use blit.widgets.paint;
 use blit.widgets.probe;
+use blit.widgets.tooltip;
 use allo: std.allocator;
 
 # smallest size a resize leaves a window
@@ -92,15 +111,56 @@ pub fun placed(u: *ui.Ui, dk: *Docked) bool {
     ret dk.placed != 0 && dk.placed + 1 >= stamp(u);
 }
 
+# draws a custom title bar icon into the mark r in the color c
+pub def Painter: fun(*ui.Ui, geom.Rect, color.Color);
+
+# what a title bar item shows
+# ---
+# label:   a short text, nothing when nil
+# close:   a cross
+# pin:     a push pin
+# chevron: an arrowhead pointing along the direction, as collapse and a menu opener show
+# custom:  the app's own drawing, nothing when nil
+pub tag Icon: u8 {
+    label: str;
+    close;
+    pin;
+    chevron: paint.Dir;
+    custom:  Painter;
+}
+
+# a title bar item: a button, or a toggle of a flag
+# ---
+# key:  its id key, unique among the window's items, those starting with # kept for blit's
+# icon: what it shows, a label as wide as its text and the rest a unit square
+# tip:  its tooltip, or nil for none
+# on:   the flag a click flips and that draws it lit, or nil for a button
+# rs:   its response this frame, written by begin, changed when it flipped on, zero while hidden
+pub rec Item {
+    key:  str;
+    icon: Icon;
+    tip:  str;
+    on:   *bool;
+    rs:   ui.Response;
+}
+
 # a window's options
 # ---
 # rect:  where it first opens
 # open:  a flag the close button clears, or nil for no close button
 # fixed: its edges do not resize it
+# fade:  how far its chrome and content fade this frame, 0 opaque to 1 unseen
+# pin:   its title bar shows a pin toggle bound to State.pinned
+# items: the app's title bar items, right to left after the built-in ones, or nil
+# count: how many items there are
 pub rec Window {
     rect:  geom.Rect;
     open:  *bool;
     fixed: bool;
+    fade:  f32;
+    pin:   bool;
+    items: *Item;
+    count: usize;
 }
 
 # an open window
@@ -113,6 +173,8 @@ pub rec Window {
 # body:      below its title bar
 # layer:     the layer it draws in
 # fixed:     its edges do not resize it
+# header:    the title bar's response, a drag past dnd.THRESHOLD never a click, zero while docked or closed
+# outer:     the opacity drawing had before begin, restored by end
 pub rec Win {
     id:        u64;
     open:      bool;
@@ -122,6 +184,8 @@ pub rec Win {
     body:      geom.Rect;
     layer:     layer.Layer;
     fixed:     bool;
+    header:    ui.Response;
+    outer:     f32;
 }
 
 # what a floating window keeps under its id, plain data that saves and loads
@@ -131,12 +195,127 @@ pub rec Win {
 # collapsed: only its title bar shows
 # pinned:    it stays above every unpinned window
 # locked:    it neither moves, resizes nor docks
+# fade:      how far it fades, 0 opaque to 1 unseen, for an app to change at run time
 pub rec State {
     rect:      geom.Rect;
     set:       bool;
     collapsed: bool;
     pinned:    bool;
     locked:    bool;
+    fade:      f32;
+}
+
+# where a press on the title bar began, kept under the title's id while held
+# ---
+# at:    where the pointer went down
+# moved: the pointer has since moved past dnd.THRESHOLD
+rec Grab {
+    at:    geom.Vec2;
+    moved: bool;
+}
+
+# the title bar's response as the app sees it, a release ending a drag not a click
+# ---
+# u:   the ui
+# hs:  the title bar's own response
+# ret: hs with the click of a drag taken out
+fun header(u: *ui.Ui, hs: ui.Response) ui.Response {
+    var o: ui.Response = hs;
+    if (!hs.pressed && !hs.held && !hs.clicked) { ret o; }
+
+    val g: *Grab = ui.get[Grab](u, hs.id);
+    if (hs.pressed) {
+        g.at    = u.mouse;
+        g.moved = false;
+    }
+
+    val dx: f32 = u.mouse.x - g.at.x;
+    val dy: f32 = u.mouse.y - g.at.y;
+    if (dx * dx + dy * dy > dnd.THRESHOLD * dnd.THRESHOLD) { g.moved = true; }
+    if (g.moved)                                           { o.clicked = false; }
+
+    ret o;
+}
+
+# the width a title bar item takes
+# ---
+# u:   the ui
+# it:  the item
+# ret: its width, at least a unit
+fun item_width(u: *ui.Ui, it: *Item) f32 {
+    val row: f32 = u.theme.unit;
+    if (sel it.icon.label) {
+        val s: str = it.icon.label;
+        if (s != nil) { ret geom.max(geom.ceil(ui.text_width(u, s)) + paint.margin(u) * 2.0, row); }
+    }
+
+    ret row;
+}
+
+# claim a title bar item at r and flip its flag on a click
+# ---
+# u:  the ui
+# it: the item, its response written
+# r:  where it sits
+fun claim(u: *ui.Ui, it: *Item, r: geom.Rect) {
+    var rs: ui.Response = ui.interact(u, ui.id(u, it.key), r, ui.Sense{click: true});
+    if (rs.clicked && it.on != nil) {
+        @it.on     = !@it.on;
+        rs.changed = true;
+    }
+
+    it.rs = rs;
+}
+
+# claim the next title bar item leftward of pen, or hide it and every later
+# one when it would pass stop
+# ---
+# u:    the ui
+# it:   the item
+# pen:  the left edge of the items so far, moved past this one
+# stop: the least x an item may reach
+# y:    the title bar's top
+# full: set once an item hid
+fun place(u: *ui.Ui, it: *Item, pen: *f32, stop: f32, y: f32, full: *bool) {
+    val iw: f32 = item_width(u, it);
+    if (@full || @pen - iw < stop) {
+        @full = true;
+        ret;
+    }
+
+    @pen = @pen - iw;
+    claim(u, it, geom.Rect{x: @pen, y: y, w: iw, h: u.theme.unit});
+}
+
+# draw a claimed title bar item where it was claimed moved by by, with its tooltip
+# ---
+# u:  the ui
+# it: the item
+# by: how far the window moved since the claim
+fun face(u: *ui.Ui, it: *Item, by: geom.Vec2) {
+    val rs: ui.Response = it.rs;
+    if (rs.id == 0) { ret; }
+
+    val r:  geom.Rect = geom.Rect{x: rs.rect.x + by.x, y: rs.rect.y + by.y, w: rs.rect.w, h: rs.rect.h};
+    val m:  geom.Rect = paint.mark(u, r);
+    val on: bool      = it.on != nil && @it.on;
+    if (on)                    { draw.round(?u.dl, m, paint.corner(u, m), paint.lit(u, rs)); }
+    or (rs.hovered || rs.held) { draw.round(?u.dl, m, paint.corner(u, m), th.shade(?u.theme, u.theme.raised, true, rs.held)); }
+
+    val c:    color.Color = paint.ink(u, on);
+    val sq:   geom.Rect   = geom.inset(m, paint.space(u));
+    val icon: Icon        = it.icon;
+    if (sel icon.label) {
+        if (icon.label != nil) { ui.label_center(u, icon.label, r, c); }
+    }
+    or (sel icon.close)   { paint.cross(u, sq, c); }
+    or (sel icon.pin)     { paint.pin(u, sq, c); }
+    or (sel icon.chevron) { paint.chevron(u, geom.center(r), paint.margin(u) * 2.0, icon.chevron, c); }
+    or (sel icon.custom) {
+        if (icon.custom != nil) { icon.custom(u, sq, c); }
+    }
+
+    if (it.tip != nil) { tooltip.show(u, rs, it.tip); }
 }
 
 # a window's kept state, made and pinned the first time
@@ -170,6 +349,19 @@ pub fun state_of(u: *ui.Ui, title: str) *State {
 # title: the window's title
 pub fun forget(u: *ui.Ui, title: str) {
     state.drop[State](?u.store, ui.id(u, title));
+}
+
+# the opacity a window draws at, under the opacity drawing already has
+# ---
+# u:   the ui
+# w:   its options
+# k:   its kept state, or nil
+# ret: the opacity
+fun opacity(u: *ui.Ui, w: Window, k: *State) f32 {
+    var a: f32 = u.dl.alpha * (1.0 - geom.clamp(w.fade, 0.0, 1.0));
+    if (k != nil) { a = a * (1.0 - geom.clamp(k.fade, 0.0, 1.0)); }
+
+    ret a;
 }
 
 # r moved so enough of its title bar stays on screen to grab
@@ -249,6 +441,7 @@ fun docked(u: *ui.Ui, title: str, w: Window, win: Win, dk: *Docked) Win {
 
     val r: geom.Rect = dk.rect;
     o.layer = layer.begin(u, o.id, layer.Order.base{}, r);
+    o.outer = draw.set_alpha(?u.dl, opacity(u, w, state.find_of[State](?u.store, o.id)));
     ui.push_scope(u, o.id);
 
     draw.rect(?u.dl, r, u.theme.overlay);
@@ -273,6 +466,13 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     var id:  u64 = ui.id(u, title);
     var win: Win;
     win.id = id;
+
+    # no item keeps last frame's response
+    var i: usize = 0;
+    for (i < w.count) {
+        w.items[i].rs = ui.Response{};
+        i             = i + 1;
+    }
 
     # a close from its dock tab
     val dk: *Docked = state.find_of[Docked](?u.store, id);
@@ -299,23 +499,47 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     var order: layer.Order = layer.Order.window{};
     if (k.pinned) { order = layer.Order.pinned{}; }
     val l: layer.Layer = layer.begin(u, id, order, r);
+    win.outer = draw.set_alpha(?u.dl, opacity(u, w, k));
     ui.push_scope(u, id);
 
-    # title bar controls
-    var xw: f32 = 0.0;
-    if (w.open != nil) { xw = row; }
-    val cr: geom.Rect   = geom.Rect{x: r.x, y: r.y, w: row, h: row};
-    val tr: geom.Rect   = geom.Rect{x: r.x + row, y: r.y, w: geom.max(r.w - row - xw, 0.0), h: row};
-    val cs: ui.Response = ui.interact(u, ui.id(u, "#collapse"), cr, ui.Sense{click: true});
-    val hs: ui.Response = ui.interact(u, ui.id(u, "#title"), tr, ui.Sense{click: true, drag: !k.locked});
+    # the title bar's items, the collapse chevron at its left and the rest
+    # leftward from its right edge, keeping a unit of title to drag by
+    ui.push_id(u, "#bar");
+    var dir:  paint.Dir = paint.Dir.down{};
+    var fold: str       = "collapse";
+    if (k.collapsed) {
+        dir  = paint.Dir.right{};
+        fold = "expand";
+    }
+    var chevron: Item = Item{key: "#collapse", icon: Icon.chevron{dir}, tip: fold};
+    var shut:    Item = Item{key: "#close", icon: Icon.close{}, tip: "close"};
+    var pin:     Item = Item{key: "#pin", icon: Icon.pin{}, tip: "pin", on: ?k.pinned};
+    claim(u, ?chevron, geom.Rect{x: r.x, y: r.y, w: row, h: row});
 
-    if (cs.clicked || hs.double) {
+    var pen:  f32  = r.x + r.w;
+    var full: bool = false;
+    val stop: f32  = r.x + row * 2.0;
+    if (w.open != nil) { place(u, ?shut, ?pen, stop, r.y, ?full); }
+    if (w.pin)         { place(u, ?pin, ?pen, stop, r.y, ?full); }
+    i = 0;
+    for (i < w.count) {
+        place(u, ?w.items[i], ?pen, stop, r.y, ?full);
+        i = i + 1;
+    }
+    ui.pop_id(u);
+
+    val right: f32         = r.x + r.w - pen;
+    val tr:    geom.Rect   = geom.Rect{x: r.x + row, y: r.y, w: geom.max(pen - r.x - row, 0.0), h: row};
+    val hs:    ui.Response = ui.interact(u, ui.id(u, "#title"), tr, ui.Sense{click: true, drag: !k.locked});
+
+    if (chevron.rs.clicked || hs.double) {
         k.collapsed = !k.collapsed;
         r.h         = row;
         if (!k.collapsed) { r.h = reachable(u, k.rect).h; }
     }
 
     # move by the title
+    val was: geom.Rect = r;
     if (hs.held && !k.locked) {
         k.rect.x = r.x + hs.drag.x;
         k.rect.y = r.y + hs.drag.y;
@@ -326,24 +550,22 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     }
 
     if (!k.locked) { dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil); }
+    win.header = header(u, hs);
 
     paint.overlay(u, r);
-    paint.title(u, r, title, row, xw);
+    paint.title(u, r, title, row, right);
 
-    var dir: paint.Dir = paint.Dir.down{};
-    if (k.collapsed) { dir = paint.Dir.right{}; }
-    if (cs.hovered || cs.held) {
-        val m: geom.Rect = paint.mark(u, cr);
-        draw.round(?u.dl, m, paint.corner(u, m), th.shade(?u.theme, u.theme.raised, true, cs.held));
+    # items draw where the window moved to
+    val by: geom.Vec2 = geom.Vec2{x: r.x - was.x, y: r.y - was.y};
+    face(u, ?chevron, by);
+    face(u, ?shut, by);
+    face(u, ?pin, by);
+    i = 0;
+    for (i < w.count) {
+        face(u, ?w.items[i], by);
+        i = i + 1;
     }
-    paint.chevron(u, geom.center(cr), paint.margin(u) * 2.0, dir, u.theme.text);
-
-    if (w.open != nil) {
-        val xr: geom.Rect   = geom.Rect{x: r.x + r.w - row, y: r.y, w: row, h: row};
-        val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
-        paint.close(u, xr, xs);
-        if (xs.clicked) { @w.open = false; }
-    }
+    if (shut.rs.clicked) { @w.open = false; }
 
     win.rect  = r;
     win.layer = l;
@@ -369,6 +591,7 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
 pub fun end(u: *ui.Ui, win: Win) {
     if (win.collapsed) {
         ui.pop_id(u);
+        draw.set_alpha(?u.dl, win.outer);
         layer.end(u, win.layer);
         ret;
     }
@@ -379,6 +602,7 @@ pub fun end(u: *ui.Ui, win: Win) {
 
     if (win.docked) {
         ui.pop_id(u);
+        draw.set_alpha(?u.dl, win.outer);
         layer.end(u, win.layer);
         ret;
     }
@@ -387,6 +611,7 @@ pub fun end(u: *ui.Ui, win: Win) {
     if (!k.locked && !win.fixed) { resize(u, k, win.rect); }
 
     ui.pop_id(u);
+    draw.set_alpha(?u.dl, win.outer);
     layer.end(u, win.layer);
 }
 
@@ -538,6 +763,167 @@ fun step(u: *ui.Ui, t: f64, s: probe.Step) geom.Rect {
     ui.end(u);
 
     ret r;
+}
+
+# one frame of a window titled Tools with input s at time t, returning it
+#[testing]
+fun frame(u: *ui.Ui, t: f64, s: probe.Step) Win {
+    probe.begin(u, t, s);
+    val win: Win = begin(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}});
+    end(u, win);
+    ui.end(u);
+
+    ret win;
+}
+
+test window__header_reports_right_and_double_clicks_and_no_click_for_a_drag {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    frame(?u, 0.0, probe.at(100.0, 60.0));
+    val r1: Win = frame(?u, 0.1, probe.Step{x: 100.0, y: 60.0, pressed: io.BUTTON_RIGHT, down: io.BUTTON_RIGHT});
+    if (!r1.header.secondary || r1.header.rect.y != 50.0) { ret 2; }
+
+    # a click, then a second press soon after is a double click
+    frame(?u, 0.2, probe.release(100.0, 60.0));
+    frame(?u, 1.0, probe.press(100.0, 60.0));
+    val c: Win = frame(?u, 1.05, probe.release(100.0, 60.0));
+    if (!c.header.clicked) { ret 3; }
+    val d: Win = frame(?u, 1.1, probe.press(100.0, 60.0));
+    if (!d.header.double || !d.collapsed) { ret 4; }
+    frame(?u, 1.15, probe.release(100.0, 60.0));
+    state_of(?u, "Tools").collapsed = false;
+
+    # the window follows the drag, and its release is no click
+    frame(?u, 2.0, probe.press(100.0, 60.0));
+    val m: Win = frame(?u, 2.1, probe.Step{x: 130.0, y: 70.0, down: io.BUTTON_LEFT});
+    if (!m.header.held || m.header.drag.x != 30.0) { ret 5; }
+    val e: Win = frame(?u, 2.2, probe.release(130.0, 70.0));
+    if (e.header.clicked || e.rect.x != 80.0) { ret 6; }
+}
+
+# one frame of a window titled Tools faded by fade inside an outer opacity,
+# returning the opacity its content drew at and the drawing's weighted area
+#[testing]
+fun faded(u: *ui.Ui, t: f64, fade: f32, outer: f32) geom.Vec2 {
+    probe.begin(u, t, probe.at(0.0, 0.0));
+    val was: f32 = draw.set_alpha(?u.dl, outer);
+    val win: Win = begin(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}, fade: fade});
+    val in:  f32 = u.dl.alpha;
+    end(u, win);
+    val back: f32 = u.dl.alpha;
+    draw.set_alpha(?u.dl, was);
+    ui.end(u);
+
+    if (back != outer) { ret geom.Vec2{x: -1.0, y: 0.0}; }
+
+    ret geom.Vec2{x: in, y: tess.coverage(?u.dl.mesh)};
+}
+
+# whether a is within a thousandth of b
+#[testing]
+fun near(a: f32, b: f32) bool {
+    ret geom.abs(a - b) < 0.001 * geom.max(geom.abs(b), 1.0);
+}
+
+test window__fade_reaches_the_draw_list_and_nests {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    # the zeroed options draw opaque
+    val full: geom.Vec2 = faded(?u, 0.0, 0.0, 1.0);
+    if (full.x != 1.0 || full.y <= 0.0) { ret 2; }
+
+    val half: geom.Vec2 = faded(?u, 0.1, 0.5, 1.0);
+    if (half.x != 0.5 || !near(half.y, full.y * 0.5)) { ret 3; }
+
+    # an outer opacity multiplies
+    val nest: geom.Vec2 = faded(?u, 0.2, 0.5, 0.5);
+    if (nest.x != 0.25 || !near(nest.y, full.y * 0.25)) { ret 4; }
+
+    # the kept fade multiplies the frame's
+    state_of(?u, "Tools").fade = 0.5;
+    val kept_half: geom.Vec2 = faded(?u, 0.3, 0.5, 1.0);
+    if (kept_half.x != 0.25 || !near(kept_half.y, full.y * 0.25)) { ret 5; }
+}
+
+# a square filling r, a custom icon for the tests
+#[testing]
+fun dot(u: *ui.Ui, r: geom.Rect, c: color.Color) {
+    draw.rect(?u.dl, r, c);
+}
+
+# one frame of a closable pinnable window titled Tools with two items, the
+# first opening a menu, with input s at time t
+#[testing]
+fun barred(u: *ui.Ui, t: f64, s: probe.Step, items: *[2]Item, open: *bool, shows: *bool) Win {
+    probe.begin(u, t, s);
+    val opts: Window    = Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}, open: open, pin: true, items: ?items[0][0], count: 2};
+    val win:  Win       = begin(u, "Tools", opts);
+    val m:    menu.Menu = menu.begin_under(u, items[0][0].rs);
+    @shows = m.open;
+    menu.item(u, "first", menu.NONE);
+    menu.end(u, m);
+    end(u, win);
+    ui.end(u);
+
+    ret win;
+}
+
+# a click at (x, y) over three frames from time t, returning the last frame
+#[testing]
+fun tap(u: *ui.Ui, t: f64, x: f32, y: f32, items: *[2]Item, open: *bool, shows: *bool) Win {
+    barred(u, t, probe.at(x, y), items, open, shows);
+    barred(u, t + 0.01, probe.press(x, y), items, open, shows);
+
+    ret barred(u, t + 0.02, probe.release(x, y), items, open, shows);
+}
+
+test window__title_items_lay_out_right_to_left_act_and_hide_when_narrow {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    # right to left from 250: close at 222, pin at 194, the label at 159, the toggle at 131
+    var flag:  bool = false;
+    var open:  bool = true;
+    var shows: bool = false;
+    var items: [2]Item;
+    items[0] = Item{key: "more", icon: Icon.label{"abc"}, tip: "more"};
+    items[1] = Item{key: "flag", icon: Icon.custom{dot}, tip: "flag", on: ?flag};
+
+    val w0: Win = barred(?u, 0.0, probe.at(0.0, 0.0), ?items, ?open, ?shows);
+    if (items[0].rs.rect.x != 159.0 || items[0].rs.rect.w != 35.0) { ret 2; }
+    if (items[1].rs.rect.x != 131.0 || items[1].rs.rect.w != 28.0) { ret 3; }
+    if (w0.header.rect.x != 78.0 || w0.header.rect.w != 53.0)      { ret 4; }
+
+    # the label clicks, and its press opens the menu under it and closes it again
+    val w1: Win = tap(?u, 1.0, 176.0, 60.0, ?items, ?open, ?shows);
+    if (!items[0].rs.clicked || !shows || w1.rect.x != 50.0) { ret 5; }
+    tap(?u, 2.0, 176.0, 60.0, ?items, ?open, ?shows);
+    if (shows) { ret 6; }
+
+    # the toggle flips its flag and reports the change
+    tap(?u, 3.0, 145.0, 60.0, ?items, ?open, ?shows);
+    if (!flag || !items[1].rs.changed) { ret 7; }
+
+    # the pin toggles the kept pin
+    tap(?u, 4.0, 208.0, 60.0, ?items, ?open, ?shows);
+    if (!state_of(?u, "Tools").pinned) { ret 8; }
+
+    # at 120 wide only close and pin fit beside the chevron and a unit of title
+    state_of(?u, "Tools").rect.w = 120.0;
+    val w9: Win = barred(?u, 5.0, probe.at(0.0, 0.0), ?items, ?open, ?shows);
+    if (items[0].rs.id != 0 || items[1].rs.id != 0) { ret 9; }
+    if (w9.header.rect.w != 36.0)                   { ret 10; }
+
+    # a closed window leaves no response behind
+    tap(?u, 6.0, 156.0, 60.0, ?items, ?open, ?shows);
+    if (open) { ret 11; }
+    barred(?u, 7.0, probe.at(0.0, 0.0), ?items, ?open, ?shows);
+    if (items[1].rs.id != 0) { ret 12; }
 }
 
 test window__title_drag_moves_and_edges_resize {
