@@ -1,0 +1,626 @@
+# windows: floating, moved by the title bar, resized from any edge, raised
+# by a press, collapsed to the title bar, or docked into a dock space
+#
+# a floating window keeps a State in the store under its id, seeded from
+# Window.rect the first time and pinned, so it outlives frames the window is
+# closed in and saves with blit.widgets.persist. its title bar always stays
+# reachable on screen. the chevron or a double click on the title collapses
+# it, a pinned window stays above every unpinned one and a locked one neither
+# moves, resizes nor docks. a close button shows when the options carry an
+# open flag, and clears it. draw the content only while the window is open,
+# and call end either way.
+#
+# the title bar is a drag source of KIND carrying the window's id, which a
+# dock space takes to dock the window. a docked window keeps a Docked under
+# its id: the dock writes where the window goes and the window writes what
+# its tab shows, so neither reaches into the other. while docked, begin draws
+# the window with no chrome into the rect its dock laid out, with the same
+# content code and ids as when it floats, and only while its tab is shown.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layer;
+use blit.core.layout;
+use blit.core.state;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.dnd;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# smallest size a resize leaves a window
+pub val MIN_W: f32 = 120.0;
+pub val MIN_H: f32 = 64.0;
+
+# the drag kind a window's title bar carries, its payload the window's id
+pub val KIND: str = "blit.window";
+
+# longest tab label a docked window keeps, in bytes
+pub val LABEL_MAX: usize = 64;
+
+# where a dock holds a window, kept under the window's id while it is docked
+# ---
+# id:       the window's id
+# node:     the dock leaf it sits in, 0 while it floats
+# rank:     its place among the leaf's tabs, lowest first
+# front:    its tab is the leaf's shown one
+# shut:     its tab's close mark was clicked, for its next begin to clear open
+# placed:   the stamp its dock last laid it out in
+# rect:     where it draws, below its leaf's tab bar
+# drawn:    the stamp it last drew in
+# closable: its tab shows a close mark
+# min:      the least size its leaf may take
+# label:    what its tab shows
+pub rec Docked {
+    id:       u64;
+    node:     u64;
+    rank:     f64;
+    front:    bool;
+    shut:     bool;
+    placed:   u64;
+    rect:     geom.Rect;
+    drawn:    u64;
+    closable: bool;
+    min:      geom.Vec2;
+    label:    [64]u8;
+}
+
+# this frame's stamp for Docked's placed and drawn, never 0
+# ---
+# u:   the ui
+# ret: the stamp
+pub fun stamp(u: *ui.Ui) u64 {
+    ret u.frame + 1;
+}
+
+# whether a dock laid a docked window out this frame or the one before, so
+# its rect is current
+# ---
+# u:   the ui
+# dk:  the window's dock record
+# ret: true when its rect is current
+pub fun placed(u: *ui.Ui, dk: *Docked) bool {
+    ret dk.placed != 0 && dk.placed + 1 >= stamp(u);
+}
+
+# a window's options
+# ---
+# rect:  where it first opens
+# open:  a flag the close button clears, or nil for no close button
+# fixed: its edges do not resize it
+pub rec Window {
+    rect:  geom.Rect;
+    open:  *bool;
+    fixed: bool;
+}
+
+# an open window
+# ---
+# id:        its id
+# open:      its content draws this frame
+# docked:    it draws in its dock's rect
+# collapsed: only its title bar draws this frame
+# rect:      the whole window
+# body:      below its title bar
+# layer:     the layer it draws in
+# fixed:     its edges do not resize it
+pub rec Win {
+    id:        u64;
+    open:      bool;
+    docked:    bool;
+    collapsed: bool;
+    rect:      geom.Rect;
+    body:      geom.Rect;
+    layer:     layer.Layer;
+    fixed:     bool;
+}
+
+# what a floating window keeps under its id, plain data that saves and loads
+# ---
+# rect:      where it floats, title bar included
+# set:       rect holds, so Window.rect no longer seeds it
+# collapsed: only its title bar shows
+# pinned:    it stays above every unpinned window
+# locked:    it neither moves, resizes nor docks
+pub rec State {
+    rect:      geom.Rect;
+    set:       bool;
+    collapsed: bool;
+    pinned:    bool;
+    locked:    bool;
+}
+
+# a window's kept state, made and pinned the first time
+# ---
+# u:   the ui
+# id:  the window's id
+# ret: its state
+fun kept(u: *ui.Ui, id: u64) *State {
+    val have: *State = state.find_of[State](?u.store, id);
+    if (have != nil) { ret have; }
+
+    val k: *State = ui.get[State](u, id);
+    state.pin[State](?u.store, id, true);
+
+    ret k;
+}
+
+# the state of the window titled title under the current scope, to collapse,
+# pin, lock or place it from code
+# ---
+# u:     the ui
+# title: the window's title
+# ret:   its state
+pub fun state_of(u: *ui.Ui, title: str) *State {
+    ret kept(u, ui.id(u, title));
+}
+
+# forget a window's state, so it opens at Window.rect again
+# ---
+# u:     the ui
+# title: the window's title
+pub fun forget(u: *ui.Ui, title: str) {
+    state.drop[State](?u.store, ui.id(u, title));
+}
+
+# r moved so enough of its title bar stays on screen to grab
+# ---
+# u:   the ui
+# r:   the window's rect
+# ret: r kept reachable
+fun reachable(u: *ui.Ui, r: geom.Rect) geom.Rect {
+    var o: geom.Rect = r;
+    val s: geom.Rect = u.screen;
+    o.x = geom.clamp(o.x, s.x + 40.0 - o.w, s.x + s.w - 40.0);
+    o.y = geom.clamp(o.y, s.y, s.y + s.h - u.theme.unit);
+
+    ret o;
+}
+
+# float a window again with its title bar under p
+# ---
+# u:    the ui
+# id:   the window's id
+# p:    where its title bar goes
+# size: its size when it never floated
+pub fun float(u: *ui.Ui, id: u64, p: geom.Vec2, size: geom.Vec2) {
+    val k: *State = kept(u, id);
+    if (!k.set) {
+        val w: f32 = geom.max(size.x, MIN_W);
+        val h: f32 = geom.max(size.y, MIN_H);
+        k.rect = geom.Rect{x: 0.0, y: 0.0, w: w, h: h};
+        k.set  = true;
+    }
+
+    k.rect.x = p.x - k.rect.w * 0.5;
+    k.rect.y = p.y - u.theme.unit * 0.5;
+    layer.raise(u, id);
+
+    ui.redraw(u);
+}
+
+# record what a docked window's tab shows this frame
+# ---
+# u:        the ui
+# dk:       the window's dock record
+# title:    its title, the tab's label
+# closable: its tab shows a close mark
+fun note(u: *ui.Ui, dk: *Docked, title: str, closable: bool) {
+    dk.drawn    = stamp(u);
+    dk.closable = closable;
+    dk.min      = geom.Vec2{x: MIN_W, y: MIN_H};
+
+    # cut to fit, never inside a utf-8 sequence
+    var n: usize = str_len(title);
+    if (n > LABEL_MAX - 1) {
+        n = LABEL_MAX - 1;
+        for (n > 0 && (title[n] & 0xC0) == 0x80) { n = n - 1; }
+    }
+
+    var i: usize = 0;
+    for (i < n) {
+        dk.label[i] = title[i];
+        i           = i + 1;
+    }
+    dk.label[n] = 0;
+}
+
+# open a docked window in the rect its dock laid out, with no chrome
+# ---
+# u:     the ui
+# title: its title
+# w:     its options
+# win:   the window so far
+# dk:    its dock record
+# ret:   the window, open only while its tab is shown and placed
+fun docked(u: *ui.Ui, title: str, w: Window, win: Win, dk: *Docked) Win {
+    var o: Win = win;
+    note(u, dk, title, w.open != nil);
+    if (!dk.front || !placed(u, dk)) { ret o; }
+
+    val r: geom.Rect = dk.rect;
+    o.layer = layer.begin(u, o.id, layer.Order.base{}, r);
+    ui.push_scope(u, o.id);
+
+    draw.rect(?u.dl, r, u.theme.overlay);
+    draw.push_clip(?u.dl, r);
+    layout.push(u, geom.pad(r, geom.edges(u.theme.pad)), ui.Axis.column{}, u.theme.gap);
+
+    o.open   = true;
+    o.docked = true;
+    o.rect   = r;
+    o.body   = r;
+
+    ret o;
+}
+
+# open a window titled title, its id and kept rect keyed by the title
+# ---
+# u:     the ui
+# title: its title
+# w:     its options
+# ret:   the window, to pass to end
+pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
+    var id:  u64 = ui.id(u, title);
+    var win: Win;
+    win.id = id;
+
+    # a close from its dock tab
+    val dk: *Docked = state.find_of[Docked](?u.store, id);
+    if (dk != nil && dk.shut) {
+        dk.shut = false;
+        if (w.open != nil) { @w.open = false; }
+    }
+
+    if (w.open != nil && !@w.open) { ret win; }
+    if (dk != nil && dk.node != 0) { ret docked(u, title, w, win, dk); }
+
+    val k: *State = kept(u, id);
+    if (!k.set) {
+        k.rect = w.rect;
+        k.set  = true;
+    }
+    val row: f32 = u.theme.unit;
+    win.fixed = w.fixed;
+
+    # only the shown rect is kept reachable, so a screen that is small for a
+    # frame moves nothing for good
+    var r: geom.Rect = reachable(u, k.rect);
+    if (k.collapsed) { r.h = row; }
+    var order: layer.Order = layer.Order.window{};
+    if (k.pinned) { order = layer.Order.pinned{}; }
+    val l: layer.Layer = layer.begin(u, id, order, r);
+    ui.push_scope(u, id);
+
+    # title bar controls
+    var xw: f32 = 0.0;
+    if (w.open != nil) { xw = row; }
+    val cr: geom.Rect   = geom.Rect{x: r.x, y: r.y, w: row, h: row};
+    val tr: geom.Rect   = geom.Rect{x: r.x + row, y: r.y, w: geom.max(r.w - row - xw, 0.0), h: row};
+    val cs: ui.Response = ui.interact(u, ui.id(u, "#collapse"), cr, ui.Sense{click: true});
+    val hs: ui.Response = ui.interact(u, ui.id(u, "#title"), tr, ui.Sense{click: true, drag: !k.locked});
+
+    if (cs.clicked || hs.double) {
+        k.collapsed = !k.collapsed;
+        r.h         = row;
+        if (!k.collapsed) { r.h = reachable(u, k.rect).h; }
+    }
+
+    # move by the title
+    if (hs.held && !k.locked) {
+        k.rect.x = r.x + hs.drag.x;
+        k.rect.y = r.y + hs.drag.y;
+        val h: f32 = r.h;
+        r   = reachable(u, k.rect);
+        r.h = h;
+        ui.set_cursor(u, io.Cursor.move{});
+    }
+
+    if (!k.locked) { dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil); }
+
+    paint.overlay(u, r);
+    paint.title(u, r, title, row, xw);
+
+    var dir: paint.Dir = paint.Dir.down{};
+    if (k.collapsed) { dir = paint.Dir.right{}; }
+    if (cs.hovered || cs.held) {
+        val m: geom.Rect = paint.mark(u, cr);
+        draw.round(?u.dl, m, paint.corner(u, m), th.shade(?u.theme, u.theme.raised, true, cs.held));
+    }
+    paint.chevron(u, geom.center(cr), paint.margin(u) * 2.0, dir, u.theme.text);
+
+    if (w.open != nil) {
+        val xr: geom.Rect   = geom.Rect{x: r.x + r.w - row, y: r.y, w: row, h: row};
+        val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
+        paint.close(u, xr, xs);
+        if (xs.clicked) { @w.open = false; }
+    }
+
+    win.rect  = r;
+    win.layer = l;
+    if (k.collapsed) {
+        win.collapsed = true;
+        ret win;
+    }
+
+    val body: geom.Rect = geom.Rect{x: r.x, y: r.y + row, w: r.w, h: geom.max(r.h - row, 0.0)};
+    draw.push_clip(?u.dl, body);
+    layout.push(u, geom.pad(body, geom.edges(u.theme.pad)), ui.Axis.column{}, u.theme.gap);
+
+    win.open = true;
+    win.body = body;
+
+    ret win;
+}
+
+# close a window begin opened, resizing a floating one by its edges
+# ---
+# u:   the ui
+# win: what begin returned
+pub fun end(u: *ui.Ui, win: Win) {
+    if (win.collapsed) {
+        ui.pop_id(u);
+        layer.end(u, win.layer);
+        ret;
+    }
+    if (!win.open) { ret; }
+
+    layout.pop(u);
+    draw.pop_clip(?u.dl);
+
+    if (win.docked) {
+        ui.pop_id(u);
+        layer.end(u, win.layer);
+        ret;
+    }
+
+    val k: *State = kept(u, win.id);
+    if (!k.locked && !win.fixed) { resize(u, k, win.rect); }
+
+    ui.pop_id(u);
+    layer.end(u, win.layer);
+}
+
+# a resize handle and the edges it moves
+# ---
+# sx: -1 moves the left edge, 1 the right, 0 neither
+# sy: -1 moves the top edge, 1 the bottom, 0 neither
+rec Handle {
+    sx: i32;
+    sy: i32;
+}
+
+# every resize handle, edges before corners so a corner wins where they meet
+val HANDLES: [8]Handle = [8]Handle{
+    Handle{sx: -1, sy: 0},
+    Handle{sx: 1, sy: 0},
+    Handle{sx: 0, sy: -1},
+    Handle{sx: 0, sy: 1},
+    Handle{sx: -1, sy: -1},
+    Handle{sx: 1, sy: -1},
+    Handle{sx: -1, sy: 1},
+    Handle{sx: 1, sy: 1}
+};
+
+# id seed for the resize handles, "winedg"
+val HANDLE_SEED: u64 = 0x77696e656467;
+
+# the span of a handle along one axis of a window spanning lo by len
+# ---
+# lo:    the window's start on the axis
+# len:   the window's length on the axis
+# side:  -1 for the start edge, 1 for the end edge, 0 for the run between corners
+# thick: the handle's thickness when it sits on an edge
+# head:  the length the start corner takes, where a run begins
+# tail:  the length the end corner takes, where a run ends
+# ret:   the handle's start and length, as x and y
+fun span(lo: f32, len: f32, side: i32, thick: f32, head: f32, tail: f32) geom.Vec2 {
+    if (side < 0) { ret geom.Vec2{x: lo, y: thick}; }
+    if (side > 0) { ret geom.Vec2{x: lo + len - thick, y: thick}; }
+
+    ret geom.Vec2{x: lo + head, y: geom.max(len - head - tail, 0.0)};
+}
+
+# move a kept rect's edges by a drag, never below the least size
+# ---
+# k:  the window's state
+# h:  the handle dragged
+# by: the pointer's motion this frame
+fun drag_edges(k: *State, h: Handle, by: geom.Vec2) {
+    if (h.sx < 0) {
+        val d: f32 = geom.min(by.x, k.rect.w - MIN_W);
+        k.rect.x = k.rect.x + d;
+        k.rect.w = k.rect.w - d;
+    }
+    if (h.sx > 0) { k.rect.w = geom.max(k.rect.w + by.x, MIN_W); }
+
+    if (h.sy < 0) {
+        val d: f32 = geom.min(by.y, k.rect.h - MIN_H);
+        k.rect.y = k.rect.y + d;
+        k.rect.h = k.rect.h - d;
+    }
+    if (h.sy > 0) { k.rect.h = geom.max(k.rect.h + by.y, MIN_H); }
+}
+
+# the pointer shape over a handle
+# ---
+# h:   the handle
+# ret: the cursor
+fun cursor_of(h: Handle) io.Cursor {
+    if (h.sy == 0)    { ret io.Cursor.resize_h{}; }
+    if (h.sx == 0)    { ret io.Cursor.resize_v{}; }
+    if (h.sx == h.sy) { ret io.Cursor.resize_nwse{}; }
+
+    ret io.Cursor.resize_nesw{};
+}
+
+# claim the edges and corners of a floating window and resize it by them
+# ---
+# u: the ui
+# k: the window's state
+# r: the window as drawn this frame
+fun resize(u: *ui.Ui, k: *State, r: geom.Rect) {
+    val band: f32 = paint.margin(u);
+    val low:  f32 = band * 3.0;
+    val grip: f32 = u.theme.unit * 0.75;
+
+    var i: usize = 0;
+    for (i < 8) {
+        val h: Handle = HANDLES[i];
+
+        # wide bottom corners, a grip at bottom right, thin top corners to
+        # leave the title buttons their clicks
+        var corner: f32 = band;
+        if (h.sy > 0)             { corner = low; }
+        if (h.sy > 0 && h.sx > 0) { corner = grip; }
+
+        var tx: f32 = band;
+        var ty: f32 = band;
+        if (h.sx != 0 && h.sy != 0) {
+            tx = corner;
+            ty = corner;
+        }
+
+        # edges run between the corners at their ends
+        var head: f32 = band;
+        var tail: f32 = band;
+        if (h.sx == 0 && h.sy > 0) {
+            head = low;
+            tail = grip;
+        }
+        if (h.sx != 0 && h.sy == 0) { tail = grip; }
+
+        val sx: geom.Vec2 = span(r.x, r.w, h.sx, tx, head, tail);
+        val sy: geom.Vec2 = span(r.y, r.h, h.sy, ty, head, tail);
+        val hr: geom.Rect = geom.Rect{x: sx.x, y: sy.x, w: sx.y, h: sy.y};
+
+        val hid: u64         = ui.id_int(u, HANDLE_SEED + i::u64);
+        val rs:  ui.Response = ui.interact(u, hid, hr, ui.Sense{drag: true});
+        if (rs.hovered || rs.held) { ui.set_cursor(u, cursor_of(h)); }
+        if (rs.held)               { drag_edges(k, h, rs.drag); }
+
+        # grip mark
+        if (h.sx > 0 && h.sy > 0) {
+            val e: f32       = u.theme.border_w;
+            val a: geom.Vec2 = geom.Vec2{x: hr.x + grip - e, y: hr.y};
+            val b: geom.Vec2 = geom.Vec2{x: hr.x + grip - e, y: hr.y + grip - e};
+            val c: geom.Vec2 = geom.Vec2{x: hr.x, y: hr.y + grip - e};
+            draw.triangle(?u.dl, a, b, c, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
+        }
+
+        i = i + 1;
+    }
+}
+
+# one window titled Tools, returning where it drew
+#[testing]
+fun scene(u: *ui.Ui) geom.Rect {
+    val win: Win = begin(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}});
+    end(u, win);
+
+    ret win.rect;
+}
+
+# one frame of scene with input s at time t
+#[testing]
+fun step(u: *ui.Ui, t: f64, s: probe.Step) geom.Rect {
+    probe.begin(u, t, s);
+    val r: geom.Rect = scene(u);
+    ui.end(u);
+
+    ret r;
+}
+
+test window__title_drag_moves_and_edges_resize {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    step(?u, 0.0, probe.at(100.0, 60.0));
+    step(?u, 0.1, probe.press(100.0, 60.0));
+    step(?u, 0.2, probe.Step{x: 130.0, y: 70.0, down: io.BUTTON_LEFT});
+    val r3: geom.Rect = step(?u, 0.3, probe.release(130.0, 70.0));
+    if (r3.x != 80.0 || r3.y != 60.0) { ret 2; }
+
+    val gx: f32 = r3.x + r3.w - 4.0;
+    val gy: f32 = r3.y + r3.h - 4.0;
+    step(?u, 0.4, probe.at(gx, gy));
+    step(?u, 0.5, probe.press(gx, gy));
+    step(?u, 0.6, probe.Step{x: gx + 20.0, y: gy + 10.0, down: io.BUTTON_LEFT});
+    val r7: geom.Rect = step(?u, 0.7, probe.release(gx + 20.0, gy + 10.0));
+    if (r7.w != 220.0 || r7.h != 160.0) { ret 3; }
+
+    # the left edge moves the window's left side and keeps its right
+    val lx: f32 = r7.x + 1.0;
+    val ly: f32 = r7.y + r7.h * 0.5;
+    step(?u, 0.8, probe.at(lx, ly));
+    step(?u, 0.9, probe.press(lx, ly));
+    step(?u, 1.0, probe.Step{x: lx - 30.0, y: ly, down: io.BUTTON_LEFT});
+    val r11: geom.Rect = step(?u, 1.1, probe.release(lx - 30.0, ly));
+    if (r11.x != r7.x - 30.0 || r11.w != 250.0 || r11.h != 160.0) { ret 4; }
+
+    # the top edge stops at the least height
+    val tx: f32 = r11.x + r11.w * 0.5;
+    val ty: f32 = r11.y + 1.0;
+    step(?u, 1.2, probe.at(tx, ty));
+    step(?u, 1.3, probe.press(tx, ty));
+    step(?u, 1.4, probe.Step{x: tx, y: ty + 500.0, down: io.BUTTON_LEFT});
+    val r15: geom.Rect = step(?u, 1.5, probe.release(tx, ty + 500.0));
+    if (r15.h != MIN_H || r15.y + r15.h != r11.y + r11.h) { ret 5; }
+}
+
+test window__close_button_clears_open {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var open:  bool   = true;
+    val opts:  Window = Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}, open: ?open};
+    val x:     f32    = 50.0 + 200.0 - 10.0;
+    var steps: [3]probe.Step;
+    steps[0] = probe.at(x, 60.0);
+    steps[1] = probe.press(x, 60.0);
+    steps[2] = probe.release(x, 60.0);
+
+    var i: u64 = 0;
+    for (i < 3) {
+        probe.begin(?u, i::f64 * 0.1, steps[i]);
+        val win: Win = begin(?u, "Tools", opts);
+        end(?u, win);
+        ui.end(?u);
+        i = i + 1;
+    }
+
+    if (open) { ret 2; }
+}
+
+test window__chevron_collapses_and_a_locked_window_stays_put {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    step(?u, 0.0, probe.at(60.0, 60.0));
+    step(?u, 0.1, probe.press(60.0, 60.0));
+    val r2: geom.Rect = step(?u, 0.2, probe.release(60.0, 60.0));
+    if (r2.h != 28.0) { ret 2; }
+
+    val st: *State = state_of(?u, "Tools");
+    if (!st.collapsed) { ret 3; }
+    st.collapsed = false;
+    st.locked    = true;
+
+    step(?u, 0.3, probe.at(100.0, 60.0));
+    step(?u, 0.4, probe.press(100.0, 60.0));
+    step(?u, 0.5, probe.Step{x: 130.0, y: 70.0, down: io.BUTTON_LEFT});
+    val r6: geom.Rect = step(?u, 0.6, probe.release(130.0, 70.0));
+    if (r6.x != 50.0 || r6.h != 150.0) { ret 4; }
+}

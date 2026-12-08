@@ -1,0 +1,200 @@
+# modal dialogs: a centred dialog over a scrim that blocks everything beneath
+#
+# the scrim claims the whole screen in the modal tier, so nothing under it is
+# hovered, pressed or scrolled while the dialog's own widgets work as usual.
+# escape or the close button clears the caller's open flag. draw the content
+# only while the modal is open, and call end either way.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.layer;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.button;
+use blit.widgets.label;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# narrowest a dialog is drawn
+pub val MIN_W: f32 = 320.0;
+
+# an open or closed dialog, passed from begin to end
+# ---
+# id:    the dialog's id
+# open:  shown this frame, so its content should be drawn
+# rect:  where it sits on screen, title bar included
+# layer: the layer it draws into
+pub rec Modal {
+    id:    u64;
+    open:  bool;
+    rect:  geom.Rect;
+    layer: layer.Layer;
+}
+
+# what a dialog keeps across frames
+# ---
+# size: its body size as last measured, padding included
+rec Kept {
+    size: geom.Vec2;
+}
+
+# open a dialog titled title while @open holds
+# ---
+# u:     the ui to draw into
+# title: the title, also its id key
+# open:  the caller's open flag, cleared when the dialog closes
+# ret:   the dialog, to pass to end
+pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
+    val id: u64 = ui.id(u, title);
+    var m:  Modal;
+    m.id = id;
+    if (!@open) { ret m; }
+    if (ui.key(u, io.KEY_ESCAPE)) {
+        @open = false;
+        ret m;
+    }
+
+    # scrim
+    val l: layer.Layer = layer.begin(u, id, layer.Order.modal{}, u.screen);
+    draw.rect(?u.dl, u.screen, color.fade(u.theme.background, 0.6));
+
+    # at least MIN_W and the title, at most the screen
+    val k:   *Kept     = ui.get[Kept](u, id);
+    val row: f32       = u.theme.unit;
+    val pad: f32       = u.theme.pad;
+    val fit: f32       = geom.max(geom.max(k.size.x, MIN_W), ui.text_width(u, title) + pad * 2.0 + row);
+    val w:   f32       = geom.min(fit, u.screen.w);
+    val r:   geom.Rect = geom.keep_inside(geom.centered(u.screen, w, k.size.y + row), u.screen);
+    paint.overlay(u, r);
+    ui.push_scope(u, id);
+
+    # title bar and close button
+    val head: geom.Rect = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
+    paint.title(u, r, title, 0.0, row);
+    val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
+    val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
+    paint.close(u, xr, xs);
+    if (xs.clicked) { @open = false; }
+
+    # body, unbounded height so the content measures its own
+    val body: geom.Rect = geom.Rect{x: r.x, y: r.y + row, w: r.w, h: geom.max(r.h - row, 0.0)};
+    val area: geom.Rect = geom.Rect{x: body.x + pad, y: body.y + pad, w: geom.max(body.w - pad * 2.0, 0.0), h: 100000.0};
+    draw.push_clip(?u.dl, body);
+    layout.push(u, area, ui.Axis.column{}, u.theme.gap);
+
+    m.open  = true;
+    m.rect  = r;
+    m.layer = l;
+
+    ret m;
+}
+
+# close a dialog, measuring its body for the next frame
+# ---
+# u: the ui it was drawn into
+# m: the dialog begin returned
+pub fun end(u: *ui.Ui, m: Modal) {
+    if (!m.open) { ret; }
+
+    val used: geom.Vec2 = layout.pop(u).fit;
+    draw.pop_clip(?u.dl);
+    ui.pop_id(u);
+
+    val pad: f32   = u.theme.pad;
+    val k:   *Kept = ui.get[Kept](u, m.id);
+    k.size = geom.Vec2{x: used.x + pad * 2.0, y: used.y + pad * 2.0};
+
+    layer.end(u, m.layer);
+}
+
+# ask a question with n answers, escape or the close button picking the last
+# ---
+# u:       the ui to draw into
+# key:     the dialog's id key
+# title:   the dialog's title
+# message: the question
+# labels:  the answer button labels
+# n:       how many answers there are
+# ret:     the index chosen, or n while undecided
+pub fun confirm(u: *ui.Ui, key: str, title: str, message: str, labels: *str, n: usize) usize {
+    ui.push_id(u, key);
+
+    var open:   bool  = true;
+    var chosen: usize = n;
+    val m:      Modal = begin(u, title, ?open);
+    if (m.open) {
+        label.paragraph(u, message);
+        layout.row(u);
+        var i: usize = 0;
+        for (i < n) {
+            if (button.button(u, labels[i]).clicked) { chosen = i; }
+            i = i + 1;
+        }
+        layout.end(u);
+    }
+    end(u, m);
+
+    # dismissed
+    if (!open && n > 0) { chosen = n - 1; }
+
+    ui.pop_id(u);
+
+    ret chosen;
+}
+
+# a button under a dialog, giving whether the button was clicked
+#[testing]
+fun scene(u: *ui.Ui, open: *bool) bool {
+    layout.put(u, geom.Rect{x: 0.0, y: 0.0, w: 60.0, h: 28.0});
+    val clicked: bool = button.button(u, "under").clicked;
+
+    val m: Modal = begin(u, "Dialog", open);
+    if (m.open) { val l: ui.Response = label.label(u, "hello"); }
+    end(u, m);
+
+    ret clicked;
+}
+
+test modal__blocks_input_beneath {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var open:  bool = false;
+    var steps: [3]probe.Step;
+    steps[0] = probe.at(10.0, 10.0);
+    steps[1] = probe.press(10.0, 10.0);
+    steps[2] = probe.release(10.0, 10.0);
+
+    var hit: bool  = false;
+    var i:   usize = 0;
+    for (i < 3) {
+        probe.begin(?u, i::f64 * 0.1, steps[i]);
+        if (scene(?u, ?open)) { hit = true; }
+        ui.end(?u);
+        i = i + 1;
+    }
+    if (!hit) { ret 2; }
+
+    open = true;
+    hit  = false;
+    i    = 0;
+    for (i < 3) {
+        probe.begin(?u, 1.0 + i::f64 * 0.1, steps[i]);
+        if (scene(?u, ?open)) { hit = true; }
+        ui.end(?u);
+        i = i + 1;
+    }
+    if (hit || !open) { ret 3; }
+}

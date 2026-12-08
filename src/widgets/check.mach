@@ -1,0 +1,41 @@
+# a check box that flips a bool
+
+use std.types.bool.bool;
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+
+# a unit square box with its label on the right, flipping v when clicked
+# ---
+# u:   the ui to draw into
+# s:   the label, also the box's id
+# v:   the bool the box shows and flips
+# ret: the box's response, changed when v flipped
+pub fun check(u: *ui.Ui, s: str, v: *bool) ui.Response {
+    val b:  f32         = u.theme.unit;
+    val w:  f32         = b + u.theme.gap + geom.ceil(ui.text_width(u, s));
+    val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(b));
+    var rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
+    if (rs.clicked) {
+        @v         = !@v;
+        rs.changed = true;
+    }
+
+    val box: geom.Rect = paint.cell(u, r);
+    paint.control(u, box, rs);
+    if (@v) {
+        val m: geom.Rect = paint.mark(u, box);
+        draw.round(?u.dl, m, paint.corner(u, m), u.theme.primary);
+    }
+
+    val lr: geom.Rect = geom.Rect{x: box.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h};
+    ui.label_in(u, s, lr, u.theme.text);
+
+    ret rs;
+}

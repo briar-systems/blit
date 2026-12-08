@@ -1,0 +1,1998 @@
+# tessellation: vertex buffers and antialiased filled and stroked shapes
+#
+# shapes are contours of device-pixel points in a Scratch, filled or stroked
+# into a Mesh with a feathered edge so coverage falls off with no shader help.
+# colors are premultiplied. a shape is written whole or not at all.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+
+use blit.core.color;
+use blit.core.geom;
+use blit.core.path;
+use allo: std.allocator;
+use std.allocator.page;
+use std.collections.sort;
+use vec: std.collections.vector;
+use std.math.float.acos_f32;
+use std.math.float.cos_f32;
+use std.math.float.sin_f32;
+use std.math.float.sqrt_f32;
+
+# one vertex: position in device pixels, atlas or image uv, premultiplied color
+# ---
+# x: x in device pixels
+# y: y in device pixels
+# u: texture u
+# v: texture v
+# r: red, premultiplied
+# g: green, premultiplied
+# b: blue, premultiplied
+# a: alpha
+pub rec Vert {
+    x: f32;
+    y: f32;
+    u: f32;
+    v: f32;
+    r: f32;
+    g: f32;
+    b: f32;
+    a: f32;
+}
+
+# growable vertex and triangle index buffers
+# ---
+# verts: the vertices
+# idx:   triangle indices into verts, three per triangle
+pub rec Mesh {
+    verts: vec.Vector[Vert];
+    idx:   vec.Vector[u32];
+}
+
+# how a stroke joins two segments: a sharp point, a cut corner or an arc
+pub val JOIN_MITER: u8 = 0;
+pub val JOIN_BEVEL: u8 = 1;
+pub val JOIN_ROUND: u8 = 2;
+
+# the most vertices a mesh holds, so every index fits a u32
+val VERT_MAX: usize = 0xFFFFFFFF;
+
+# set up empty buffers with some room reserved
+# ---
+# m:   mesh to set up
+# a:   allocator backing the buffers
+# ret: ok, or the allocator's refusal
+pub fun mesh_init(m: *Mesh, a: *allo.Allocator) err[allo.Error] {
+    m.verts = vec.init[Vert](a);
+    m.idx   = vec.init[u32](a);
+
+    ret reserve(m, 1024, 1536);
+}
+
+# release both buffers, carrying on past a refusal
+# ---
+# m:   mesh to free
+# ret: ok, or the first refusal
+pub fun mesh_free(m: *Mesh) err[allo.Error] {
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, vec.dnit[Vert](?m.verts));
+    keep(?first, vec.dnit[u32](?m.idx));
+
+    ret first;
+}
+
+# keep the first refusal seen
+# ---
+# first: the first refusal so far, ok while none
+# e:     the next result
+fun keep(first: *err[allo.Error], e: err[allo.Error]) {
+    if (sel e.err && sel first.ok) { @first = e; }
+}
+
+# drop every vertex and index, keeping capacity
+# ---
+# m: mesh to reset
+pub fun mesh_reset(m: *Mesh) {
+    vec.clear[Vert](?m.verts);
+    vec.clear[u32](?m.idx);
+}
+
+# number of vertices in the mesh
+# ---
+# m:   mesh
+# ret: vertex count
+pub fun mesh_count(m: *Mesh) usize {
+    ret m.verts.len;
+}
+
+# the mesh's vertices
+# ---
+# m:   mesh
+# ret: pointer to the first of mesh_count vertices
+pub fun mesh_data(m: *Mesh) *Vert {
+    ret m.verts.data;
+}
+
+# number of indices in the mesh
+# ---
+# m:   mesh
+# ret: index count, three per triangle
+pub fun index_count(m: *Mesh) usize {
+    ret m.idx.len;
+}
+
+# the mesh's triangle indices
+# ---
+# m:   mesh
+# ret: pointer to the first of index_count indices
+pub fun indices(m: *Mesh) *u32 {
+    ret m.idx.data;
+}
+
+# make room for nv more vertices and ni more indices
+# ---
+# m:   mesh
+# nv:  vertices to make room for
+# ni:  indices to make room for
+# ret: ok, overflow past VERT_MAX, or the allocator's refusal
+pub fun reserve(m: *Mesh, nv: usize, ni: usize) err[allo.Error] {
+    if (nv > VERT_MAX || m.verts.len > VERT_MAX - nv) {
+        ret err[allo.Error].err{allo.Error.overflow{}};
+    }
+
+    val rv: res[usize, allo.Error] = vec.reserve[Vert](?m.verts, nv);
+    if (sel rv.err) { ret err[allo.Error].err{rv.err}; }
+
+    val ri: res[usize, allo.Error] = vec.reserve[u32](?m.idx, ni);
+    if (sel ri.err) { ret err[allo.Error].err{ri.err}; }
+
+    ret err[allo.Error].ok{};
+}
+
+# append a vertex into reserved room
+# ---
+# m:   mesh with room reserved
+# v:   the vertex
+# ret: its index
+pub fun put(m: *Mesh, v: Vert) u32 {
+    val i: usize = m.verts.len;
+    m.verts.data[i] = v;
+    m.verts.len     = i + 1;
+
+    ret i::u32;
+}
+
+# append a triangle into reserved room
+# ---
+# m: mesh with room reserved
+# a: first vertex index
+# b: second vertex index
+# c: third vertex index
+pub fun tri(m: *Mesh, a: u32, b: u32, c: u32) {
+    val i: usize = m.idx.len;
+    m.idx.data[i]     = a;
+    m.idx.data[i + 1] = b;
+    m.idx.data[i + 2] = c;
+    m.idx.len         = i + 3;
+}
+
+# append a quad as two triangles into reserved room
+# ---
+# m: mesh with room reserved
+# a: first corner index
+# b: second corner index
+# c: third corner index
+# d: fourth corner index
+pub fun quad_tris(m: *Mesh, a: u32, b: u32, c: u32, d: u32) {
+    tri(m, a, b, c);
+    tri(m, a, c, d);
+}
+
+# a vertex from a position, uv and premultiplied color
+# ---
+# x:   x in device pixels
+# y:   y in device pixels
+# u:   texture u
+# v:   texture v
+# c:   premultiplied color
+# ret: the vertex
+pub fun vert(x: f32, y: f32, u: f32, v: f32, c: color.Color) Vert {
+    ret Vert{x: x, y: y, u: u, v: v, r: c.r, g: c.g, b: c.b, a: c.a};
+}
+
+# the farthest a flattened curve or arc strays from the true one, in pixels
+pub val TOLERANCE: f32 = 0.25;
+
+# the width of the antialiasing feather across every edge, in pixels
+pub val FEATHER: f32 = 1.0;
+
+# the longest a miter join reaches, in half stroke widths, before it bevels
+pub val MITER_LIMIT: f32 = 4.0;
+
+# the most segments one curve or arc is cut into
+val SEGMENTS_MAX: usize = 1024;
+
+# pi and a quarter turn, in radians
+val PI:      f32 = 3.141592653589793::f32;
+val HALF_PI: f32 = 1.5707963267948966::f32;
+
+# how a shape's vertices are colored: a solid color, or a linear gradient
+#
+# colors are premultiplied. a vertex at (x, y) takes c0 + (c1 - c0) * t where
+# t = (x - ox) * gx + (y - oy) * gy clamped to [0, 1], so a solid brush has a
+# zero gradient. every vertex samples (u, v).
+# ---
+# c0: color at t = 0, premultiplied
+# c1: color at t = 1, premultiplied
+# ox: gradient start x in screen pixels
+# oy: gradient start y in screen pixels
+# gx: gradient axis x over its length squared
+# gy: gradient axis y over its length squared
+# u:  texture u every vertex samples
+# v:  texture v every vertex samples
+pub rec Brush {
+    c0: color.Color;
+    c1: color.Color;
+    ox: f32;
+    oy: f32;
+    gx: f32;
+    gy: f32;
+    u:  f32;
+    v:  f32;
+}
+
+# a brush of one premultiplied color sampling (u, v)
+# ---
+# c:   premultiplied color
+# u:   texture u
+# v:   texture v
+# ret: the brush
+pub fun solid(c: color.Color, u: f32, v: f32) Brush {
+    ret Brush{c0: c, c1: c, ox: 0.0::f32, oy: 0.0::f32, gx: 0.0::f32, gy: 0.0::f32, u: u, v: v};
+}
+
+# a brush running from c0 at (x0, y0) to c1 at (x1, y1) in screen pixels
+#
+# coincident ends give c1 everywhere.
+# ---
+# x0:  start x
+# y0:  start y
+# c0:  premultiplied color at the start
+# x1:  end x
+# y1:  end y
+# c1:  premultiplied color at the end
+# u:   texture u
+# v:   texture v
+# ret: the brush
+pub fun linear(x0: f32, y0: f32, c0: color.Color, x1: f32, y1: f32, c1: color.Color, u: f32, v: f32) Brush {
+    val dx: f32 = x1 - x0;
+    val dy: f32 = y1 - y0;
+    val l2: f32 = dx * dx + dy * dy;
+    if (l2 <= 0.0::f32) { ret solid(c1, u, v); }
+
+    ret Brush{c0: c0, c1: c1, ox: x0, oy: y0, gx: dx / l2, gy: dy / l2, u: u, v: v};
+}
+
+# the brush's color at (x, y), scaled by coverage k
+# ---
+# b:   brush
+# x:   x in screen pixels
+# y:   y in screen pixels
+# k:   coverage, 0 to 1
+# ret: the premultiplied color
+fun shade(b: *Brush, x: f32, y: f32, k: f32) color.Color {
+    var t: f32 = (x - b.ox) * b.gx + (y - b.oy) * b.gy;
+    if (t < 0.0::f32) { t = 0.0::f32; }
+    if (t > 1.0::f32) { t = 1.0::f32; }
+
+    val r:  f32 = (b.c0.r + (b.c1.r - b.c0.r) * t) * k;
+    val g:  f32 = (b.c0.g + (b.c1.g - b.c0.g) * t) * k;
+    val bl: f32 = (b.c0.b + (b.c1.b - b.c0.b) * t) * k;
+    val a:  f32 = (b.c0.a + (b.c1.a - b.c0.a) * t) * k;
+
+    ret color.rgba(r, g, bl, a);
+}
+
+# put a vertex at (x, y) in the brush's color scaled by k
+# ---
+# dl:  draw list with room reserved
+# b:   brush
+# x:   x in screen pixels
+# y:   y in screen pixels
+# k:   coverage, 0 to 1
+# ret: the vertex's index
+fun dot(dl: *Mesh, b: *Brush, x: f32, y: f32, k: f32) u32 {
+    ret put(dl, vert(x, y, b.u, b.v, shade(b, x, y, k)));
+}
+
+# an axis-aligned quad sampling (u0, v0)-(u1, v1), colored by the brush at its
+# corners and not feathered, for glyphs, images and pixel-aligned rects
+# ---
+# dl:  draw list
+# x0:  left x
+# y0:  top y
+# x1:  right x
+# y1:  bottom y
+# u0:  left u
+# v0:  top v
+# u1:  right u
+# v1:  bottom v
+# b:   brush, whose own uv is ignored
+# ret: ok, or the allocator's refusal with nothing written
+pub fun rect(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, b: *Brush) err[allo.Error] {
+    val room: err[allo.Error] = reserve(dl, 4, 6);
+    if (sel room.err) { ret room; }
+
+    val tl: u32 = put(dl, vert(x0, y0, u0, v0, shade(b, x0, y0, 1.0::f32)));
+    val tr: u32 = put(dl, vert(x1, y0, u1, v0, shade(b, x1, y0, 1.0::f32)));
+    val br: u32 = put(dl, vert(x1, y1, u1, v1, shade(b, x1, y1, 1.0::f32)));
+    val bl: u32 = put(dl, vert(x0, y1, u0, v1, shade(b, x0, y1, 1.0::f32)));
+    quad_tris(dl, tl, tr, br, bl);
+
+    ret err[allo.Error].ok{};
+}
+
+# one cross-section of a stroke ribbon: its centre and the unit-scaled
+# vectors to its left and right edges
+# ---
+# x:    centre x
+# y:    centre y
+# lx:   left vector x
+# ly:   left vector y
+# rx:   right vector x
+# ry:   right vector y
+# fade: 1 when the whole section is transparent, at a feathered end
+rec Section {
+    x:    f32;
+    y:    f32;
+    lx:   f32;
+    ly:   f32;
+    rx:   f32;
+    ry:   f32;
+    fade: u8;
+}
+
+# an edge of a filled contour, top to bottom, with the winding it adds and
+# the order it was made in
+# ---
+# x0:  top x
+# y0:  top y
+# x1:  bottom x
+# y1:  bottom y
+# w:   winding the edge adds, 1 or -1
+# id:  the order the edge was made in
+# seg: the ring point the edge's segment starts from
+rec Edge {
+    x0:  f32;
+    y0:  f32;
+    x1:  f32;
+    y1:  f32;
+    w:   i32;
+    id:  usize;
+    seg: usize;
+}
+
+# an active edge where it crosses a band: at its top, bottom and middle
+# ---
+# xa: x at the band's top
+# xb: x at the band's bottom
+# xm: x at the band's middle
+# w:  winding the edge adds
+# e:  the edge's index in the sorted edges
+# id: the order the edge was made in, which breaks ties
+rec Cross {
+    xa: f32;
+    xb: f32;
+    xm: f32;
+    w:  i32;
+    e:  usize;
+    id: usize;
+}
+
+# a filled trapezoid between two band heights
+# ---
+# ya:  top y
+# yb:  bottom y
+# xla: left x at the top
+# xlb: left x at the bottom
+# xra: right x at the top
+# xrb: right x at the bottom
+# el:  its left edge, in the sorted edges
+# er:  its right edge, in the sorted edges
+rec Trap {
+    ya:  f32;
+    yb:  f32;
+    xla: f32;
+    xlb: f32;
+    xra: f32;
+    xrb: f32;
+    el:  usize;
+    er:  usize;
+}
+
+# a height where a trapezoid's corner sits partway along a ring segment
+# ---
+# seg: the ring point the segment starts from
+# y:   the height
+rec Split {
+    seg: usize;
+    y:   f32;
+}
+
+# the buffers shapes are built and tessellated in, reused across shapes
+# ---
+# pts:   contour points in screen pixels
+# marks: where each contour starts in pts
+# shut:  1 for each closed contour, parallel to marks
+# line:  one contour's points, closing duplicate dropped
+# sects: a stroke's cross-sections
+# ring:  each fill point inset by half the feather
+# aux:   each fill point outset by half the feather
+# edges: a fill's edges, sorted by their tops while it sweeps
+# ys:    the heights of a fill's points
+# act:   the edges the sweep's current band crosses, in order across it
+# cuts:  the heights inside the current band where its edges cross
+# traps: a fill's trapezoids
+# split: heights where trapezoid corners sit along a ring segment
+# bad:   1 once a buffer could not grow since begin, else 0
+pub rec Scratch {
+    pts:   vec.Vector[geom.Vec2];
+    marks: vec.Vector[usize];
+    shut:  vec.Vector[u8];
+    line:  vec.Vector[geom.Vec2];
+    sects: vec.Vector[Section];
+    ring:  vec.Vector[geom.Vec2];
+    aux:   vec.Vector[geom.Vec2];
+    edges: vec.Vector[Edge];
+    ys:    vec.Vector[f32];
+    act:   vec.Vector[Cross];
+    cuts:  vec.Vector[f32];
+    traps: vec.Vector[Trap];
+    split: vec.Vector[Split];
+    bad:   u8;
+}
+
+# empty scratch buffers growing from a, owning nothing yet
+# ---
+# a:   allocator
+# ret: the scratch
+pub fun init(a: *allo.Allocator) Scratch {
+    ret Scratch{
+        pts:   vec.init[geom.Vec2](a), marks: vec.init[usize](a), shut: vec.init[u8](a),
+        line:  vec.init[geom.Vec2](a), sects: vec.init[Section](a), ring: vec.init[geom.Vec2](a),
+        aux:   vec.init[geom.Vec2](a), edges: vec.init[Edge](a), ys: vec.init[f32](a),
+        act:   vec.init[Cross](a), cuts: vec.init[f32](a), traps: vec.init[Trap](a),
+        split: vec.init[Split](a), bad: 0
+    };
+}
+
+# release every scratch buffer, carrying on past a refusal
+# ---
+# sc:  scratch
+# ret: ok, or the first refusal
+pub fun free(sc: *Scratch) err[allo.Error] {
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, vec.dnit[geom.Vec2](?sc.pts));
+    keep(?first, vec.dnit[usize](?sc.marks));
+    keep(?first, vec.dnit[u8](?sc.shut));
+    keep(?first, vec.dnit[geom.Vec2](?sc.line));
+    keep(?first, vec.dnit[Section](?sc.sects));
+    keep(?first, vec.dnit[geom.Vec2](?sc.ring));
+    keep(?first, vec.dnit[geom.Vec2](?sc.aux));
+    keep(?first, vec.dnit[Edge](?sc.edges));
+    keep(?first, vec.dnit[f32](?sc.ys));
+    keep(?first, vec.dnit[Cross](?sc.act));
+    keep(?first, vec.dnit[f32](?sc.cuts));
+    keep(?first, vec.dnit[Trap](?sc.traps));
+    keep(?first, vec.dnit[Split](?sc.split));
+
+    ret first;
+}
+
+# drop every contour to start building a new shape
+# ---
+# sc: scratch
+pub fun begin(sc: *Scratch) {
+    vec.clear[geom.Vec2](?sc.pts);
+    vec.clear[usize](?sc.marks);
+    vec.clear[u8](?sc.shut);
+    sc.bad = 0;
+}
+
+# start a contour, open or closed
+# ---
+# sc:     scratch
+# closed: 1 when the contour's last point joins back to its first
+pub fun contour(sc: *Scratch, closed: u8) {
+    val rm: res[usize, allo.Error] = vec.push[usize](?sc.marks, sc.pts.len);
+    if (sel rm.err) {
+        sc.bad = 1;
+        ret;
+    }
+
+    # keep marks and shut parallel
+    val rs: res[usize, allo.Error] = vec.push[u8](?sc.shut, closed);
+    if (sel rs.err) {
+        sc.marks.len = sc.marks.len - 1;
+        sc.bad       = 1;
+    }
+}
+
+# mark the current contour closed
+# ---
+# sc: scratch
+pub fun shut(sc: *Scratch) {
+    if (sc.shut.len > 0) { sc.shut.data[sc.shut.len - 1] = 1; }
+}
+
+# append a point to the current contour, starting one when there is none,
+# and skipping a point on top of the one before it
+# ---
+# sc: scratch
+# x:  x in screen pixels
+# y:  y in screen pixels
+pub fun point(sc: *Scratch, x: f32, y: f32) {
+    if (sc.marks.len == 0) { contour(sc, 0); }
+    if (sc.marks.len == 0) { ret; }
+
+    # skip a repeat of the contour's last point
+    val first: usize = sc.marks.data[sc.marks.len - 1];
+    if (sc.pts.len > first) {
+        val last: geom.Vec2 = sc.pts.data[sc.pts.len - 1];
+        if (near(last.x, x) && near(last.y, y)) { ret; }
+    }
+
+    val r: res[usize, allo.Error] = vec.push[geom.Vec2](?sc.pts, geom.Vec2{x: x, y: y});
+    if (sel r.err) { sc.bad = 1; }
+}
+
+# whether two coordinates are the same point for tessellation
+# ---
+# a:   first coordinate
+# b:   second coordinate
+# ret: true when they differ by under 0.0001
+fun near(a: f32, b: f32) bool {
+    val d: f32 = a - b;
+    ret d < 0.0001::f32 && d > -0.0001::f32;
+}
+
+# segments an arc of radius r sweeping the angle needs to stay within
+# TOLERANCE of the true arc
+# ---
+# r:     radius in screen pixels
+# sweep: angle in radians, either sign
+# ret:   segment count, at least 1
+pub fun segments(r: f32, sweep: f32) usize {
+    var a: f32 = sweep;
+    if (a < 0.0::f32)                    { a = 0.0::f32 - a; }
+    if (r <= TOLERANCE || a <= 0.0::f32) { ret 1; }
+
+    # a chord strays from the arc by r (1 - cos(step / 2))
+    val step: f32 = 2.0::f32 * acos_f32(1.0::f32 - TOLERANCE / r);
+    if (step <= 0.0::f32) { ret SEGMENTS_MAX; }
+
+    var n: usize = (a / step)::usize;
+    if (n::f32 * step < a) { n = n + 1; }
+    if (n < 1)             { n = 1; }
+    if (n > SEGMENTS_MAX)  { n = SEGMENTS_MAX; }
+
+    ret n;
+}
+
+# append the points of an arc of radius r around (cx, cy) from angle a0 to a1
+#
+# angles are in radians from +x, increasing clockwise on screen since y runs
+# down. both ends are appended.
+# ---
+# sc: scratch
+# cx: centre x in screen pixels
+# cy: centre y in screen pixels
+# r:  radius in pixels
+# a0: start angle
+# a1: end angle
+pub fun arc(sc: *Scratch, cx: f32, cy: f32, r: f32, a0: f32, a1: f32) {
+    val n: usize = segments(r, a1 - a0);
+    var k: usize = 0;
+    for (k <= n) {
+        val a: f32 = a0 + (a1 - a0) * k::f32 / n::f32;
+        point(sc, cx + r * cos_f32(a), cy + r * sin_f32(a));
+        k = k + 1;
+    }
+}
+
+# x of the unit vector at quarter turn q, exact
+# ---
+# q:   quarter turn, any count
+# ret: 1, 0 or -1
+fun quarter_x(q: usize) f32 {
+    if (q % 4 == 0) { ret 1.0::f32; }
+    if (q % 4 == 2) { ret -1.0::f32; }
+
+    ret 0.0::f32;
+}
+
+# y of the unit vector at quarter turn q, exact
+# ---
+# q:   quarter turn, any count
+# ret: 1, 0 or -1
+fun quarter_y(q: usize) f32 {
+    if (q % 4 == 1) { ret 1.0::f32; }
+    if (q % 4 == 3) { ret -1.0::f32; }
+
+    ret 0.0::f32;
+}
+
+# append a quarter arc of radius r around (cx, cy) from quarter turn q to q+1,
+# clockwise on screen, with its ends exact
+#
+# quarter 0 starts at +x, 1 at +y (down), 2 at -x and 3 at -y. a radius of
+# zero appends the centre alone.
+# ---
+# sc: scratch
+# cx: centre x
+# cy: centre y
+# r:  radius
+# q:  starting quarter turn, 0 to 3
+pub fun quarter(sc: *Scratch, cx: f32, cy: f32, r: f32, q: usize) {
+    if (r <= 0.0::f32) {
+        point(sc, cx, cy);
+        ret;
+    }
+
+    # from unit u toward unit p, with both ends placed exactly
+    val ux: f32   = quarter_x(q);
+    val uy: f32   = quarter_y(q);
+    val px: f32   = quarter_x(q + 1);
+    val py: f32   = quarter_y(q + 1);
+    val n:  usize = segments(r, HALF_PI);
+    point(sc, cx + r * ux, cy + r * uy);
+
+    var k: usize = 1;
+    for (k < n) {
+        val a: f32 = HALF_PI * k::f32 / n::f32;
+        val c: f32 = cos_f32(a);
+        val s: f32 = sin_f32(a);
+        point(sc, cx + r * (ux * c + px * s), cy + r * (uy * c + py * s));
+        k = k + 1;
+    }
+
+    point(sc, cx + r * px, cy + r * py);
+}
+
+# segments a curve needs whose second differences reach m pixels, for a
+# degree whose Wang factor is f
+# ---
+# m:   largest second difference length, in pixels
+# f:   Wang factor, 1/4 for quadratics and 3/4 for cubics
+# ret: segment count, 1 to SEGMENTS_MAX
+fun curve_segments(m: f32, f: f32) usize {
+    if (m <= 0.0::f32) { ret 1; }
+
+    val x: f32   = sqrt_f32(f * m / TOLERANCE);
+    var n: usize = x::usize;
+    if (n::f32 < x)       { n = n + 1; }
+    if (n < 1)            { n = 1; }
+    if (n > SEGMENTS_MAX) { n = SEGMENTS_MAX; }
+
+    ret n;
+}
+
+# the length of (x, y)
+# ---
+# x:   x component
+# y:   y component
+# ret: the euclidean length
+fun len2(x: f32, y: f32) f32 {
+    ret sqrt_f32(x * x + y * y);
+}
+
+# where flattening stands between commands
+# ---
+# cx:   current point x, in path units
+# cy:   current point y, in path units
+# sx:   x the open contour started at
+# sy:   y the open contour started at
+# live: 1 while a contour is open
+rec Pen {
+    cx:   f32;
+    cy:   f32;
+    sx:   f32;
+    sy:   f32;
+    live: u8;
+}
+
+# append a path's contours, each point at (ox + x * s, oy + y * s)
+#
+# a contour ends at the next move or at close. a command after close and
+# before a move starts a new contour where the closed one began.
+# ---
+# sc: scratch
+# p:  path
+# ox: x offset in screen pixels
+# oy: y offset in screen pixels
+# s:  scale from path units to pixels
+pub fun flatten(sc: *Scratch, p: *path.Path, ox: f32, oy: f32, s: f32) {
+    var pen: Pen;
+    var i:   usize = 0;
+    for (i < path.len(p)) {
+        step(sc, ?pen, path.at(p, i), ox, oy, s);
+        i = i + 1;
+    }
+}
+
+# append the contours of path data (see blit.path), as flatten does a path's
+#
+# the stream is read up to its end or the first malformed command.
+# ---
+# sc:   scratch
+# data: the stream
+# n:    floats in the stream
+# ox:   x offset in screen pixels
+# oy:   y offset in screen pixels
+# s:    scale from path units to pixels
+pub fun flatten_data(sc: *Scratch, data: *f32, n: usize, ox: f32, oy: f32, s: f32) {
+    var pen: Pen;
+    var i:   usize = 0;
+    for (i < n) {
+        var o:    path.Op;
+        val took: usize = path.decode(data, n, i, ?o);
+        if (took == 0) { ret; }
+
+        step(sc, ?pen, o, ox, oy, s);
+        i = i + took;
+    }
+}
+
+# append one path command
+# ---
+# sc:  scratch
+# pen: where flattening stands, advanced past the command
+# o:   the command
+# ox:  x offset in screen pixels
+# oy:  y offset in screen pixels
+# s:   scale from path units to pixels
+fun step(sc: *Scratch, pen: *Pen, o: path.Op, ox: f32, oy: f32, s: f32) {
+    if (o.verb == path.MOVE) {
+        contour(sc, 0);
+        point(sc, ox + o.x * s, oy + o.y * s);
+        pen.cx   = o.x;
+        pen.cy   = o.y;
+        pen.sx   = o.x;
+        pen.sy   = o.y;
+        pen.live = 1;
+        ret;
+    }
+
+    if (o.verb == path.CLOSE) {
+        if (pen.live != 0) { shut(sc); }
+        pen.cx   = pen.sx;
+        pen.cy   = pen.sy;
+        pen.live = 0;
+        ret;
+    }
+
+    # a drawing command after close reopens at the pen
+    val cx: f32 = pen.cx;
+    val cy: f32 = pen.cy;
+    if (pen.live == 0) {
+        contour(sc, 0);
+        point(sc, ox + cx * s, oy + cy * s);
+        pen.sx   = cx;
+        pen.sy   = cy;
+        pen.live = 1;
+    }
+
+    if (o.verb == path.QUAD) {
+        val mx: f32   = (cx - 2.0::f32 * o.cx0 + o.x) * s;
+        val my: f32   = (cy - 2.0::f32 * o.cy0 + o.y) * s;
+        val n:  usize = curve_segments(len2(mx, my), 0.25::f32);
+        var k:  usize = 1;
+        for (k <= n) {
+            val t:  f32 = k::f32 / n::f32;
+            val u:  f32 = 1.0::f32 - t;
+            val w0: f32 = u * u;
+            val w1: f32 = 2.0::f32 * u * t;
+            val w2: f32 = t * t;
+            val x:  f32 = w0 * cx + w1 * o.cx0 + w2 * o.x;
+            val y:  f32 = w0 * cy + w1 * o.cy0 + w2 * o.y;
+            point(sc, ox + x * s, oy + y * s);
+            k = k + 1;
+        }
+    }
+    or (o.verb == path.CUBIC) {
+        val ax: f32 = (cx - 2.0::f32 * o.cx0 + o.cx1) * s;
+        val ay: f32 = (cy - 2.0::f32 * o.cy0 + o.cy1) * s;
+        val bx: f32 = (o.cx0 - 2.0::f32 * o.cx1 + o.x) * s;
+        val by: f32 = (o.cy0 - 2.0::f32 * o.cy1 + o.y) * s;
+        var m:  f32 = len2(ax, ay);
+        if (len2(bx, by) > m) { m = len2(bx, by); }
+
+        val n: usize = curve_segments(m, 0.75::f32);
+        var k: usize = 1;
+        for (k <= n) {
+            val t:  f32 = k::f32 / n::f32;
+            val u:  f32 = 1.0::f32 - t;
+            val w0: f32 = u * u * u;
+            val w1: f32 = 3.0::f32 * u * u * t;
+            val w2: f32 = 3.0::f32 * u * t * t;
+            val w3: f32 = t * t * t;
+            val x:  f32 = w0 * cx + w1 * o.cx0 + w2 * o.cx1 + w3 * o.x;
+            val y:  f32 = w0 * cy + w1 * o.cy0 + w2 * o.cy1 + w3 * o.y;
+            point(sc, ox + x * s, oy + y * s);
+            k = k + 1;
+        }
+    }
+    or {
+        point(sc, ox + o.x * s, oy + o.y * s);
+    }
+
+    pen.cx = o.x;
+    pen.cy = o.y;
+}
+
+# the bounding box of every point built since begin, false when there is none
+# ---
+# sc:  scratch
+# x0:  receives the left edge
+# y0:  receives the top edge
+# x1:  receives the right edge
+# y1:  receives the bottom edge
+# ret: true if any point was built
+pub fun bounds(sc: *Scratch, x0: *f32, y0: *f32, x1: *f32, y1: *f32) bool {
+    if (sc.pts.len == 0) { ret false; }
+
+    var i: usize = 0;
+    @x0 = sc.pts.data[0].x;
+    @y0 = sc.pts.data[0].y;
+    @x1 = @x0;
+    @y1 = @y0;
+
+    for (i < sc.pts.len) {
+        val p: geom.Vec2 = sc.pts.data[i];
+        if (p.x < @x0) { @x0 = p.x; }
+        if (p.y < @y0) { @y0 = p.y; }
+        if (p.x > @x1) { @x1 = p.x; }
+        if (p.y > @y1) { @y1 = p.y; }
+        i = i + 1;
+    }
+
+    ret true;
+}
+
+# contour c's first point and point count, without a closing point that
+# repeats the first
+# ---
+# sc:  scratch
+# c:   contour index
+# n:   receives the point count
+# ret: index in pts of the contour's first point
+fun span(sc: *Scratch, c: usize, n: *usize) usize {
+    val first: usize = sc.marks.data[c];
+    var last:  usize = sc.pts.len;
+    if (c + 1 < sc.marks.len) { last = sc.marks.data[c + 1]; }
+
+    # drop a last point repeating the first
+    var m: usize = last - first;
+    if (m >= 2) {
+        val a: geom.Vec2 = sc.pts.data[first];
+        val b: geom.Vec2 = sc.pts.data[last - 1];
+        if (near(a.x, b.x) && near(a.y, b.y)) { m = m - 1; }
+    }
+
+    @n = m;
+
+    ret first;
+}
+
+# the signed area of contour c, times two
+# ---
+# sc:  scratch
+# c:   contour index
+# ret: twice the signed area, positive when clockwise on screen
+fun area(sc: *Scratch, c: usize) f32 {
+    var m:     usize = 0;
+    val first: usize = span(sc, c, ?m);
+    var s:     f32   = 0.0::f32;
+    var i:     usize = 0;
+    for (i < m) {
+        val a: geom.Vec2 = sc.pts.data[first + i];
+        val b: geom.Vec2 = sc.pts.data[first + (i + 1) % m];
+        s = s + a.x * b.y - b.x * a.y;
+        i = i + 1;
+    }
+
+    ret s;
+}
+
+# the outward unit normal of the edge a to b, for a contour whose signed area
+# has sign o
+# ---
+# a:   edge start
+# b:   edge end
+# o:   the contour's signed area, or any value of its sign
+# ret: the outward unit normal, or zero for a degenerate edge
+fun normal(a: geom.Vec2, b: geom.Vec2, o: f32) geom.Vec2 {
+    var dx: f32 = b.x - a.x;
+    var dy: f32 = b.y - a.y;
+    val l:  f32 = len2(dx, dy);
+    if (l > 0.0::f32) {
+        dx = dx / l;
+        dy = dy / l;
+    }
+
+    if (o > 0.0::f32) { ret geom.Vec2{x: dy, y: 0.0::f32 - dx}; }
+
+    ret geom.Vec2{x: 0.0::f32 - dy, y: dx};
+}
+
+# the vertex normal between two unit edge normals, lengthened to keep the
+# feather a constant width along both edges
+# ---
+# n0:  normal of the edge into the vertex
+# n1:  normal of the edge out of the vertex
+# ret: the vertex normal, lengthened at most a hundredfold
+fun miter(n0: geom.Vec2, n1: geom.Vec2) geom.Vec2 {
+    var mx: f32 = (n0.x + n1.x) * 0.5::f32;
+    var my: f32 = (n0.y + n1.y) * 0.5::f32;
+    val d2: f32 = mx * mx + my * my;
+    if (d2 > 0.000001::f32) {
+        var inv: f32 = 1.0::f32 / d2;
+        if (inv > 100.0::f32) { inv = 100.0::f32; }
+        mx = mx * inv;
+        my = my * inv;
+    }
+
+    ret geom.Vec2{x: mx, y: my};
+}
+
+# fill the first contour, which must be convex, with a feathered edge
+# ---
+# dl:  draw list
+# sc:  scratch holding the contour
+# b:   brush
+# ret: ok, or the allocator's refusal with nothing written
+pub fun fill_convex(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
+    if (sc.bad != 0)       { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+    if (sc.marks.len == 0) { ret err[allo.Error].ok{}; }
+
+    # too few points or no area
+    var n:     usize = 0;
+    val first: usize = span(sc, 0, ?n);
+    if (n < 3) { ret err[allo.Error].ok{}; }
+    val o: f32 = area(sc, 0);
+    if (o < 0.000001::f32 && o > -0.000001::f32) { ret err[allo.Error].ok{}; }
+
+    val room: err[allo.Error] = reserve(dl, n * 2, (n - 2) * 3 + n * 6);
+    if (sel room.err) { ret room; }
+
+    # an inner solid and outer clear vertex per point
+    val h:    f32        = FEATHER * 0.5::f32;
+    val p:    *geom.Vec2 = ?sc.pts.data[first];
+    val base: u32        = mesh_count(dl)::u32;
+    var i:    usize      = 0;
+    for (i < n) {
+        val prev: geom.Vec2 = p[(i + n - 1) % n];
+        val next: geom.Vec2 = p[(i + 1) % n];
+        val m:    geom.Vec2 = miter(normal(prev, p[i], o), normal(p[i], next, o));
+        dot(dl, b, p[i].x - m.x * h, p[i].y - m.y * h, 1.0::f32);
+        dot(dl, b, p[i].x + m.x * h, p[i].y + m.y * h, 0.0::f32);
+        i = i + 1;
+    }
+
+    # fan the inner ring
+    i = 2;
+    for (i < n) {
+        tri(dl, base, base + ((i - 1) * 2)::u32, base + (i * 2)::u32);
+        i = i + 1;
+    }
+
+    # a feather quad per edge
+    i = 0;
+    for (i < n) {
+        val j:  usize = (i + 1) % n;
+        val qi: u32   = base + (i * 2)::u32;
+        val qj: u32   = base + (j * 2)::u32;
+        quad_tris(dl, qi, qj, qj + 1, qi + 1);
+        i = i + 1;
+    }
+
+    ret err[allo.Error].ok{};
+}
+
+# append a cross-section to the ribbon being built
+# ---
+# sc:   scratch
+# x:    centre x
+# y:    centre y
+# lx:   left vector x
+# ly:   left vector y
+# rx:   right vector x
+# ry:   right vector y
+# fade: 1 when the whole section is transparent
+fun section(sc: *Scratch, x: f32, y: f32, lx: f32, ly: f32, rx: f32, ry: f32, fade: u8) {
+    val s: Section                = Section{x: x, y: y, lx: lx, ly: ly, rx: rx, ry: ry, fade: fade};
+    val r: res[usize, allo.Error] = vec.push[Section](?sc.sects, s);
+    if (sel r.err) { sc.bad = 1; }
+}
+
+# the left unit normal of the unit direction d, (-d.y, d.x)
+# ---
+# d:   unit direction
+# ret: d turned a quarter counterclockwise on screen
+fun left(d: geom.Vec2) geom.Vec2 {
+    ret geom.Vec2{x: 0.0::f32 - d.y, y: d.x};
+}
+
+# the unit direction from a to b
+# ---
+# a:   start
+# b:   end
+# ret: the unit direction, or +x when a and b coincide
+fun dir(a: geom.Vec2, b: geom.Vec2) geom.Vec2 {
+    val dx: f32 = b.x - a.x;
+    val dy: f32 = b.y - a.y;
+    val l:  f32 = len2(dx, dy);
+    if (l <= 0.0::f32) { ret geom.Vec2{x: 1.0::f32, y: 0.0::f32}; }
+
+    ret geom.Vec2{x: dx / l, y: dy / l};
+}
+
+# v turned by angle a, clockwise on screen for positive a
+# ---
+# v:   vector to turn
+# a:   angle in radians
+# ret: the turned vector
+fun turn(v: geom.Vec2, a: f32) geom.Vec2 {
+    val c: f32 = cos_f32(a);
+    val s: f32 = sin_f32(a);
+
+    ret geom.Vec2{x: v.x * c - v.y * s, y: v.x * s + v.y * c};
+}
+
+# the cross-sections where segments of directions da and dc meet at p
+# ---
+# sc:    scratch
+# p:     the joint
+# da:    unit direction of the segment into p
+# dc:    unit direction of the segment out of p
+# join:  JOIN_MITER, JOIN_BEVEL or JOIN_ROUND
+# outer: outer half width, which sets a round join's segments
+fun joint(sc: *Scratch, p: geom.Vec2, da: geom.Vec2, dc: geom.Vec2, join: u8, outer: f32) {
+    val na: geom.Vec2 = left(da);
+    val nc: geom.Vec2 = left(dc);
+    val sx: f32       = na.x + nc.x;
+    val sy: f32       = na.y + nc.y;
+    val l2: f32       = sx * sx + sy * sy;
+    val tn: f32       = da.x * dc.y - da.y * dc.x;
+
+    # full reversal, square off both sides
+    if (l2 < 0.00000001::f32) {
+        section(sc, p.x, p.y, na.x, na.y, 0.0::f32 - na.x, 0.0::f32 - na.y, 0);
+        section(sc, p.x, p.y, nc.x, nc.y, 0.0::f32 - nc.x, 0.0::f32 - nc.y, 0);
+        ret;
+    }
+
+    # straight on, or a miter within the limit
+    var mx:    f32  = sx * 2.0::f32 / l2;
+    var my:    f32  = sy * 2.0::f32 / l2;
+    val mlen:  f32  = 2.0::f32 / sqrt_f32(l2);
+    val ahead: bool = da.x * dc.x + da.y * dc.y > 0.0::f32;
+    val flat:  bool = tn < 0.0001::f32 && tn > -0.0001::f32 && ahead;
+    if (flat || (join == JOIN_MITER && mlen <= MITER_LIMIT)) {
+        section(sc, p.x, p.y, mx, my, 0.0::f32 - mx, 0.0::f32 - my, 0);
+        ret;
+    }
+
+    # inner side takes the miter held to the limit
+    if (mlen > MITER_LIMIT) {
+        mx = mx * MITER_LIMIT / mlen;
+        my = my * MITER_LIMIT / mlen;
+    }
+
+    # outer side is cut straight or arcs between the segment normals
+    var cosa: f32 = na.x * nc.x + na.y * nc.y;
+    if (cosa > 1.0::f32)  { cosa = 1.0::f32; }
+    if (cosa < -1.0::f32) { cosa = -1.0::f32; }
+    val ang:   f32   = acos_f32(cosa);
+    var steps: usize = 1;
+    if (join == JOIN_ROUND) { steps = segments(outer, ang); }
+    var sgn: f32 = 1.0::f32;
+    if (tn < 0.0::f32) { sgn = -1.0::f32; }
+
+    var k: usize = 0;
+    for (k <= steps) {
+        val a: f32 = sgn * ang * k::f32 / steps::f32;
+        if (tn > 0.0::f32) {
+            # turning left, the right side is outer
+            var r: geom.Vec2 = turn(geom.Vec2{x: 0.0::f32 - na.x, y: 0.0::f32 - na.y}, a);
+            if (k == steps) { r = geom.Vec2{x: 0.0::f32 - nc.x, y: 0.0::f32 - nc.y}; }
+            section(sc, p.x, p.y, mx, my, r.x, r.y, 0);
+        }
+        or {
+            var l: geom.Vec2 = turn(na, a);
+            if (k == steps) { l = nc; }
+            section(sc, p.x, p.y, l.x, l.y, 0.0::f32 - mx, 0.0::f32 - my, 0);
+        }
+        k = k + 1;
+    }
+}
+
+# stroke every contour w pixels wide, centred on its points
+#
+# open contours end square at their points, feathered. a stroke narrower than
+# a pixel is drawn a pixel wide with its coverage scaled by its width.
+# ---
+# dl:   draw list
+# sc:   scratch holding the contours
+# w:    stroke width in pixels
+# join: JOIN_MITER, JOIN_BEVEL or JOIN_ROUND
+# b:    brush
+# ret:  ok, or the allocator's refusal with the contours before it written
+pub fun stroke(dl: *Mesh, sc: *Scratch, w: f32, join: u8, b: *Brush) err[allo.Error] {
+    if (sc.bad != 0)   { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+    if (w <= 0.0::f32) { ret err[allo.Error].ok{}; }
+
+    var c: usize = 0;
+    for (c < sc.marks.len) {
+        val e: err[allo.Error] = stroke_contour(dl, sc, c, w, join, b);
+        if (sel e.err) { ret e; }
+
+        c = c + 1;
+    }
+
+    ret err[allo.Error].ok{};
+}
+
+# stroke contour c
+# ---
+# dl:   draw list
+# sc:   scratch holding the contours
+# c:    contour index
+# w:    stroke width in pixels
+# join: JOIN_MITER, JOIN_BEVEL or JOIN_ROUND
+# b:    brush
+# ret:  ok, or the allocator's refusal with nothing written
+fun stroke_contour(dl: *Mesh, sc: *Scratch, c: usize, w: f32, join: u8, b: *Brush) err[allo.Error] {
+    var m:      usize = 0;
+    val first:  usize = span(sc, c, ?m);
+    var closed: bool  = sc.shut.data[c] != 0;
+    if (m < 2) { ret err[allo.Error].ok{}; }
+    if (m < 3) { closed = false; }
+    val p: *geom.Vec2 = ?sc.pts.data[first];
+
+    # solid and outer half widths, and coverage for a hairline
+    val h:  f32 = FEATHER * 0.5::f32;
+    var cw: f32 = w * 0.5::f32 - h;
+    if (cw < 0.0::f32) { cw = 0.0::f32; }
+    val ow: f32 = cw + FEATHER;
+    var k:  f32 = w;
+    if (k > 1.0::f32) { k = 1.0::f32; }
+
+    vec.clear[Section](?sc.sects);
+    if (closed) {
+        var i: usize = 0;
+        for (i < m) {
+            val prev: geom.Vec2 = p[(i + m - 1) % m];
+            val next: geom.Vec2 = p[(i + 1) % m];
+            joint(sc, p[i], dir(prev, p[i]), dir(p[i], next), join, ow);
+            i = i + 1;
+        }
+    }
+    or {
+        # start cap, a faded section half a feather out
+        val p0: geom.Vec2 = p[0];
+        val p1: geom.Vec2 = p[1];
+        val d0: geom.Vec2 = dir(p0, p1);
+        val n0: geom.Vec2 = left(d0);
+        val r0: geom.Vec2 = geom.Vec2{x: 0.0::f32 - n0.x, y: 0.0::f32 - n0.y};
+        var e0: f32       = len2(p1.x - p0.x, p1.y - p0.y) * 0.5::f32;
+        if (e0 > h) { e0 = h; }
+        section(sc, p0.x - d0.x * h, p0.y - d0.y * h, n0.x, n0.y, r0.x, r0.y, 1);
+        section(sc, p0.x + d0.x * e0, p0.y + d0.y * e0, n0.x, n0.y, r0.x, r0.y, 0);
+
+        var i: usize = 1;
+        for (i + 1 < m) {
+            joint(sc, p[i], dir(p[i - 1], p[i]), dir(p[i], p[i + 1]), join, ow);
+            i = i + 1;
+        }
+
+        # end cap, mirroring the start
+        val pk:  geom.Vec2 = p[m - 2];
+        val pl:  geom.Vec2 = p[m - 1];
+        val dl1: geom.Vec2 = dir(pk, pl);
+        val nl:  geom.Vec2 = left(dl1);
+        val rl:  geom.Vec2 = geom.Vec2{x: 0.0::f32 - nl.x, y: 0.0::f32 - nl.y};
+        var e1:  f32       = len2(pl.x - pk.x, pl.y - pk.y) * 0.5::f32;
+        if (e1 > h) { e1 = h; }
+        section(sc, pl.x - dl1.x * e1, pl.y - dl1.y * e1, nl.x, nl.y, rl.x, rl.y, 0);
+        section(sc, pl.x + dl1.x * h, pl.y + dl1.y * h, nl.x, nl.y, rl.x, rl.y, 1);
+    }
+    if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+
+    val n:     usize = sc.sects.len;
+    var pairs: usize = n - 1;
+    if (closed) { pairs = n; }
+    val room: err[allo.Error] = reserve(dl, n * 4, pairs * 18);
+    if (sel room.err) { ret room; }
+
+    # four vertices across each section, clear at both outer edges
+    val base: u32   = mesh_count(dl)::u32;
+    var i:    usize = 0;
+    for (i < n) {
+        val s:  Section = sc.sects.data[i];
+        var kc: f32     = k;
+        if (s.fade != 0) { kc = 0.0::f32; }
+        dot(dl, b, s.x + s.lx * ow, s.y + s.ly * ow, 0.0::f32);
+        dot(dl, b, s.x + s.lx * cw, s.y + s.ly * cw, kc);
+        dot(dl, b, s.x + s.rx * cw, s.y + s.ry * cw, kc);
+        dot(dl, b, s.x + s.rx * ow, s.y + s.ry * ow, 0.0::f32);
+        i = i + 1;
+    }
+
+    # three quads between each pair of sections
+    i = 0;
+    for (i < pairs) {
+        val a: u32 = base + (i * 4)::u32;
+        val z: u32 = base + (((i + 1) % n) * 4)::u32;
+        quad_tris(dl, a, z, z + 1, a + 1);
+        quad_tris(dl, a + 1, z + 1, z + 2, a + 2);
+        quad_tris(dl, a + 2, z + 2, z + 3, a + 3);
+        i = i + 1;
+    }
+
+    ret err[allo.Error].ok{};
+}
+
+# record a scratch push that failed
+# ---
+# r:  the push's result
+# sc: scratch marked bad on a refusal
+fun pushed(r: res[usize, allo.Error], sc: *Scratch) {
+    if (sel r.err) { sc.bad = 1; }
+}
+
+# fill every contour by the nonzero rule, with feathered edges
+#
+# the contours are inset by half the feather, cut into trapezoids between the
+# heights where their edges start, end or cross, and ringed by the feather.
+# a sweep down the edges, sorted once, keeps only those crossing the current
+# band, so e edges cost e log e plus the edges each band holds and the
+# crossings, where comparing every pair would cost e squared.
+# ---
+# dl:  draw list
+# sc:  scratch holding the contours
+# b:   brush
+# ret: ok, or the allocator's refusal with nothing written
+pub fun fill(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
+    if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+
+    # overall winding, either serving when lobes cancel
+    var o: f32   = 0.0::f32;
+    var c: usize = 0;
+    for (c < sc.marks.len) {
+        o = o + area(sc, c);
+        c = c + 1;
+    }
+    if (o == 0.0::f32) { o = 1.0::f32; }
+
+    # rings parallel to pts, too small contours add no edges
+    val h: f32 = FEATHER * 0.5::f32;
+    vec.clear[geom.Vec2](?sc.ring);
+    vec.clear[geom.Vec2](?sc.aux);
+    vec.clear[Edge](?sc.edges);
+    vec.clear[f32](?sc.ys);
+    pushed(vec.reserve[geom.Vec2](?sc.ring, sc.pts.len), sc);
+    pushed(vec.reserve[geom.Vec2](?sc.aux, sc.pts.len), sc);
+    if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+
+    sc.ring.len = sc.pts.len;
+    sc.aux.len  = sc.pts.len;
+    var ringed: usize = 0;
+    c = 0;
+    for (c < sc.marks.len) {
+        var m:     usize = 0;
+        val first: usize = span(sc, c, ?m);
+        if (m < 3) {
+            c = c + 1;
+            cnt;
+        }
+
+        val p: *geom.Vec2 = ?sc.pts.data[first];
+        var i: usize      = 0;
+        for (i < m) {
+            val ni: geom.Vec2 = normal(p[(i + m - 1) % m], p[i], o);
+            val no: geom.Vec2 = normal(p[i], p[(i + 1) % m], o);
+            val mv: geom.Vec2 = miter(ni, no);
+            sc.ring.data[first + i] = geom.Vec2{x: p[i].x - mv.x * h, y: p[i].y - mv.y * h};
+            sc.aux.data[first + i]  = geom.Vec2{x: p[i].x + mv.x * h, y: p[i].y + mv.y * h};
+            i                       = i + 1;
+        }
+
+        # inset edges pointing down, horizontal ones dropped
+        i = 0;
+        for (i < m) {
+            val a: geom.Vec2 = sc.ring.data[first + i];
+            val z: geom.Vec2 = sc.ring.data[first + (i + 1) % m];
+            pushed(vec.push[f32](?sc.ys, a.y), sc);
+
+            if (a.y != z.y) {
+                var e: Edge = down(a, z);
+                e.id  = sc.edges.len;
+                e.seg = first + i;
+                pushed(vec.push[Edge](?sc.edges, e), sc);
+            }
+            i = i + 1;
+        }
+
+        ringed = ringed + m;
+        c      = c + 1;
+    }
+    if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+
+    trapezoids(sc);
+    if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+
+    splits(sc);
+    if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+
+    val nt:   usize           = sc.traps.len;
+    val np:   usize           = ringed + sc.split.len;
+    val room: err[allo.Error] = reserve(dl, nt * 4 + np * 2, nt * 6 + np * 6);
+    if (sel room.err) { ret room; }
+
+    # the solid interior
+    var i: usize = 0;
+    for (i < nt) {
+        val t:  Trap = sc.traps.data[i];
+        val q0: u32  = dot(dl, b, t.xla, t.ya, 1.0::f32);
+        val q1: u32  = dot(dl, b, t.xra, t.ya, 1.0::f32);
+        val q2: u32  = dot(dl, b, t.xrb, t.yb, 1.0::f32);
+        val q3: u32  = dot(dl, b, t.xlb, t.yb, 1.0::f32);
+        quad_tris(dl, q0, q1, q2, q3);
+        i = i + 1;
+    }
+
+    # the feather ring around each contour, through every trapezoid corner on it
+    var at: usize = 0;
+    c = 0;
+    for (c < sc.marks.len) {
+        var m:     usize = 0;
+        val first: usize = span(sc, c, ?m);
+        c = c + 1;
+        if (m < 3) { cnt; }
+
+        val base: u32   = mesh_count(dl)::u32;
+        var j:    usize = 0;
+        for (j < m) {
+            val g:  usize     = first + j;
+            val gz: usize     = first + (j + 1) % m;
+            val ri: geom.Vec2 = sc.ring.data[g];
+            val ro: geom.Vec2 = sc.aux.data[g];
+            dot(dl, b, ri.x, ri.y, 1.0::f32);
+            dot(dl, b, ro.x, ro.y, 0.0::f32);
+
+            # this segment's splits, in the order the contour runs
+            for (at < sc.split.len && sc.split.data[at].seg < g) { at = at + 1; }
+            var hi: usize = at;
+            for (hi < sc.split.len && sc.split.data[hi].seg == g) { hi = hi + 1; }
+
+            val rz: geom.Vec2 = sc.ring.data[gz];
+            val oz: geom.Vec2 = sc.aux.data[gz];
+            val e:  Edge      = down(ri, rz);
+            var k:  usize     = 0;
+            for (k < hi - at) {
+                var y: f32 = sc.split.data[at + k].y;
+                if (ri.y > rz.y) { y = sc.split.data[hi - 1 - k].y; }
+                k = k + 1;
+                if (y <= e.y0 || y >= e.y1) { cnt; }
+
+                val f: f32 = (y - ri.y) / (rz.y - ri.y);
+                dot(dl, b, edge_x(e, y), y, 1.0::f32);
+                dot(dl, b, ro.x + (oz.x - ro.x) * f, ro.y + (oz.y - ro.y) * f, 0.0::f32);
+            }
+            at = hi;
+            j  = j + 1;
+        }
+
+        val n: u32 = (mesh_count(dl)::u32 - base) / 2;
+        var q: u32 = 0;
+        for (q < n) {
+            val qj: u32 = base + q * 2;
+            val qz: u32 = base + ((q + 1) % n) * 2;
+            quad_tris(dl, qj, qz, qz + 1, qj + 1);
+            q = q + 1;
+        }
+    }
+
+    ret err[allo.Error].ok{};
+}
+
+# x of an edge at height y
+# ---
+# e:   a non-horizontal edge
+# y:   the height
+# ret: x where the edge's line crosses y
+fun edge_x(e: Edge, y: f32) f32 {
+    # exact at the ends, so a corner there is the ring point itself
+    if (y == e.y0) { ret e.x0; }
+    if (y == e.y1) { ret e.x1; }
+
+    ret e.x0 + (e.x1 - e.x0) * (y - e.y0) / (e.y1 - e.y0);
+}
+
+# the segment from a to z as an edge pointing down, so the interior and the
+# ring find the same x along it
+# ---
+# a:   where the segment starts
+# z:   where it ends, at a different height
+# ret: the edge, winding 1 when it runs down
+fun down(a: geom.Vec2, z: geom.Vec2) Edge {
+    if (a.y < z.y) { ret Edge{x0: a.x, y0: a.y, x1: z.x, y1: z.y, w: 1}; }
+
+    ret Edge{x0: z.x, y0: z.y, x1: a.x, y1: a.y, w: -1};
+}
+
+# order splits by segment, then by height
+# ---
+# a:   first split
+# b:   second split
+# ret: -1, 0 or 1 as a sorts before, with or after b
+fun by_seg(a: *Split, b: *Split) i64 {
+    if (a.seg < b.seg) { ret -1; }
+    if (a.seg > b.seg) { ret 1; }
+    if (a.y < b.y)     { ret -1; }
+    if (a.y > b.y)     { ret 1; }
+
+    ret 0;
+}
+
+# gather every trapezoid corner as a split of the ring segment it sits on,
+# sorted and without repeats
+# ---
+# sc: scratch whose split receives them
+fun splits(sc: *Scratch) {
+    vec.clear[Split](?sc.split);
+    pushed(vec.reserve[Split](?sc.split, sc.traps.len * 4), sc);
+    if (sc.bad != 0) { ret; }
+
+    val es: *Edge = sc.edges.data;
+    var i:  usize = 0;
+    for (i < sc.traps.len) {
+        val t: Trap = sc.traps.data[i];
+        vec.push[Split](?sc.split, Split{seg: es[t.el].seg, y: t.ya});
+        vec.push[Split](?sc.split, Split{seg: es[t.el].seg, y: t.yb});
+        vec.push[Split](?sc.split, Split{seg: es[t.er].seg, y: t.ya});
+        vec.push[Split](?sc.split, Split{seg: es[t.er].seg, y: t.yb});
+        i = i + 1;
+    }
+    sort.sort_by[Split](sc.split.data, sc.split.len, by_seg);
+
+    # drop repeats in place
+    var n: usize = 0;
+    i = 0;
+    for (i < sc.split.len) {
+        val x: Split = sc.split.data[i];
+        if (n == 0 || sc.split.data[n - 1].seg != x.seg || sc.split.data[n - 1].y != x.y) {
+            sc.split.data[n] = x;
+            n                = n + 1;
+        }
+        i = i + 1;
+    }
+    sc.split.len = n;
+}
+
+# order edges by their tops, then by the order they were made
+# ---
+# a:   first edge
+# b:   second edge
+# ret: -1, 0 or 1 as a sorts before, with or after b
+fun by_top(a: *Edge, b: *Edge) i64 {
+    if (a.y0 < b.y0) { ret -1; }
+    if (a.y0 > b.y0) { ret 1; }
+    if (a.id < b.id) { ret -1; }
+    if (a.id > b.id) { ret 1; }
+
+    ret 0;
+}
+
+# the height where edges a and z cross
+# ---
+# a:   the edge made first
+# z:   the edge made second
+# y:   receives the height they cross at
+# ret: false when they run parallel
+fun meet(a: Edge, z: Edge, y: *f32) bool {
+    val sa: f32 = (a.x1 - a.x0) / (a.y1 - a.y0);
+    val sz: f32 = (z.x1 - z.x0) / (z.y1 - z.y0);
+    val ds: f32 = sa - sz;
+    if (ds <= 0.000001::f32 && ds >= -0.000001::f32) { ret false; }
+
+    @y = (z.x0 - a.x0 + a.y0 * sa - z.y0 * sz) / ds;
+
+    ret true;
+}
+
+# whether p goes after q across a band's top: by x there, then by x at its
+# bottom, then by the order made
+# ---
+# p:   first crossing
+# q:   second crossing
+# ret: true when p sorts after q
+fun after_top(p: *Cross, q: *Cross) bool {
+    if (p.xa != q.xa) { ret p.xa > q.xa; }
+    if (p.xb != q.xb) { ret p.xb > q.xb; }
+
+    ret p.id > q.id;
+}
+
+# whether p goes after q across a band's middle, then by the order made
+# ---
+# p:   first crossing
+# q:   second crossing
+# ret: true when p sorts after q
+fun after_mid(p: *Cross, q: *Cross) bool {
+    if (p.xm != q.xm) { ret p.xm > q.xm; }
+
+    ret p.id > q.id;
+}
+
+# insertion sort the active edges across a band's top or middle, nearly in
+# order from the band before
+# ---
+# act: the active edges
+# n:   how many
+# mid: true to order by the middle, false by the top
+fun settle(act: *Cross, n: usize, mid: bool) {
+    var k: usize = 1;
+    for (k < n) {
+        var x: Cross = act[k];
+        var m: usize = k;
+        for (m > 0 && ((mid && after_mid(?act[m - 1], ?x)) || (!mid && after_top(?act[m - 1], ?x)))) {
+            act[m] = act[m - 1];
+            m      = m - 1;
+        }
+        act[m] = x;
+        k      = k + 1;
+    }
+}
+
+# reorder the active edges, in order across the band's top, by x at its
+# bottom, adding to cuts the height of each crossing strictly inside the band
+#
+# a pair that crosses inside the band changes order across it, and insertion
+# sort swaps each such pair exactly once, so the cost is the crossings.
+# ---
+# sc:  scratch whose cuts receive the crossings
+# act: the active edges, in order across the band's top
+# n:   how many
+# ya:  the band's top
+# yb:  the band's bottom
+fun cross(sc: *Scratch, act: *Cross, n: usize, ya: f32, yb: f32) {
+    val es: *Edge = sc.edges.data;
+    var k:  usize = 1;
+    for (k < n) {
+        var x: Cross = act[k];
+        var m: usize = k;
+        for (m > 0 && act[m - 1].xb > x.xb) {
+            var lo: Edge = es[act[m - 1].e];
+            var hi: Edge = es[x.e];
+            if (hi.id < lo.id) {
+                lo = es[x.e];
+                hi = es[act[m - 1].e];
+            }
+            var y: f32 = 0.0::f32;
+            if (meet(lo, hi, ?y) && y > ya && y < yb) {
+                pushed(vec.push[f32](?sc.cuts, y), sc);
+            }
+
+            act[m] = act[m - 1];
+            m      = m - 1;
+        }
+        act[m] = x;
+        k      = k + 1;
+    }
+}
+
+# put the trapezoids the nonzero rule fills between heights ya and yb, across
+# which the active edges keep their order
+# ---
+# sc:  scratch whose traps receive the trapezoids
+# act: the active edges
+# n:   how many
+# ya:  the band's top
+# yb:  the band's bottom
+fun band(sc: *Scratch, act: *Cross, n: usize, ya: f32, yb: f32) {
+    if (yb - ya < 0.00001::f32) { ret; }
+
+    val es: *Edge = sc.edges.data;
+    val ym: f32   = (ya + yb) * 0.5::f32;
+    var i:  usize = 0;
+    for (i < n) {
+        val e: Edge = es[act[i].e];
+        act[i].xa = edge_x(e, ya);
+        act[i].xb = edge_x(e, yb);
+        act[i].xm = edge_x(e, ym);
+        i         = i + 1;
+    }
+    settle(act, n, true);
+
+    # a trapezoid from where winding leaves zero to where it returns
+    var wind: i32   = 0;
+    var from: usize = 0;
+    var k:    usize = 0;
+    for (k < n) {
+        val prev: i32 = wind;
+        wind = wind + act[k].w;
+        if (prev == 0 && wind != 0) { from = k; }
+        or (prev != 0 && wind == 0) {
+            val l: Cross = act[from];
+            val r: Cross = act[k];
+            val t: Trap  = Trap{ya: ya, yb: yb, xla: l.xa, xlb: l.xb, xra: r.xa, xrb: r.xb, el: l.e, er: r.e};
+            pushed(vec.push[Trap](?sc.traps, t), sc);
+        }
+        k = k + 1;
+    }
+}
+
+# cut the filled region into trapezoids by a sweep down the edges
+#
+# the edges are sorted by their tops once, and the sweep keeps those crossing
+# the band between two consecutive point heights: an edge enters at the first
+# band below its top and leaves at the first below its bottom. a band is cut
+# again where its edges cross, so each piece holds its edges in one order.
+# ---
+# sc: scratch holding the edges and heights, whose traps receive the result
+fun trapezoids(sc: *Scratch) {
+    vec.clear[Trap](?sc.traps);
+    vec.clear[Cross](?sc.act);
+    sort.sort[f32](sc.ys.data, sc.ys.len);
+    sort.sort_by[Edge](sc.edges.data, sc.edges.len, by_top);
+
+    val es:   *Edge = sc.edges.data;
+    var next: usize = 0;
+    var b:    usize = 1;
+    for (b < sc.ys.len) {
+        val ya: f32 = sc.ys.data[b - 1];
+        val yb: f32 = sc.ys.data[b];
+        b = b + 1;
+        if (yb - ya < 0.00001::f32) { cnt; }
+
+        # ends sit on point heights, so the middle decides membership
+        val ym:   f32   = (ya + yb) * 0.5::f32;
+        var keep: usize = 0;
+        var i:    usize = 0;
+        for (i < sc.act.len) {
+            val x: Cross = sc.act.data[i];
+            if (es[x.e].y1 > ym) {
+                sc.act.data[keep] = x;
+                keep              = keep + 1;
+            }
+            i = i + 1;
+        }
+        sc.act.len = keep;
+
+        # edges whose tops the sweep has passed enter
+        for (next < sc.edges.len && es[next].y0 < ym) {
+            if (es[next].y1 > ym) {
+                val x: Cross = Cross{w: es[next].w, e: next, id: es[next].id};
+                pushed(vec.push[Cross](?sc.act, x), sc);
+            }
+            next = next + 1;
+        }
+        if (sc.bad != 0) { ret; }
+
+        val act: *Cross = sc.act.data;
+        val n:   usize  = sc.act.len;
+        i = 0;
+        for (i < n) {
+            act[i].xa = edge_x(es[act[i].e], ya);
+            act[i].xb = edge_x(es[act[i].e], yb);
+            i         = i + 1;
+        }
+        settle(act, n, false);
+
+        vec.clear[f32](?sc.cuts);
+        cross(sc, act, n, ya, yb);
+        if (sc.bad != 0) { ret; }
+
+        # one band per piece between the crossings
+        sort.sort[f32](sc.cuts.data, sc.cuts.len);
+        var top: f32 = ya;
+        i = 0;
+        for (i < sc.cuts.len) {
+            band(sc, act, n, top, sc.cuts.data[i]);
+            top = sc.cuts.data[i];
+            i   = i + 1;
+        }
+        band(sc, act, n, top, yb);
+        if (sc.bad != 0) { ret; }
+    }
+}
+
+# a draw list and scratch on the page allocator, for the tests below
+#[testing]
+fun fixture(a: *allo.Allocator, dl: *Mesh, sc: *Scratch) bool {
+    val made: err[allo.Error] = page.make(a);
+    if (sel made.err) { ret false; }
+
+    val ie: err[allo.Error] = mesh_init(dl, a);
+    if (sel ie.err) { ret false; }
+
+    @sc = init(a);
+
+    ret true;
+}
+
+# the summed area of every triangle the draw list holds, weighted by alpha
+#[testing]
+pub fun coverage(dl: *Mesh) f32 {
+    val p:  *Vert = mesh_data(dl);
+    val ix: *u32  = indices(dl);
+    var s:  f32   = 0.0::f32;
+    var i:  usize = 0;
+    for (i + 2 < index_count(dl)) {
+        val a:  Vert = p[ix[i]];
+        val b:  Vert = p[ix[i + 1]];
+        val c:  Vert = p[ix[i + 2]];
+        var ar: f32  = ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * 0.5::f32;
+        if (ar < 0.0::f32) { ar = 0.0::f32 - ar; }
+        s = s + ar * (a.a + b.a + c.a) / 3.0::f32;
+        i = i + 3;
+    }
+
+    ret s;
+}
+
+# whether a is within tol of b
+#[testing]
+fun close_to(a: f32, b: f32, tol: f32) bool {
+    val d: f32 = a - b;
+
+    ret d < tol && d > 0.0::f32 - tol;
+}
+
+test fill_convex__feathers_and_keeps_area {
+    var a:  allo.Allocator;
+    var dl: Mesh;
+    var sc: Scratch;
+    if (!fixture(?a, ?dl, ?sc)) { ret 1; }
+
+    var b: Brush = solid(color.rgba(1.0::f32, 1.0::f32, 1.0::f32, 1.0::f32), 0.0::f32, 0.0::f32);
+
+    # a 10 x 10 square, either winding
+    begin(?sc);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 10.0::f32);
+    point(?sc, 0.0::f32, 10.0::f32);
+
+    val e: err[allo.Error] = fill_convex(?dl, ?sc, ?b);
+    if (sel e.err) { ret 2; }
+
+    # an inner ring and an outer ring, a fan and a feather quad per edge
+    if (mesh_count(?dl) != 8 || index_count(?dl) != 6 + 24) { ret 3; }
+    val p: *Vert = mesh_data(?dl);
+    if (p[0].x != 0.5::f32 || p[0].y != 0.5::f32 || p[0].a != 1.0::f32)   { ret 4; }
+    if (p[1].x != -0.5::f32 || p[1].y != -0.5::f32 || p[1].a != 0.0::f32) { ret 5; }
+
+    # coverage across the feather sums to the true area
+    if (!close_to(coverage(?dl), 100.0::f32, 0.5::f32)) { ret 6; }
+
+    mesh_reset(?dl);
+    begin(?sc);
+    point(?sc, 0.0::f32, 10.0::f32);
+    point(?sc, 10.0::f32, 10.0::f32);
+    point(?sc, 10.0::f32, 0.0::f32);
+    point(?sc, 0.0::f32, 0.0::f32);
+    fill_convex(?dl, ?sc, ?b);
+
+    if (mesh_data(?dl)[0].x != 0.5::f32 || mesh_data(?dl)[0].y != 9.5::f32) { ret 7; }
+
+    free(?sc);
+    mesh_free(?dl);
+
+    ret 0;
+}
+
+test segments__follow_radius_in_pixels {
+    # a larger radius on screen needs more segments for the same tolerance
+    val one: usize = segments(10.0::f32, 2.0::f32 * PI);
+    val two: usize = segments(20.0::f32, 2.0::f32 * PI);
+    if (one < 8 || two <= one)       { ret 1; }
+    if (segments(0.1::f32, PI) != 1) { ret 2; }
+
+    ret 0;
+}
+
+test stroke__joins_and_feathered_ends {
+    var a:  allo.Allocator;
+    var dl: Mesh;
+    var sc: Scratch;
+    if (!fixture(?a, ?dl, ?sc)) { ret 1; }
+
+    var b: Brush = solid(color.rgba(1.0::f32, 1.0::f32, 1.0::f32, 1.0::f32), 0.0::f32, 0.0::f32);
+
+    # a straight 3px line 10 long: two faded ends and two solid sections
+    begin(?sc);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 0.0::f32);
+
+    val e: err[allo.Error] = stroke(?dl, ?sc, 3.0::f32, JOIN_MITER, ?b);
+    if (sel e.err)                                       { ret 2; }
+    if (mesh_count(?dl) != 16 || index_count(?dl) != 54) { ret 3; }
+    if (!close_to(coverage(?dl), 30.0::f32, 0.5::f32))   { ret 4; }
+
+    # a right angle mitered is one section at the corner, beveled is two
+    mesh_reset(?dl);
+    begin(?sc);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 10.0::f32);
+    stroke(?dl, ?sc, 2.0::f32, JOIN_MITER, ?b);
+    if (mesh_count(?dl) != 20) { ret 5; }
+
+    mesh_reset(?dl);
+    stroke(?dl, ?sc, 2.0::f32, JOIN_BEVEL, ?b);
+    if (mesh_count(?dl) != 24) { ret 6; }
+
+    # a round join fans the outer side
+    mesh_reset(?dl);
+    stroke(?dl, ?sc, 8.0::f32, JOIN_ROUND, ?b);
+    if (mesh_count(?dl) <= 24) { ret 7; }
+
+    # a hairline keeps a pixel's width and scales its coverage
+    mesh_reset(?dl);
+    begin(?sc);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 0.0::f32);
+    stroke(?dl, ?sc, 0.5::f32, JOIN_MITER, ?b);
+    if (!close_to(coverage(?dl), 5.0::f32, 0.5::f32)) { ret 8; }
+
+    free(?sc);
+    mesh_free(?dl);
+
+    ret 0;
+}
+
+test fill__nonzero_with_a_hole_and_overlaps {
+    var a:  allo.Allocator;
+    var dl: Mesh;
+    var sc: Scratch;
+    if (!fixture(?a, ?dl, ?sc)) { ret 1; }
+
+    var b: Brush = solid(color.rgba(1.0::f32, 1.0::f32, 1.0::f32, 1.0::f32), 0.0::f32, 0.0::f32);
+
+    # a 20 x 20 square with a 10 x 10 hole wound against it
+    begin(?sc);
+    contour(?sc, 1);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 20.0::f32, 0.0::f32);
+    point(?sc, 20.0::f32, 20.0::f32);
+    point(?sc, 0.0::f32, 20.0::f32);
+    contour(?sc, 1);
+    point(?sc, 5.0::f32, 5.0::f32);
+    point(?sc, 5.0::f32, 15.0::f32);
+    point(?sc, 15.0::f32, 15.0::f32);
+    point(?sc, 15.0::f32, 5.0::f32);
+
+    val e: err[allo.Error] = fill(?dl, ?sc, ?b);
+    if (sel e.err)                                      { ret 2; }
+    if (!close_to(coverage(?dl), 300.0::f32, 1.0::f32)) { ret 3; }
+
+    # two overlapping squares wound alike cover their union once
+    mesh_reset(?dl);
+    begin(?sc);
+    contour(?sc, 1);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 10.0::f32);
+    point(?sc, 0.0::f32, 10.0::f32);
+    contour(?sc, 1);
+    point(?sc, 5.0::f32, 5.0::f32);
+    point(?sc, 15.0::f32, 5.0::f32);
+    point(?sc, 15.0::f32, 15.0::f32);
+    point(?sc, 5.0::f32, 15.0::f32);
+    fill(?dl, ?sc, ?b);
+
+    # the interior is exact, and the feathers along the hidden edges add a little
+    val cov: f32 = coverage(?dl);
+    if (cov < 175.0::f32 || cov > 190.0::f32) { ret 4; }
+
+    # a bow tie crosses itself and fills both lobes
+    mesh_reset(?dl);
+    begin(?sc);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 10.0::f32, 10.0::f32);
+    point(?sc, 10.0::f32, 0.0::f32);
+    point(?sc, 0.0::f32, 10.0::f32);
+    fill(?dl, ?sc, ?b);
+
+    if (index_count(?dl) == 0) { ret 5; }
+
+    free(?sc);
+    mesh_free(?dl);
+
+    ret 0;
+}
+
+test fill__ring_meets_every_trapezoid_corner {
+    var a:  allo.Allocator;
+    var dl: Mesh;
+    var sc: Scratch;
+    if (!fixture(?a, ?dl, ?sc)) { ret 1; }
+
+    var b: Brush = solid(color.rgba(1.0::f32, 1.0::f32, 1.0::f32, 1.0::f32), 0.0::f32, 0.0::f32);
+
+    # a dart whose notch height cuts the long right side partway
+    begin(?sc);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 30.0::f32, 17.0::f32);
+    point(?sc, 0.0::f32, 41.0::f32);
+    point(?sc, 9.0::f32, 23.0::f32);
+
+    val e: err[allo.Error] = fill(?dl, ?sc, ?b);
+    if (sel e.err)         { ret 2; }
+    if (sc.split.len == 0) { ret 3; }
+
+    # every interior corner is a ring vertex, bit for bit, so no t junction can crack
+    val p:  *Vert = mesh_data(?dl);
+    val nt: usize = sc.traps.len;
+    var v:  usize = 0;
+    for (v < nt * 4) {
+        var found: bool  = false;
+        var w:     usize = nt * 4;
+        for (w < mesh_count(?dl) && !found) {
+            found = p[w].x == p[v].x && p[w].y == p[v].y && p[w].a == 1.0::f32;
+            w     = w + 1;
+        }
+        if (!found) { ret 4; }
+        v = v + 1;
+    }
+
+    # coverage across the feather still sums to the true area
+    if (!close_to(coverage(?dl), 430.5::f32, 1.0::f32)) { ret 5; }
+
+    free(?sc);
+    mesh_free(?dl);
+
+    ret 0;
+}
+
+test flatten__curves_follow_tolerance_and_scale {
+    var a:  allo.Allocator;
+    var dl: Mesh;
+    var sc: Scratch;
+    if (!fixture(?a, ?dl, ?sc)) { ret 1; }
+
+    var p: path.Path = path.init(?a);
+    path.move(?p, 0.0::f32, 0.0::f32);
+    path.quad(?p, 10.0::f32, 20.0::f32, 20.0::f32, 0.0::f32);
+    path.close(?p);
+    path.line(?p, 5.0::f32, 5.0::f32);
+
+    begin(?sc);
+    flatten(?sc, ?p, 100.0::f32, 50.0::f32, 1.0::f32);
+    val small: usize = sc.marks.data[1];
+
+    # the curve ends exactly, offset into place, and the closed contour is shut
+    if (sc.pts.data[small - 1].x != 120.0::f32 || sc.pts.data[small - 1].y != 50.0::f32) { ret 2; }
+    if (sc.marks.len != 2 || sc.shut.data[0] != 1 || sc.shut.data[1] != 0)               { ret 3; }
+
+    # a line after close starts where the closed contour began
+    if (sc.pts.data[small].x != 100.0::f32) { ret 4; }
+
+    begin(?sc);
+    flatten(?sc, ?p, 0.0::f32, 0.0::f32, 4.0::f32);
+
+    if (sc.marks.data[1] <= small) { ret 5; }
+
+    path.free(?p);
+    free(?sc);
+    mesh_free(?dl);
+
+    ret 0;
+}

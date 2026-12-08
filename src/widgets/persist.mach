@@ -1,0 +1,265 @@
+# saving and loading kept state as bytes: window places and dock layouts
+#
+# state lives in the store as plain records under ids, so saving copies the
+# records of chosen kinds into a byte blob the app stores however it likes,
+# and loading puts them back, pinned, for widgets to find when they next
+# draw. a kind is named by a stable string, so a blob outlives builds, and a
+# record whose size changed is skipped rather than misread. settle clears
+# what only meant something in the frame a record was saved in, such as
+# frame stamps. an app adds kinds of its own by passing them with the
+# built-in ones to save_kinds and load_kinds.
+#
+# the blob is the bytes "BLIT", a u32 version, then per record its kind's
+# name hash (u64), its id (u64), its size (u32), 4 bytes of padding and its
+# bytes, all in the host's byte order.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.state;
+use blit.core.ui;
+use blit.widgets.dock;
+use blit.widgets.probe;
+use blit.widgets.window;
+use allo: std.allocator;
+use vec:  std.collections.vector;
+use std.memory;
+
+# the blob format version
+pub val VERSION: u32 = 1;
+
+# a kind of record to save and load
+# ---
+# name:   stable across builds, as the blob names kinds by its hash
+# kind:   the record's $type_id, which holds within one build
+# size:   the record's $size_of
+# align:  the record's $align_of
+# settle: clears what held only in the frame the record was saved in, or nil
+pub rec Kind {
+    name:   str;
+    kind:   u64;
+    size:   usize;
+    align:  usize;
+    settle: fun(ptr);
+}
+
+# clear what a loaded docked window held only in its saved frame
+# ---
+# p: the window.Docked record
+fun settle_docked(p: ptr) {
+    val d: *window.Docked = p::*window.Docked;
+    d.placed = 0;
+    d.drawn  = 0;
+    d.shut   = false;
+}
+
+# clear what a loaded dock node held only in its saved frame
+# ---
+# p: the dock.Node record
+fun settle_node(p: ptr) {
+    val n: *dock.Node = p::*dock.Node;
+    n.live = false;
+    n.laid = 0;
+}
+
+# the built-in layout kinds
+val WINDOW_KIND: Kind = Kind{
+    name:   "blit.window",
+    kind:   $type_id(window.State),
+    size:   $size_of(window.State),
+    align:  $align_of(window.State),
+    settle: nil
+};
+val SPACE_KIND: Kind = Kind{
+    name:   "blit.dock.space",
+    kind:   $type_id(dock.Space),
+    size:   $size_of(dock.Space),
+    align:  $align_of(dock.Space),
+    settle: nil
+};
+val NODE_KIND: Kind = Kind{
+    name:   "blit.dock.node",
+    kind:   $type_id(dock.Node),
+    size:   $size_of(dock.Node),
+    align:  $align_of(dock.Node),
+    settle: settle_node
+};
+val DOCKED_KIND: Kind = Kind{
+    name:   "blit.dock.docked",
+    kind:   $type_id(window.Docked),
+    size:   $size_of(window.Docked),
+    align:  $align_of(window.Docked),
+    settle: settle_docked
+};
+
+# the kinds that make up a layout: floating windows, dock spaces, their nodes
+# and the windows docked in them
+pub val LAYOUT: [4]Kind = [4]Kind{WINDOW_KIND, SPACE_KIND, NODE_KIND, DOCKED_KIND};
+
+# bytes in the blob header and in each record's entry header
+val HEAD:  usize = 8;
+val ENTRY: usize = 24;
+
+# append n bytes at p to out
+# ---
+# out: the vector to grow
+# p:   the bytes to append
+# n:   how many bytes
+# ret: false when the allocator refuses
+fun append(out: *vec.Vector[u8], p: ptr, n: usize) bool {
+    val r: res[usize, allo.Error] = vec.ensure[u8](out, out.len + n);
+    if (sel r.err) { ret false; }
+
+    memory.raw_copy((?out.data[out.len])::ptr, p, n);
+    out.len = out.len + n;
+
+    ret true;
+}
+
+# append the window and dock layout to out
+# ---
+# u:   the ui whose layout to save
+# out: the vector to append the blob to
+# ret: false when the allocator refuses
+pub fun save(u: *ui.Ui, out: *vec.Vector[u8]) bool {
+    ret save_kinds(u, ?LAYOUT[0], 4, out);
+}
+
+# put back a layout save wrote
+# ---
+# u:   the ui to load into
+# b:   the blob
+# n:   bytes in the blob
+# ret: false when b is not a blob or is cut short
+pub fun load(u: *ui.Ui, b: *u8, n: usize) bool {
+    ret load_kinds(u, ?LAYOUT[0], 4, b, n);
+}
+
+# append every kept record of the nk kinds at kinds to out
+# ---
+# u:     the ui whose records to save
+# kinds: the kinds to save
+# nk:    how many kinds
+# out:   the vector to append the blob to
+# ret:   false when the allocator refuses
+pub fun save_kinds(u: *ui.Ui, kinds: *Kind, nk: usize, out: *vec.Vector[u8]) bool {
+    # magic and version
+    var head: [8]u8 = "BLIT\0\0\0\0";
+    var ver:  u32   = VERSION;
+    memory.raw_copy((?head[4])::ptr, (?ver)::ptr, 4);
+    if (!append(out, (?head[0])::ptr, HEAD)) { ret false; }
+
+    var k: usize = 0;
+    for (k < nk) {
+        val kd:     *Kind = ?kinds[k];
+        val hash:   u64   = bid.of(bid.ROOT, kd.name);
+        var cursor: usize = 0;
+        var id:     u64   = 0;
+        var p:      ptr   = state.next_raw(?u.store, kd.kind, ?cursor, ?id);
+        for (p != nil) {
+            # entry header, then the record
+            var e:    [24]u8;
+            var size: u32 = kd.size::u32;
+            memory.raw_copy((?e[0])::ptr, (?hash)::ptr, 8);
+            memory.raw_copy((?e[8])::ptr, (?id)::ptr, 8);
+            memory.raw_copy((?e[16])::ptr, (?size)::ptr, 4);
+            if (!append(out, (?e[0])::ptr, ENTRY)) { ret false; }
+            if (!append(out, p, kd.size))          { ret false; }
+
+            p = state.next_raw(?u.store, kd.kind, ?cursor, ?id);
+        }
+
+        k = k + 1;
+    }
+
+    ret true;
+}
+
+# put back the records of the nk kinds at kinds from a blob, pinned, skipping
+# kinds it does not know
+# ---
+# u:     the ui to load into
+# kinds: the kinds to recognise
+# nk:    how many kinds
+# b:     the blob
+# n:     bytes in the blob
+# ret:   false when b is not a blob, is cut short or the store runs out
+pub fun load_kinds(u: *ui.Ui, kinds: *Kind, nk: usize, b: *u8, n: usize) bool {
+    if (n < HEAD || b[0] != 'B' || b[1] != 'L' || b[2] != 'I' || b[3] != 'T') { ret false; }
+
+    var ver: u32 = 0;
+    memory.raw_copy((?ver)::ptr, (?b[4])::ptr, 4);
+    if (ver != VERSION) { ret false; }
+
+    var at: usize = HEAD;
+    for (at < n) {
+        # entry header
+        if (n - at < ENTRY) { ret false; }
+        var hash: u64 = 0;
+        var id:   u64 = 0;
+        var size: u32 = 0;
+        memory.raw_copy((?hash)::ptr, (?b[at])::ptr, 8);
+        memory.raw_copy((?id)::ptr, (?b[at + 8])::ptr, 8);
+        memory.raw_copy((?size)::ptr, (?b[at + 16])::ptr, 4);
+        at = at + ENTRY;
+        if (n - at < size::usize) { ret false; }
+
+        # the first kind matching name and size takes it
+        var k: usize = 0;
+        for (k < nk) {
+            val kd: *Kind = ?kinds[k];
+            if (bid.of(bid.ROOT, kd.name) == hash && kd.size == size::usize) {
+                val p: ptr = state.raw(?u.store, id, kd.kind, kd.size, kd.align);
+                if (p == nil) {
+                    u.store.oom = true;
+                    ret false;
+                }
+
+                memory.raw_copy(p, (?b[at])::ptr, kd.size);
+                if (kd.settle != nil) { kd.settle(p); }
+                state.pin_raw(?u.store, id, kd.kind, true);
+                brk;
+            }
+            k = k + 1;
+        }
+
+        at = at + size::usize;
+    }
+
+    ret true;
+}
+
+test persist__a_moved_window_comes_back_in_a_new_ui {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    val opts: window.Window = window.Window{rect: geom.rect(50.0, 50.0, 200.0, 150.0)};
+    probe.begin(?u, 0.0, probe.at(0.0, 0.0));
+    window.end(?u, window.begin(?u, "Tools", opts));
+    ui.end(?u);
+
+    val st: *window.State = window.state_of(?u, "Tools");
+    st.rect.x = 120.0;
+    st.pinned = true;
+    var blob: vec.Vector[u8] = vec.init[u8](?a);
+    if (!save(?u, ?blob)) { ret 2; }
+
+    var v: ui.Ui;
+    if (!probe.open(?v, ?a))            { ret 3; }
+    if (!load(?v, blob.data, blob.len)) { ret 4; }
+
+    probe.begin(?v, 0.0, probe.at(0.0, 0.0));
+    val w: window.Win = window.begin(?v, "Tools", opts);
+    window.end(?v, w);
+    ui.end(?v);
+
+    if (w.rect.x != 120.0 || !window.state_of(?v, "Tools").pinned) { ret 5; }
+    if (load(?v, blob.data, 6))                                    { ret 6; }
+}

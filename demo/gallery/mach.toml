@@ -9,26 +9,7 @@ work    = "out/{target.name}/{profile.name}"
 arch = "x86_64"
 sys  = "linux"
 abi  = "sysv64"
-
-[target.windows-x86_64]
-arch = "x86_64"
-sys  = "windows"
-abi  = "win64"
-
-[target.darwin-x86_64]
-arch = "x86_64"
-sys  = "darwin"
-abi  = "sysv64"
-
-[target.linux-arm64]
-arch = "aarch64"
-sys  = "linux"
-abi  = "aapcs64"
-
-[target.darwin-aarch64]
-arch = "aarch64"
-sys  = "darwin"
-abi  = "darwinpcs"
+env  = "gnu"
 
 [profile.debug]
 optimize = false
@@ -47,15 +28,18 @@ default = true
 entry   = "bin/main.mach"
 out     = "{project.work}/bin/gallery{artifact.suffix}"
 targets = ["*"]
-link    = []
-need    = []
 
 [dep.blit]
 path = "../.."
 
-# blit's own committed pins, so the demo builds against exactly the std and toml blit does
 [dep.std]
-path = "../../dep/std"
+git = "https://github.com/briar-systems/mach-std"
+version = "^10.5.0"
 
-[dep.toml]
-path = "../../dep/toml"
+[dep.glfw]
+git = "https://github.com/briar-systems/mach-glfw"
+version = "^0.12.1"
+
+[dep.gl]
+git = "https://github.com/briar-systems/mach-gl"
+ref = "branch/dev"

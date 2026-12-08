@@ -1,0 +1,86 @@
+# a horizontal slider over a range, its value inside the track and its label on the right
+
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use blit.core.text;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+
+# the values a slider or number moves through
+# ---
+# lo:     one end of the range
+# hi:     the other end
+# step:   the step values snap to, 0 for none
+# places: decimal places shown
+pub rec Range {
+    lo:     f32;
+    hi:     f32;
+    step:   f32;
+    places: u8;
+}
+
+# v clamped to the range and snapped to its step
+# ---
+# rg:  the range to hold v to
+# v:   the value to snap
+# ret: v inside rg on its step
+pub fun snap(rg: Range, v: f32) f32 {
+    val lo: f32 = geom.min(rg.lo, rg.hi);
+    val hi: f32 = geom.max(rg.lo, rg.hi);
+    var x:  f32 = geom.clamp(v, lo, hi);
+    if (rg.step > 0.0) { x = rg.lo + geom.round((x - rg.lo) / rg.step) * rg.step; }
+
+    ret geom.clamp(x, lo, hi);
+}
+
+# a row-wide track whose grab follows v, dragged or stepped with the arrow keys
+# ---
+# u:   the ui to draw into
+# s:   the label, also the slider's id
+# v:   the value the slider shows and moves
+# rg:  the range v moves through
+# ret: the slider's response, changed when v moved
+pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
+    val row:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val tr:   geom.Rect   = paint.labelled(u, row, s);
+    var rs:   ui.Response = ui.interact(u, ui.id(u, s), tr, ui.Sense{click: true, drag: true, key: true});
+    val span: f32         = rg.hi - rg.lo;
+    val m:    f32         = paint.space(u) + (tr.h - paint.space(u) * 2.0) * 0.5;
+    val run:  f32         = geom.max(tr.w - m * 2.0, 1.0);
+    var nv:   f32         = @v;
+
+    # drag
+    if (rs.held) { nv = rg.lo + geom.clamp((u.mouse.x - tr.x - m) / run, 0.0, 1.0) * span; }
+
+    # keys step by the range's step, or a hundredth without one
+    if (rs.focused) {
+        var d: f32 = rg.step;
+        if (d <= 0.0)                                         { d = span / 100.0; }
+        if (ui.key(u, io.KEY_LEFT) || ui.key(u, io.KEY_DOWN)) { nv = nv - d; }
+        if (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_UP))  { nv = nv + d; }
+        if (ui.key(u, io.KEY_HOME))                           { nv = rg.lo; }
+        if (ui.key(u, io.KEY_END))                            { nv = rg.hi; }
+    }
+
+    nv = snap(rg, nv);
+    if (nv != @v) {
+        @v         = nv;
+        rs.changed = true;
+    }
+
+    var t: f32 = 0.0;
+    if (span != 0.0) { t = geom.clamp((@v - rg.lo) / span, 0.0, 1.0); }
+    paint.control(u, tr, rs);
+    paint.grab(u, tr, tr.x + m + run * t, paint.lit(u, rs));
+
+    var buf: [text.NUMBER]u8;
+    ui.label_center(u, text.number(?buf, (@v)::f64, rg.places), tr, u.theme.text);
+
+    ret rs;
+}

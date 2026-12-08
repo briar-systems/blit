@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
+### Changed
+- blit is rebuilt as a minimal core with widgets on top, and the whole public API changes. `blit.core` holds geometry, color, a layered draw list, the glyph cache and atlas, the host input and output contract, ids, the per-id state store, a plain theme record, and the ui with its layout and layer stacks. `blit.widgets` builds every control from it.
+- The default look is pixel exact: a built-in 7x13 monospace face, edges on whole device pixels, one frame height for every control, and the accent color kept for values and choices.
+- Floating windows resize from every edge and corner, and collapse, pin and lock. Window and dock layouts save to bytes and load back, and keeping them between runs is left to the app.
+
+### Added
+- Widgets: buttons, check boxes, toggles, radios, segmented choices, sliders, number drags, progress bars, selects, swatches and an inline color picker, text fields and text areas with undo, masking, read only and a length limit, lists, trees and tables on virtual scrolling rows, plots and sparklines, tabs, menu bars and context menus with shortcuts that fire while closed, popups, tooltips, modals, toasts, docking and drag and drop.
+- A canvas widget hands out a rect with its pointer, buttons and wheel for drawing a widget of your own, and `image` draws a host texture.
+- A gallery demo on glfw and OpenGL in `demo/gallery`, and generated API docs in `doc/blit`.
+
+### Removed
+- Per-widget style sheets, theme reflection and TOML themes, along with the mach-toml dependency.
+- Rich text, the headless driver, the HUD and inspector, table freeze and reorder, wrapping flows and the chart extras.
+
 ## [0.14.1] - 2026-12-03
 
 ### Changed

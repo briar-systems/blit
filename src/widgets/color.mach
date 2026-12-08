@@ -1,0 +1,396 @@
+# color helpers and widgets: hsv, hex text, a clickable swatch and an inline picker
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.option.opt;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.field;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# a color as hue, saturation and value
+# ---
+# h: hue, 0 to 1 around the wheel from red
+# s: saturation, 0 to 1
+# v: value, 0 to 1
+pub rec Hsv {
+    h: f32;
+    s: f32;
+    v: f32;
+}
+
+# the hsv of a color, alpha dropped
+# ---
+# c:   the color
+# ret: its hue, saturation and value, hue 0 for grays
+pub fun to_hsv(c: color.Color) Hsv {
+    val hi: f32 = geom.max(c.r, geom.max(c.g, c.b));
+    val lo: f32 = geom.min(c.r, geom.min(c.g, c.b));
+    val d:  f32 = hi - lo;
+
+    var h: f32 = 0.0;
+    if (d > 0.0) {
+        if (hi == c.r) { h = (c.g - c.b) / d; }
+        or (hi == c.g) { h = 2.0 + (c.b - c.r) / d; }
+        or             { h = 4.0 + (c.r - c.g) / d; }
+        h = h / 6.0;
+        if (h < 0.0) { h = h + 1.0; }
+    }
+
+    var s: f32 = 0.0;
+    if (hi > 0.0) { s = d / hi; }
+
+    ret Hsv{h: h, s: s, v: hi};
+}
+
+# the color of an hsv with alpha a
+# ---
+# x:   the hue, saturation and value
+# a:   the alpha
+# ret: the color
+pub fun from_hsv(x: Hsv, a: f32) color.Color {
+    val h: f32 = (x.h - geom.floor(x.h)) * 6.0;
+    val i: f32 = geom.floor(h);
+    val f: f32 = h - i;
+    val p: f32 = x.v * (1.0 - x.s);
+    val q: f32 = x.v * (1.0 - x.s * f);
+    val t: f32 = x.v * (1.0 - x.s * (1.0 - f));
+
+    # one case per sixth of the wheel
+    if (i < 1.0) { ret color.rgba(x.v, t, p, a); }
+    if (i < 2.0) { ret color.rgba(q, x.v, p, a); }
+    if (i < 3.0) { ret color.rgba(p, x.v, t, a); }
+    if (i < 4.0) { ret color.rgba(p, q, x.v, a); }
+    if (i < 5.0) { ret color.rgba(t, p, x.v, a); }
+
+    ret color.rgba(x.v, p, q, a);
+}
+
+# hex digits by value
+val DIGITS: [16]u8 = "0123456789ABCDEF";
+
+# a channel as a rounded byte
+# ---
+# v:   the channel, clamped to 0 to 1
+# ret: 0 to 255
+fun byte(v: f32) u32 {
+    ret (geom.clamp(v, 0.0, 1.0) * 255.0 + 0.5)::u32;
+}
+
+# c as #RRGGBB, or #RRGGBBAA when alpha is true, written into out
+# ---
+# c:     the color
+# alpha: include the alpha byte
+# out:   the buffer written, NUL terminated
+# ret:   the text, pointing into out
+pub fun hex_text(c: color.Color, alpha: bool, out: *[16]u8) str {
+    var v: u32   = (byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b);
+    var n: usize = 6;
+    if (alpha) {
+        v = (v << 8) | byte(c.a);
+        n = 8;
+    }
+
+    # digits from the right
+    out[0][0] = '#';
+    var i: usize = 0;
+    for (i < n) {
+        out[0][n - i] = DIGITS[(v & 0xF)::usize];
+        v             = v >> 4;
+        i             = i + 1;
+    }
+    out[0][n + 1] = 0;
+
+    ret ?out[0][0];
+}
+
+# the value of a hex digit
+# ---
+# ch:  the character
+# ret: 0 to 15, or -1 when ch is no hex digit
+fun nibble(ch: u8) i32 {
+    if (ch >= '0' && ch <= '9') { ret (ch - '0')::i32; }
+    if (ch >= 'a' && ch <= 'f') { ret (ch - 'a')::i32 + 10; }
+    if (ch >= 'A' && ch <= 'F') { ret (ch - 'A')::i32 + 10; }
+
+    ret -1;
+}
+
+# the color of n bytes of RRGGBB or RRGGBBAA text, with or without a leading #
+# ---
+# s:   the text
+# n:   its length in bytes
+# ret: the color, opaque for RRGGBB, or none when the text is not hex
+pub fun parse_hex(s: str, n: usize) opt[color.Color] {
+    var i: usize = 0;
+    if (n > 0 && s[0] == '#') { i = 1; }
+    val m: usize = n - i;
+    if (m != 6 && m != 8) { ret opt[color.Color].none{}; }
+
+    var v: u32 = 0;
+    for (i < n) {
+        val d: i32 = nibble(s[i]);
+        if (d < 0) { ret opt[color.Color].none{}; }
+        v = (v << 4) | d::u32;
+        i = i + 1;
+    }
+    if (m == 6) { v = (v << 8) | 0xFF; }
+
+    ret opt[color.Color].some{color.hex(v)};
+}
+
+# a small chip of color c, a checker showing through its transparency
+# ---
+# u:   the ui to draw into
+# key: the swatch's id
+# c:   the color shown
+# ret: the swatch's response this frame
+pub fun swatch(u: *ui.Ui, key: str, c: color.Color) ui.Response {
+    val r:  geom.Rect   = layout.next(u, layout.px(u.theme.unit), layout.px(u.theme.unit));
+    val rs: ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, key: true});
+    if (rs.hovered) { ui.set_cursor(u, io.Cursor.hand{}); }
+
+    paint.control(u, r, rs);
+
+    # two by two checker under translucent colors
+    val b: geom.Rect = paint.mark(u, r);
+    if (c.a < 1.0) {
+        val hw: f32 = b.w * 0.5;
+        draw.rect(?u.dl, b, u.theme.raised);
+        draw.rect(?u.dl, geom.Rect{x: b.x, y: b.y, w: hw, h: hw}, u.theme.muted);
+        draw.rect(?u.dl, geom.Rect{x: b.x + hw, y: b.y + hw, w: hw, h: hw}, u.theme.muted);
+    }
+    draw.round(?u.dl, b, paint.corner(u, b), c);
+
+    ret rs;
+}
+
+# what a picker keeps between frames
+# ---
+# hsv:  its hsv, so hue survives grays
+# last: the color it last returned
+# seen: it has been seeded
+# hex:  its hex text
+rec Pick {
+    hsv:  Hsv;
+    last: color.Color;
+    seen: bool;
+    hex:  [16]u8;
+}
+
+# a strip cursor across r at y: a light bar edged dark, on whole pixels
+# ---
+# u: the ui to draw into
+# r: the strip
+# y: where the cursor sits, clamped to r
+fun notch(u: *ui.Ui, r: geom.Rect, y: f32) {
+    val t: f32 = geom.round(geom.clamp(y, r.y, r.y + r.h) - 1.0);
+
+    draw.rect(?u.dl, geom.Rect{x: r.x - 1.0, y: t - 1.0, w: r.w + 2.0, h: 4.0}, color.rgb(0.0, 0.0, 0.0));
+    draw.rect(?u.dl, geom.Rect{x: r.x, y: t, w: r.w, h: 2.0}, color.rgb(1.0, 1.0, 1.0));
+}
+
+# a checker behind r, for colors with transparency
+# ---
+# u: the ui to draw into
+# r: the rect to fill, two squares across
+fun checker(u: *ui.Ui, r: geom.Rect) {
+    val s: f32 = geom.max(geom.floor(r.w * 0.5), 1.0);
+    draw.rect(?u.dl, r, u.theme.raised);
+
+    var y:   f32  = r.y;
+    var odd: bool = false;
+    for (y < r.y + r.h) {
+        val h: f32 = geom.min(s, r.y + r.h - y);
+        var x: f32 = r.x;
+        if (odd) { x = r.x + s; }
+        for (x < r.x + r.w) {
+            draw.rect(?u.dl, geom.Rect{x: x, y: y, w: geom.min(s, r.x + r.w - x), h: h}, u.theme.muted);
+            x = x + s * 2.0;
+        }
+
+        odd = !odd;
+        y   = y + s;
+    }
+}
+
+# an inline picker: a saturation and value square, a hue strip, an alpha strip when alpha holds, and the hex text labelled key
+# ---
+# u:     the ui to draw into
+# key:   the picker's id and the hex field's label
+# c:     the color picked
+# alpha: show an alpha strip and alpha in the hex text
+# ret:   the picker's response, held while a strip drags and changed when c moved
+pub fun picker(u: *ui.Ui, key: str, c: *color.Color, alpha: bool) ui.Response {
+    val id: u64   = ui.id(u, key);
+    val k:  *Pick = ui.get[Pick](u, id);
+
+    # reseed from c when it moved outside, keeping hue through grays
+    if (!k.seen || !color.same(k.last, @c)) {
+        val was: f32 = k.hsv.h;
+        k.hsv = to_hsv(@c);
+        if (k.seen && k.hsv.s == 0.0) { k.hsv.h = was; }
+        k.seen = true;
+    }
+
+    val us:     f32       = u.theme.unit;
+    val gap:    f32       = u.theme.gap;
+    val row:    geom.Rect = layout.next(u, layout.fill(), layout.px(us * 8.0));
+    val box:    geom.Rect = paint.labelled(u, row, nil);
+    var strips: f32       = us + gap;
+    if (alpha) { strips = strips + us + gap; }
+    val sv:  geom.Rect = geom.Rect{x: box.x, y: box.y, w: geom.max(box.w - strips, us), h: box.h};
+    val hue: geom.Rect = geom.Rect{x: sv.x + sv.w + gap, y: box.y, w: us, h: box.h};
+    val al:  geom.Rect = geom.Rect{x: hue.x + us + gap, y: box.y, w: us, h: box.h};
+
+    ui.push_scope(u, id);
+
+    # drags
+    var rs: ui.Response = ui.interact(u, ui.id(u, "sv"), sv, ui.Sense{click: true, drag: true});
+    if (rs.held) {
+        k.hsv.s = geom.clamp((u.mouse.x - sv.x) / sv.w, 0.0, 1.0);
+        k.hsv.v = 1.0 - geom.clamp((u.mouse.y - sv.y) / sv.h, 0.0, 1.0);
+    }
+    val hs: ui.Response = ui.interact(u, ui.id(u, "hue"), hue, ui.Sense{click: true, drag: true});
+    if (hs.held) { k.hsv.h = geom.clamp((u.mouse.y - hue.y) / hue.h, 0.0, 0.9999); }
+    var a: f32 = c.a;
+    if (alpha) {
+        val as: ui.Response = ui.interact(u, ui.id(u, "alpha"), al, ui.Sense{click: true, drag: true});
+        if (as.held) { a = 1.0 - geom.clamp((u.mouse.y - al.y) / al.h, 0.0, 1.0); }
+        rs.held = rs.held || as.held;
+    }
+    rs.held = rs.held || hs.held;
+
+    # square: white to the pure hue across, clear to black down
+    val pure:  color.Color = from_hsv(Hsv{h: k.hsv.h, s: 1.0, v: 1.0}, 1.0);
+    val none:  geom.Radii  = geom.radii(0.0);
+    val black: color.Color = color.rgb(0.0, 0.0, 0.0);
+    val white: color.Color = color.rgb(1.0, 1.0, 1.0);
+    val tl:    geom.Vec2   = geom.Vec2{x: sv.x, y: sv.y};
+    val tr:    geom.Vec2   = geom.Vec2{x: sv.x + sv.w, y: sv.y};
+    val bl:    geom.Vec2   = geom.Vec2{x: sv.x, y: sv.y + sv.h};
+    draw.gradient(?u.dl, sv, none, tl, white, tr, pure);
+    draw.gradient(?u.dl, sv, none, tl, color.rgba(0.0, 0.0, 0.0, 0.0), bl, black);
+    val at: geom.Vec2 = geom.Vec2{x: geom.round(sv.x + k.hsv.s * sv.w), y: geom.round(sv.y + (1.0 - k.hsv.v) * sv.h)};
+    draw.ring(?u.dl, at, 5.0, 1.0, black);
+    draw.ring(?u.dl, at, 4.0, 1.0, white);
+
+    # hue strip in six gradients
+    var i: usize = 0;
+    for (i < 6) {
+        val y0:  f32         = geom.round(hue.y + hue.h * i::f32 / 6.0);
+        val y1:  f32         = geom.round(hue.y + hue.h * (i + 1)::f32 / 6.0);
+        val c0:  color.Color = from_hsv(Hsv{h: i::f32 / 6.0, s: 1.0, v: 1.0}, 1.0);
+        val c1:  color.Color = from_hsv(Hsv{h: (i + 1)::f32 / 6.0, s: 1.0, v: 1.0}, 1.0);
+        val seg: geom.Rect   = geom.Rect{x: hue.x, y: y0, w: hue.w, h: y1 - y0};
+        draw.gradient(?u.dl, seg, none, geom.Vec2{x: hue.x, y: y0}, c0, geom.Vec2{x: hue.x, y: y1}, c1);
+        i = i + 1;
+    }
+    notch(u, hue, hue.y + k.hsv.h * hue.h);
+
+    # alpha strip, opaque at the top
+    val now: color.Color = from_hsv(k.hsv, a);
+    if (alpha) {
+        checker(u, al);
+        val top: geom.Vec2 = geom.Vec2{x: al.x, y: al.y};
+        val bot: geom.Vec2 = geom.Vec2{x: al.x, y: al.y + al.h};
+        draw.gradient(?u.dl, al, none, top, color.with_alpha(now, 1.0), bot, color.with_alpha(now, 0.0));
+        notch(u, al, al.y + (1.0 - a) * al.h);
+    }
+
+    # hex field, rewritten from the color unless being typed in
+    var b:    field.Buffer = field.buffer(?k.hex[0], 16);
+    val fs:   ui.Response  = field.field(u, key, ?b, "");
+    var next: color.Color  = now;
+    if (fs.changed) {
+        val p: opt[color.Color] = parse_hex(?k.hex[0], b.len);
+        if (sel p.some) {
+            next  = p.some;
+            k.hsv = to_hsv(next);
+        }
+    }
+    if (!fs.focused) { val shown: str = hex_text(next, alpha, ?k.hex); }
+
+    ui.pop_id(u);
+
+    if (!color.same(next, @c)) {
+        @c         = next;
+        rs.changed = true;
+    }
+    k.last = @c;
+
+    ret rs;
+}
+
+test hsv__round_trips_and_hex_parses {
+    val c:    color.Color = color.rgba(0.2, 0.6, 0.4, 1.0);
+    val back: color.Color = from_hsv(to_hsv(c), 1.0);
+    if (geom.abs(back.r - c.r) > 0.001 || geom.abs(back.g - c.g) > 0.001 || geom.abs(back.b - c.b) > 0.001) { ret 1; }
+    if (to_hsv(color.rgb(1.0, 0.0, 0.0)).h != 0.0 || to_hsv(color.rgb(0.0, 0.0, 1.0)).h < 0.66)             { ret 2; }
+
+    var buf: [16]u8;
+    hex_text(color.rgba(1.0, 0.5, 0.0, 1.0), false, ?buf);
+    if (buf[0] != '#' || buf[1] != 'F' || buf[3] != '8' || buf[6] != '0' || buf[7] != 0) { ret 3; }
+
+    val p: opt[color.Color] = parse_hex("#ff800080", 9);
+    if (sel p.none)                                   { ret 4; }
+    if (p.some.r != 1.0 || p.some.a != 128.0 / 255.0) { ret 5; }
+
+    val bad: opt[color.Color] = parse_hex("12345", 5);
+    if (sel bad.some) { ret 6; }
+}
+
+test swatch__clicks {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    probe.begin(?u, 0.0, probe.at(5.0, 5.0));
+    swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    ui.end(?u);
+
+    probe.begin(?u, 0.1, probe.press(5.0, 5.0));
+    swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    ui.end(?u);
+
+    probe.begin(?u, 0.2, probe.release(5.0, 5.0));
+    val r2: ui.Response = swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    ui.end(?u);
+    if (!r2.clicked) { ret 2; }
+}
+
+test picker__drags_value_and_types_hex {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var c: color.Color = color.rgb(1.0, 0.0, 0.0);
+    probe.begin(?u, 0.0, probe.at(1.0, 1.0));
+    picker(?u, "c", ?c, true);
+    ui.end(?u);
+
+    # press the square's bottom left, black
+    probe.begin(?u, 0.1, probe.press(1.0, 223.0));
+    val r1: ui.Response = picker(?u, "c", ?c, true);
+    ui.end(?u);
+    if (!r1.changed || c.r > 0.01 || c.g > 0.01 || c.b > 0.01) { ret 2; }
+
+    probe.begin(?u, 0.2, probe.release(1.0, 223.0));
+    picker(?u, "c", ?c, true);
+    ui.end(?u);
+
+    var buf: [16]u8;
+    hex_text(c, true, ?buf);
+    if (buf[1] != '0' || buf[7] != 'F' || buf[8] != 'F') { ret 3; }
+}

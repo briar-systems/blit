@@ -1,0 +1,69 @@
+# a padded surface holding a column of widgets
+#
+# a panel takes the next rect of the flow, or the rect pinned with
+# layout.put, and fits its height to its content when that rect has none.
+# the height it fits to is last frame's, so content that grows settles in one
+# frame.
+
+use std.types.bool.bool;
+use std.types.string.str;
+
+use blit.core.geom;
+use blit.core.layout;
+use blit.core.ui;
+use blit.widgets.paint;
+
+# an open panel, handed back to end_panel
+# ---
+# id:   the panel's id
+# rect: the panel's outer rect
+# fit:  its height follows its content
+pub rec Panel {
+    id:   u64;
+    rect: geom.Rect;
+    fit:  bool;
+}
+
+# what a panel keeps between frames
+# ---
+# h: the content height last frame, padding included
+rec Kept {
+    h: f32;
+}
+
+# open a panel and a padded column inside it, closed with end_panel
+# ---
+# u:   the ui to draw into
+# key: the panel's id
+# ret: the open panel
+pub fun begin_panel(u: *ui.Ui, key: str) Panel {
+    val id:  u64       = ui.id(u, key);
+    val k:   *Kept     = ui.get[Kept](u, id);
+    val f:   *ui.Frame = ?u.frames.data[u.frames.len - 1];
+    val fit: bool      = !f.pinned || f.put.h <= 0.0;
+    var r:   geom.Rect = layout.next(u, layout.fill(), layout.px(k.h));
+    if (fit) { r.h = k.h; }
+
+    paint.surface(u, r);
+    ui.interact(u, id, r, ui.Sense{});
+
+    # unbounded while fitting, so content measures its own height
+    var inner: geom.Rect = geom.inset(r, u.theme.pad);
+    if (fit) { inner.h = 100000.0; }
+    layout.push(u, inner, ui.Axis.column{}, u.theme.gap);
+    ui.push_scope(u, id);
+
+    ret Panel{id: id, rect: r, fit: fit};
+}
+
+# close a panel, keeping its content height for next frame
+# ---
+# u: the ui the panel is in
+# p: the panel begin_panel opened
+pub fun end_panel(u: *ui.Ui, p: Panel) {
+    ui.pop_id(u);
+
+    val used: geom.Vec2 = layout.pop(u).used;
+    val k:    *Kept     = ui.get[Kept](u, p.id);
+    k.h = used.y + u.theme.pad * 2.0;
+}
