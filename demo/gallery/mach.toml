@@ -42,4 +42,4 @@ version = "^0.12.1"
 
 [dep.gl]
 git = "https://github.com/briar-systems/mach-gl"
-ref = "branch/dev"
+version = "^0.8.1"
