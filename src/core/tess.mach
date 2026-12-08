@@ -190,6 +190,113 @@ pub fun quad_tris(m: *Mesh, a: u32, b: u32, c: u32, d: u32) {
     tri(m, a, c, d);
 }
 
+# a write position in reserved room, for a run of vertices and indices that
+# keeps its place in registers and writes the mesh's lengths once, at commit
+# ---
+# v:  where the next vertex goes
+# i:  where the next index goes
+# n:  the index of the next vertex
+# ni: the number of indices once the next is written
+pub rec Cursor {
+    v:  *u32x4;
+    i:  *u32;
+    n:  u32;
+    ni: usize;
+}
+
+# a cursor at the end of a mesh with room reserved
+# ---
+# m:   mesh with room reserved
+# ret: the cursor
+#[inline("always")]
+pub fun cursor(m: *Mesh) Cursor {
+    ret Cursor{v: (?m.verts.data[m.verts.len])::ptr, i: ?m.idx.data[m.idx.len], n: m.verts.len::u32, ni: m.idx.len};
+}
+
+# write a vertex at a cursor as one aligned 128-bit store
+# ---
+# c:   the cursor
+# x:   x in device pixels
+# y:   y in device pixels
+# uv:  the packed texture coordinate
+# col: the packed premultiplied color
+# ret: the vertex's index
+#[inline("always")]
+pub fun emit(c: *Cursor, x: f32, y: f32, uv: Uv, col: color.Rgba8) u32 {
+    @c.v = u32x4{x:~u32, y:~u32, uv, col};
+    c.v  = ?c.v[1];
+
+    val k: u32 = c.n;
+    c.n = k + 1;
+
+    ret k;
+}
+
+# write a triangle at a cursor
+# ---
+# c: the cursor
+# a: first vertex index
+# b: second vertex index
+# d: third vertex index
+#[inline("always")]
+pub fun emit_tri(c: *Cursor, a: u32, b: u32, d: u32) {
+    c.i[0] = a;
+    c.i[1] = b;
+    c.i[2] = d;
+    c.i    = ?c.i[3];
+    c.ni   = c.ni + 3;
+}
+
+# write a quad as two triangles at a cursor
+# ---
+# c: the cursor
+# a: first corner index
+# b: second corner index
+# d: third corner index
+# e: fourth corner index
+#[inline("always")]
+pub fun emit_quad(c: *Cursor, a: u32, b: u32, d: u32, e: u32) {
+    c.i[0] = a;
+    c.i[1] = b;
+    c.i[2] = d;
+    c.i[3] = a;
+    c.i[4] = d;
+    c.i[5] = e;
+    c.i    = ?c.i[6];
+    c.ni   = c.ni + 6;
+}
+
+# write an axis-aligned quad of one color between two packed corner uvs at a cursor
+# ---
+# c:   the cursor
+# x0:  left x
+# y0:  top y
+# x1:  right x
+# y1:  bottom y
+# tl:  the top-left uv
+# br:  the bottom-right uv
+# col: packed premultiplied color
+#[inline("always")]
+pub fun emit_rect(c: *Cursor, x0: f32, y0: f32, x1: f32, y1: f32, tl: Uv, br: Uv, col: color.Rgba8) {
+    val tr: Uv  = (br & 0xFFFF) | (tl & 0xFFFF0000);
+    val bl: Uv  = (tl & 0xFFFF) | (br & 0xFFFF0000);
+    val k:  u32 = emit(c, x0, y0, tl, col);
+    emit(c, x1, y0, tr, col);
+    emit(c, x1, y1, br, col);
+    emit(c, x0, y1, bl, col);
+    emit_quad(c, k, k + 1, k + 2, k + 3);
+}
+
+# write a cursor's position back into its mesh
+# ---
+# m: the mesh the cursor was made from
+# c: the cursor
+#[inline("always")]
+pub fun commit(m: *Mesh, c: *Cursor) {
+    m.verts.len = c.n::usize;
+    m.idx.len   = c.ni;
+}
+
 # a coordinate from 0 to 1 as unorm16, rounded and held to the range
 #[inline("always")]
 fun unorm16(t: f32) u32 {

@@ -1,11 +1,13 @@
-# the draw list: shapes, glyphs and images as indexed triangles in commands
+# the draw list: shapes, glyphs and images recorded as primitives in spans
 #
-# every call takes logical pixels and emits device pixels, scaled by the
-# list's scale. a command is a range of indices sharing a texture, a clip rect
-# and a layer key. finish orders commands by layer, so a floating surface
-# paints above what was drawn before it whatever the call order. vertex colors
-# are premultiplied, and solid shapes sample the white block of an atlas page
-# so they batch with text.
+# every call takes logical pixels, culls against the clip, scales to device
+# pixels, fades by the list's opacity and records one primitive (see
+# blit.core.prim) whose colors are premultiplied. variable data goes to side
+# buffers the list owns: points, quads and the contours of flattened paths.
+# primitives sharing a layer key and a clip form a span. finish orders spans by
+# layer, keeping call order within one, so a floating surface paints above what
+# was drawn before it whatever the call order. blit.core.expand turns a
+# finished list into triangles, and a host may draw the primitives itself.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -14,68 +16,49 @@ use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
 
-use blit.core.atlas;
 use blit.core.color;
 use blit.core.geom;
 use blit.core.path;
+use blit.core.prim;
 use blit.core.tess;
 use allo: std.allocator;
 use std.allocator.page;
 use std.collections.sort;
 use vec: std.collections.vector;
-use std.math.float.sqrt_f32;
 
-# what a command samples: an atlas page the host uploads, or a host texture
+# a frame's primitives, the side buffers they read and the spans they form
 # ---
-# atlas: an atlas page index
-# image: a host texture handle
-pub tag Tex: u8 {
-    atlas: u32;
-    image: u64;
-}
-
-# a run of triangles sharing one texture, clip and layer
-# ---
-# tex:   what the run samples
-# clip:  the clip rect, in device pixels once closed
-# start: the first index of the run
-# count: the number of indices in the run
-# layer: the layer key finish orders by
-pub rec Cmd {
-    tex:   Tex;
-    clip:  geom.Rect;
-    start: u32;
-    count: u32;
-    layer: u64;
-}
-
-# a frame's triangles and the commands that draw them
-# ---
-# mesh:   the vertices and indices of the frame
-# cmds:   the closed commands of the frame
-# spare:  scratch for the stable sort in finish
-# clips:  the saved clips push_clip restores
-# sc:     the tessellator's contour scratch
-# cur:    the open command
-# page:   the atlas page solid shapes sample
-# start:  the first index of the open command
-# scale:  device pixels per logical pixel
-# alpha:  the opacity every call is multiplied by
-# screen: the logical screen of the frame
-# oom:    set once an allocation failed this frame
+# prims:    the primitives, in call order
+# points:   the points of polylines, traces, areas, polygons and paths
+# quads:    the quads of glyph runs and texels
+# contours: the contours of flattened paths, ranges of points
+# spans:    the closed spans, in layer order once finished
+# spare:    scratch for the stable sort in finish
+# clips:    the saved clips push_clip restores
+# sc:       the scratch paths are flattened in
+# clip:     the clip later calls cull against, in logical pixels
+# key:      the layer key later spans carry
+# first:    the first primitive of the open span
+# scale:    device pixels per logical pixel
+# alpha:    the opacity every call is multiplied by
+# screen:   the logical screen of the frame
+# oom:      set once an allocation failed this frame
 pub rec List {
-    mesh:   tess.Mesh;
-    cmds:   vec.Vector[Cmd];
-    spare:  vec.Vector[Cmd];
-    clips:  vec.Vector[geom.Rect];
-    sc:     tess.Scratch;
-    cur:    Cmd;
-    page:   u32;
-    start:  usize;
-    scale:  f32;
-    alpha:  f32;
-    screen: geom.Rect;
-    oom:    bool;
+    prims:    vec.Vector[prim.Prim];
+    points:   vec.Vector[geom.Vec2];
+    quads:    vec.Vector[prim.Quad];
+    contours: vec.Vector[prim.Contour];
+    spans:    vec.Vector[prim.Span];
+    spare:    vec.Vector[prim.Span];
+    clips:    vec.Vector[geom.Rect];
+    sc:       tess.Scratch;
+    clip:     geom.Rect;
+    key:      u64;
+    first:    usize;
+    scale:    f32;
+    alpha:    f32;
+    screen:   geom.Rect;
+    oom:      bool;
 }
 
 # set up an empty list
@@ -84,14 +67,23 @@ pub rec List {
 # a:   the allocator its buffers grow from
 # ret: an error when the first buffers cannot be reserved
 pub fun init(l: *List, a: *allo.Allocator) err[allo.Error] {
-    l.cmds  = vec.init[Cmd](a);
-    l.spare = vec.init[Cmd](a);
-    l.clips = vec.init[geom.Rect](a);
-    l.sc    = tess.init(a);
-    l.scale = 1.0;
-    l.alpha = 1.0;
+    l.prims    = vec.init[prim.Prim](a);
+    l.points   = vec.init[geom.Vec2](a);
+    l.quads    = vec.init[prim.Quad](a);
+    l.contours = vec.init[prim.Contour](a);
+    l.spans    = vec.init[prim.Span](a);
+    l.spare    = vec.init[prim.Span](a);
+    l.clips    = vec.init[geom.Rect](a);
+    l.sc       = tess.init(a);
+    l.scale    = 1.0;
+    l.alpha    = 1.0;
 
-    ret tess.mesh_init(?l.mesh, a);
+    val rp: res[usize, allo.Error] = vec.reserve[prim.Prim](?l.prims, 256);
+    if (sel rp.err) { ret err[allo.Error].err{rp.err}; }
+    val rq: res[usize, allo.Error] = vec.reserve[prim.Quad](?l.quads, 1024);
+    if (sel rq.err) { ret err[allo.Error].err{rq.err}; }
+
+    ret err[allo.Error].ok{};
 }
 
 # release a list's buffers, carrying on past a refusal
@@ -100,9 +92,12 @@ pub fun init(l: *List, a: *allo.Allocator) err[allo.Error] {
 # ret: the first error a release gave
 pub fun free(l: *List) err[allo.Error] {
     var first: err[allo.Error] = err[allo.Error].ok{};
-    keep(?first, tess.mesh_free(?l.mesh));
-    keep(?first, vec.dnit[Cmd](?l.cmds));
-    keep(?first, vec.dnit[Cmd](?l.spare));
+    keep(?first, vec.dnit[prim.Prim](?l.prims));
+    keep(?first, vec.dnit[geom.Vec2](?l.points));
+    keep(?first, vec.dnit[prim.Quad](?l.quads));
+    keep(?first, vec.dnit[prim.Contour](?l.contours));
+    keep(?first, vec.dnit[prim.Span](?l.spans));
+    keep(?first, vec.dnit[prim.Span](?l.spare));
     keep(?first, vec.dnit[geom.Rect](?l.clips));
     keep(?first, tess.free(?l.sc));
 
@@ -123,172 +118,164 @@ fun keep(first: *err[allo.Error], e: err[allo.Error]) {
 # screen: the logical screen, the first clip
 # scale:  device pixels per logical pixel
 pub fun begin(l: *List, screen: geom.Rect, scale: f32) {
-    tess.mesh_reset(?l.mesh);
-    vec.clear[Cmd](?l.cmds);
+    vec.clear[prim.Prim](?l.prims);
+    vec.clear[geom.Vec2](?l.points);
+    vec.clear[prim.Quad](?l.quads);
+    vec.clear[prim.Contour](?l.contours);
+    vec.clear[prim.Span](?l.spans);
     vec.clear[geom.Rect](?l.clips);
 
     l.screen = screen;
     l.scale  = scale;
     l.alpha  = 1.0;
-    l.start  = 0;
-    l.page   = 0;
+    l.clip   = screen;
+    l.key    = 0;
+    l.first  = 0;
     l.oom    = false;
-    l.cur    = Cmd{tex: Tex.atlas{0}, clip: screen, start: 0, count: 0, layer: 0};
 }
 
-# order two commands by layer key
+# order two spans by layer key
 # ---
-# a:   one command
+# a:   one span
 # b:   the other
 # ret: -1, 0 or 1 as a's layer is below, at or above b's
-fun by_layer(a: *Cmd, b: *Cmd) i64 {
+fun by_layer(a: *prim.Span, b: *prim.Span) i64 {
     if (a.layer < b.layer) { ret -1; }
     if (a.layer > b.layer) { ret 1; }
 
     ret 0;
 }
 
-# close the last command and order every command by layer, keeping call order
-# within one
+# close the last span and order every span by layer, keeping call order within
+# one
 # ---
 # l: the list
 pub fun finish(l: *List) {
     close(l);
 
-    val n: usize = l.cmds.len;
+    val n: usize = l.spans.len;
     if (n < 2) { ret; }
 
-    val r: res[usize, allo.Error] = vec.ensure[Cmd](?l.spare, n);
+    val r: res[usize, allo.Error] = vec.ensure[prim.Span](?l.spare, n);
     if (sel r.err) {
         l.oom = true;
         ret;
     }
 
-    sort.sort_stable_by[Cmd](l.cmds.data, n, l.spare.data, by_layer);
+    sort.sort_stable_by[prim.Span](l.spans.data, n, l.spare.data, by_layer);
 }
 
-# the vertices of the frame, for upload
+# the spans of the frame, in draw order once finished
 # ---
 # l:   the list
-# ret: the first vertex
-pub fun verts(l: *List) *tess.Vert {
-    ret l.mesh.verts.data;
+# ret: the first span
+pub fun spans(l: *List) *prim.Span {
+    ret l.spans.data;
 }
 
-# the number of vertices in the frame
+# the number of spans in the frame
 # ---
 # l:   the list
-# ret: the vertex count
-pub fun vert_count(l: *List) usize {
-    ret l.mesh.verts.len;
+# ret: the span count
+pub fun span_count(l: *List) usize {
+    ret l.spans.len;
 }
 
-# the triangle indices of the frame, for upload
+# the primitives of the frame in call order, which spans index
 # ---
 # l:   the list
-# ret: the first index
-pub fun indices(l: *List) *u32 {
-    ret l.mesh.idx.data;
+# ret: the first primitive
+pub fun prims(l: *List) *prim.Prim {
+    ret l.prims.data;
 }
 
-# the number of indices in the frame
+# the number of primitives in the frame
 # ---
 # l:   the list
-# ret: the index count
-pub fun index_count(l: *List) usize {
-    ret l.mesh.idx.len;
+# ret: the primitive count
+pub fun prim_count(l: *List) usize {
+    ret l.prims.len;
 }
 
-# the commands of the frame, in draw order once finished
+# the points that point and path primitives index, in device pixels
 # ---
 # l:   the list
-# ret: the first command
-pub fun cmds(l: *List) *Cmd {
-    ret l.cmds.data;
+# ret: the first point
+pub fun points(l: *List) *geom.Vec2 {
+    ret l.points.data;
 }
 
-# the number of commands in the frame
+# the number of points in the frame
 # ---
 # l:   the list
-# ret: the command count
-pub fun cmd_count(l: *List) usize {
-    ret l.cmds.len;
+# ret: the point count
+pub fun point_count(l: *List) usize {
+    ret l.points.len;
 }
 
-# whether two textures are the same one
+# the quads that quads primitives index, in device pixels
 # ---
-# a:   one texture
-# b:   the other
-# ret: true when both are the same page or the same image
-#[inline("always")]
-fun same_tex(a: Tex, b: Tex) bool {
-    if (sel a.atlas) {
-        if (sel b.atlas) { ret a.atlas == b.atlas; }
-        ret false;
-    }
-
-    if (sel b.image) { ret a.image == b.image; }
-
-    ret false;
+# l:   the list
+# ret: the first quad
+pub fun quads(l: *List) *prim.Quad {
+    ret l.quads.data;
 }
 
-# push the open command if it holds any indices and start the next one after it
+# the number of quads in the frame
+# ---
+# l:   the list
+# ret: the quad count
+pub fun quad_count(l: *List) usize {
+    ret l.quads.len;
+}
+
+# the contours that path primitives index
+# ---
+# l:   the list
+# ret: the first contour
+pub fun contours(l: *List) *prim.Contour {
+    ret l.contours.data;
+}
+
+# the number of contours in the frame
+# ---
+# l:   the list
+# ret: the contour count
+pub fun contour_count(l: *List) usize {
+    ret l.contours.len;
+}
+
+# push the open span if it holds any primitives and start the next one after it
 # ---
 # l: the list
 fun close(l: *List) {
-    val n: usize = l.mesh.idx.len;
-    if (n == l.start) { ret; }
+    val n: usize = l.prims.len;
+    if (n == l.first) { ret; }
 
-    var c: Cmd = l.cur;
-    c.start = l.start::u32;
-    c.count = (n - l.start)::u32;
-    c.clip  = device(l, c.clip);
-
-    val r: res[usize, allo.Error] = vec.push[Cmd](?l.cmds, c);
+    val s: prim.Span              = prim.Span{layer: l.key, clip: device(l, l.clip), first: l.first::u32, count: (n - l.first)::u32};
+    val r: res[usize, allo.Error] = vec.push[prim.Span](?l.spans, s);
     if (sel r.err) { l.oom = true; }
 
-    l.start = n;
+    l.first = n;
 }
 
-# switch the open command to a texture, closing it when that changes
-# ---
-# l: the list
-# t: the texture later calls sample
-#[inline("always")]
-fun want(l: *List, t: Tex) {
-    if (same_tex(l.cur.tex, t)) { ret; }
-
-    close(l);
-    l.cur.tex = t;
-}
-
-# make sure the open command samples an atlas page for a solid shape
-# ---
-# l: the list
-#[inline("always")]
-fun solid_tex(l: *List) {
-    if (sel l.cur.tex.atlas) { ret; }
-
-    want(l, Tex.atlas{l.page});
-}
-
-# the layer key commands drawn from here on carry
+# the layer key spans drawn from here on carry
 # ---
 # l:   the list
 # key: the layer key
 pub fun set_layer(l: *List, key: u64) {
-    if (l.cur.layer == key) { ret; }
+    if (l.key == key) { ret; }
 
     close(l);
-    l.cur.layer = key;
+    l.key = key;
 }
 
-# the layer key commands drawn now carry
+# the layer key spans drawn now carry
 # ---
 # l:   the list
 # ret: the layer key
 pub fun layer(l: *List) u64 {
-    ret l.cur.layer;
+    ret l.key;
 }
 
 # set the opacity every later call is multiplied by
@@ -308,7 +295,7 @@ pub fun set_alpha(l: *List, a: f32) f32 {
 # l:   the list
 # ret: the clip rect
 pub fun clip(l: *List) geom.Rect {
-    ret l.cur.clip;
+    ret l.clip;
 }
 
 # clip later calls to r within the current clip
@@ -316,10 +303,10 @@ pub fun clip(l: *List) geom.Rect {
 # l: the list
 # r: the clip rect, in logical pixels
 pub fun push_clip(l: *List, r: geom.Rect) {
-    val e: res[usize, allo.Error] = vec.push[geom.Rect](?l.clips, l.cur.clip);
+    val e: res[usize, allo.Error] = vec.push[geom.Rect](?l.clips, l.clip);
     if (sel e.err) { l.oom = true; }
 
-    set_clip(l, geom.intersect(l.cur.clip, r));
+    set_clip(l, geom.intersect(l.clip, r));
 }
 
 # restore the clip the last push_clip saved
@@ -337,11 +324,11 @@ pub fun pop_clip(l: *List) {
 # l: the list
 # r: the clip rect, in logical pixels
 pub fun set_clip(l: *List, r: geom.Rect) {
-    val c: geom.Rect = l.cur.clip;
+    val c: geom.Rect = l.clip;
     if (c.x == r.x && c.y == r.y && c.w == r.w && c.h == r.h) { ret; }
 
     close(l);
-    l.cur.clip = r;
+    l.clip = r;
 }
 
 # a logical rect in device pixels
@@ -349,33 +336,47 @@ pub fun set_clip(l: *List, r: geom.Rect) {
 # l:   the list
 # r:   the rect, in logical pixels
 # ret: r scaled by the list's scale
+#[inline("always")]
 fun device(l: *List, r: geom.Rect) geom.Rect {
     val k: f32 = l.scale;
 
     ret geom.Rect{x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k};
 }
 
-# a color as a vertex carries it
+# a logical point in device pixels
 # ---
 # l:   the list
-# c:   the straight-alpha color
-# ret: c faded by the list's opacity and premultiplied
+# p:   the point, in logical pixels
+# ret: p scaled by the list's scale
 #[inline("always")]
-fun ink(l: *List, c: color.Color) color.Color {
-    ret color.premultiply(color.fade(c, l.alpha));
+fun dev(l: *List, p: geom.Vec2) geom.Vec2 {
+    ret geom.Vec2{x: p.x * l.scale, y: p.y * l.scale};
 }
 
-# a solid brush sampling the atlas's white block
+# a logical rect on whole device pixels, as square edges are drawn
+# ---
+# l:   the list
+# r:   the rect, in logical pixels
+# ret: the device rect, empty when it rounds to nothing
+#[inline("always")]
+fun snapped(l: *List, r: geom.Rect) geom.Rect {
+    val k:  f32 = l.scale;
+    val x0: f32 = geom.round(r.x * k);
+    val y0: f32 = geom.round(r.y * k);
+    val x1: f32 = geom.round((r.x + r.w) * k);
+    val y1: f32 = geom.round((r.y + r.h) * k);
+
+    ret geom.Rect{x: x0, y: y0, w: x1 - x0, h: y1 - y0};
+}
+
+# a color as a primitive carries it
 # ---
 # l:   the list
 # c:   the straight-alpha color
-# ret: the brush
-fun white(l: *List, c: color.Color) tess.Brush {
-    var wu: f32;
-    var wv: f32;
-    atlas.white_uv(?wu, ?wv);
-
-    ret tess.solid(ink(l, c), wu, wv);
+# ret: c faded by the list's opacity, premultiplied and packed
+#[inline("always")]
+fun ink(l: *List, c: color.Color) color.Rgba8 {
+    ret color.pack(color.premultiply(color.fade(c, l.alpha)));
 }
 
 # whether a logical rect grown by m logical pixels misses the clip
@@ -386,7 +387,7 @@ fun white(l: *List, c: color.Color) tess.Brush {
 # ret: true when nothing of it can show
 #[inline("always")]
 fun hidden(l: *List, r: geom.Rect, m: f32) bool {
-    val c: geom.Rect = l.cur.clip;
+    val c: geom.Rect = l.clip;
 
     val right: bool = r.x - m >= c.x + c.w;
     val below: bool = r.y - m >= c.y + c.h;
@@ -396,36 +397,48 @@ fun hidden(l: *List, r: geom.Rect, m: f32) bool {
     ret right || below || left || above;
 }
 
-# note a failed allocation
+# append a primitive to the open span
 # ---
 # l: the list
-# e: the result of a write into the mesh
+# p: the primitive
 #[inline("always")]
-fun record(l: *List, e: err[allo.Error]) {
-    if (sel e.err) { l.oom = true; }
-}
-
-# a quad in device pixels with one color
-# ---
-# l:  the list
-# x0: left
-# y0: top
-# x1: right
-# y1: bottom
-# u0: left u
-# v0: top v
-# u1: right u
-# v1: bottom v
-# c:  the premultiplied color
-#[inline("always")]
-fun quad_dev(l: *List, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, c: color.Color) {
-    val room: err[allo.Error] = tess.reserve(?l.mesh, 4, 6);
-    if (sel room.err) {
-        l.oom = true;
+fun add(l: *List, p: prim.Prim) {
+    # the common case stores in place, growing only when full
+    val n: usize = l.prims.len;
+    if (n < l.prims.cap) {
+        l.prims.data[n] = p;
+        l.prims.len     = n + 1;
         ret;
     }
 
-    tess.quad(?l.mesh, x0, y0, x1, y1, u0, v0, u1, v1, color.pack(c));
+    val r: res[usize, allo.Error] = vec.push[prim.Prim](?l.prims, p);
+    if (sel r.err) { l.oom = true; }
+}
+
+# append n logical points in device pixels to the point buffer
+# ---
+# l:   the list
+# pts: the points, in logical pixels
+# n:   the number of points
+# ret: false when room was refused, with nothing appended
+fun scaled(l: *List, pts: *geom.Vec2, n: usize) bool {
+    val room: res[usize, allo.Error] = vec.reserve[geom.Vec2](?l.points, n);
+    if (sel room.err) {
+        l.oom = true;
+        ret false;
+    }
+
+    val k:  f32        = l.scale;
+    val at: usize      = l.points.len;
+    val d:  *geom.Vec2 = ?l.points.data[at];
+    var i:  usize      = 0;
+    for (i < n) {
+        d[i] = geom.Vec2{x: pts[i].x * k, y: pts[i].y * k};
+        i    = i + 1;
+    }
+    l.points.len = at + n;
+
+    ret true;
 }
 
 # a solid axis-aligned rect, unfeathered
@@ -436,20 +449,11 @@ fun quad_dev(l: *List, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1:
 pub fun rect(l: *List, r: geom.Rect, c: color.Color) {
     if (geom.empty(r) || c.a <= 0.0 || hidden(l, r, 0.0)) { ret; }
 
-    solid_tex(l);
-    var wu: f32;
-    var wv: f32;
-    atlas.white_uv(?wu, ?wv);
-
     # whole device pixels, so square edges never blend across two pixels
-    val k:  f32 = l.scale;
-    val x0: f32 = geom.round(r.x * k);
-    val y0: f32 = geom.round(r.y * k);
-    val x1: f32 = geom.round((r.x + r.w) * k);
-    val y1: f32 = geom.round((r.y + r.h) * k);
-    if (x1 <= x0 || y1 <= y0) { ret; }
+    val d: geom.Rect = snapped(l, r);
+    if (geom.empty(d)) { ret; }
 
-    quad_dev(l, x0, y0, x1, y1, wu, wv, wu, wv, ink(l, c));
+    add(l, prim.Prim.rect{prim.Rect{r: d, c: ink(l, c)}});
 }
 
 # a rect of an atlas page in device pixels, as glyphs are drawn
@@ -470,10 +474,14 @@ pub fun texel(l: *List, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, 
     val area: geom.Rect = geom.Rect{x: x0 / k, y: y0 / k, w: (x1 - x0) / k, h: (y1 - y0) / k};
     if (hidden(l, area, 0.0)) { ret; }
 
-    want(l, Tex.atlas{page});
-    l.page = page;
+    val q: prim.Quad              = prim.Quad{x0: x0, y0: y0, x1: x1, y1: y1, tl: tess.uv(u0, v0), br: tess.uv(u1, v1)};
+    val r: res[usize, allo.Error] = vec.push[prim.Quad](?l.quads, q);
+    if (sel r.err) {
+        l.oom = true;
+        ret;
+    }
 
-    quad_dev(l, x0, y0, x1, y1, u0, v0, u1, v1, ink(l, c));
+    add(l, prim.Prim.quads{prim.Quads{page: page, first: (l.quads.len - 1)::u32, count: 1, c: ink(l, c)}});
 }
 
 # a run of atlas quads in one color, as the glyphs of a line, set up once
@@ -482,17 +490,22 @@ pub fun texel(l: *List, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, 
 # inv:  logical pixels per device pixel
 # clip: some quad may fall outside the clip, so each is tested
 # ok:   room was reserved and the run is visible
+# page: the atlas page of the run's open quads primitive
+# at:   one past the open quads primitive in the list, 0 while none is open
 pub rec Run {
     ic:   color.Rgba8;
     inv:  f32;
     clip: bool;
     ok:   bool;
+    page: u32;
+    at:   usize;
 }
 
 # start a run of up to n atlas quads inside box
 #
 # the room for every quad and the color are settled here, and a box wholly
-# inside the clip spares each quad its own test.
+# inside the clip spares each quad its own test. the run records one quads
+# primitive per atlas page its quads sample.
 # ---
 # l:   the list
 # n:   the most quads the run holds
@@ -503,19 +516,37 @@ pub fun run(l: *List, n: usize, box: geom.Rect, c: color.Color) Run {
     var r: Run;
     if (n == 0 || c.a <= 0.0 || hidden(l, box, 0.0)) { ret r; }
 
-    val room: err[allo.Error] = tess.reserve(?l.mesh, n * 4, n * 6);
+    val room: res[usize, allo.Error] = vec.reserve[prim.Quad](?l.quads, n);
     if (sel room.err) {
         l.oom = true;
         ret r;
     }
 
-    val cl: geom.Rect = l.cur.clip;
-    r.ic   = color.pack(ink(l, c));
+    val cl: geom.Rect = l.clip;
+    r.ic   = ink(l, c);
     r.inv  = 1.0 / l.scale;
     r.clip = box.x < cl.x || box.y < cl.y || box.x + box.w > cl.x + cl.w || box.y + box.h > cl.y + cl.h;
     r.ok   = true;
 
     ret r;
+}
+
+# open a quads primitive for a run on an atlas page
+# ---
+# l:    the list
+# r:    the run
+# page: the atlas page
+fun open_run(l: *List, r: *Run, page: u32) {
+    val q: prim.Quads             = prim.Quads{page: page, first: l.quads.len::u32, count: 0, c: r.ic};
+    val e: res[usize, allo.Error] = vec.push[prim.Prim](?l.prims, prim.Prim.quads{q});
+    if (sel e.err) {
+        l.oom = true;
+        r.at  = 0;
+        ret;
+    }
+
+    r.at   = l.prims.len;
+    r.page = page;
 }
 
 # one quad of a run sampling an atlas page, in device pixels
@@ -536,10 +567,18 @@ pub fun run_quad(l: *List, r: *Run, page: u32, x0: f32, y0: f32, x1: f32, y1: f3
         if (hidden(l, geom.Rect{x: x0 * k, y: y0 * k, w: (x1 - x0) * k, h: (y1 - y0) * k}, 0.0)) { ret; }
     }
 
-    want(l, Tex.atlas{page});
-    l.page = page;
+    # the open primitive takes the quad while it is the list's last, in the open span, on this page
+    if (r.at == 0 || r.page != page || r.at != l.prims.len || r.at <= l.first) {
+        open_run(l, r, page);
+        if (r.at == 0) { ret; }
+    }
 
-    tess.quad_uv(?l.mesh, x0, y0, x1, y1, tl, br, r.ic);
+    val i: usize = l.quads.len;
+    l.quads.data[i] = prim.Quad{x0: x0, y0: y0, x1: x1, y1: y1, tl: tl, br: br};
+    l.quads.len     = i + 1;
+
+    val j: usize = r.at - 1;
+    if (sel l.prims.data[j].quads) { l.prims.data[j].quads.count = l.prims.data[j].quads.count + 1; }
 }
 
 # a host texture drawn into r, sampling uv (0..1), tinted by c
@@ -552,123 +591,17 @@ pub fun run_quad(l: *List, r: *Run, page: u32, x0: f32, y0: f32, x1: f32, y1: f3
 pub fun image(l: *List, tex: u64, r: geom.Rect, uv: geom.Rect, c: color.Color) {
     if (geom.empty(r) || hidden(l, r, 0.0)) { ret; }
 
-    want(l, Tex.image{tex});
-
-    val k:  f32 = l.scale;
-    val x0: f32 = r.x * k;
-    val y0: f32 = r.y * k;
-    val x1: f32 = (r.x + r.w) * k;
-    val y1: f32 = (r.y + r.h) * k;
-
-    quad_dev(l, x0, y0, x1, y1, uv.x, uv.y, uv.x + uv.w, uv.y + uv.h, ink(l, c));
+    add(l, prim.Prim.image{prim.Image{tex: tex, r: device(l, r), uv: uv, c: ink(l, c)}});
 }
 
-# corner radii made non-negative and scaled down together until they fit r
+# corner radii fitted to a logical rect, in device pixels
 # ---
-# r:   the rect
-# q:   the asked radii
-# ret: the radii that fit
-fun fit_radii(r: geom.Rect, q: geom.Radii) geom.Radii {
-    var o: geom.Radii;
-    o.tl = geom.max(q.tl, 0.0);
-    o.tr = geom.max(q.tr, 0.0);
-    o.br = geom.max(q.br, 0.0);
-    o.bl = geom.max(q.bl, 0.0);
-
-    # the tightest side sets the scale
-    var f: f32 = 1.0;
-    if (o.tl + o.tr > r.w * f) { f = r.w / (o.tl + o.tr); }
-    if (o.bl + o.br > r.w * f) { f = r.w / (o.bl + o.br); }
-    if (o.tl + o.bl > r.h * f) { f = r.h / (o.tl + o.bl); }
-    if (o.tr + o.br > r.h * f) { f = r.h / (o.tr + o.br); }
-
-    if (f < 1.0) {
-        o.tl = o.tl * f;
-        o.tr = o.tr * f;
-        o.br = o.br * f;
-        o.bl = o.bl * f;
-    }
-
-    ret o;
-}
-
-# whether no corner is rounded
-# ---
-# q:   the radii
-# ret: true when every radius is 0 or less
-fun square(q: geom.Radii) bool {
-    ret q.tl <= 0.0 && q.tr <= 0.0 && q.br <= 0.0 && q.bl <= 0.0;
-}
-
-# put a rounded rect's outline in the scratch, in device pixels
-# ---
-# l: the list
-# r: the rect, in logical pixels
-# q: the corner radii, fitted to r here
-fun build_rounded(l: *List, r: geom.Rect, q: geom.Radii) {
-    val k:  f32        = l.scale;
-    val f:  geom.Radii = fit_radii(r, q);
-    val x0: f32        = r.x * k;
-    val y0: f32        = r.y * k;
-    val x1: f32        = (r.x + r.w) * k;
-    val y1: f32        = (r.y + r.h) * k;
-
-    tess.begin(?l.sc);
-    tess.contour(?l.sc, 1);
-    tess.quarter(?l.sc, x0 + f.tl * k, y0 + f.tl * k, f.tl * k, 2);
-    tess.quarter(?l.sc, x1 - f.tr * k, y0 + f.tr * k, f.tr * k, 3);
-    tess.quarter(?l.sc, x1 - f.br * k, y1 - f.br * k, f.br * k, 0);
-    tess.quarter(?l.sc, x0 + f.bl * k, y1 - f.bl * k, f.bl * k, 1);
-}
-
-# fill the scratch as a convex shape
-# ---
-# l: the list
-# c: the color
-fun put_convex(l: *List, c: color.Color) {
-    if (l.sc.bad != 0) {
-        l.oom = true;
-        ret;
-    }
-
-    solid_tex(l);
-    var b: tess.Brush = white(l, c);
-
-    record(l, tess.fill_convex(?l.mesh, ?l.sc, ?b));
-}
-
-# stroke the scratch
-# ---
-# l:    the list
-# w:    the stroke width, in logical pixels
-# join: a tess.JOIN_* style
-# c:    the color
-fun put_stroke(l: *List, w: f32, join: u8, c: color.Color) {
-    if (l.sc.bad != 0) {
-        l.oom = true;
-        ret;
-    }
-
-    solid_tex(l);
-    var b: tess.Brush = white(l, c);
-
-    record(l, tess.stroke(?l.mesh, ?l.sc, w * l.scale, join, ?b));
-}
-
-# fill the scratch by the nonzero rule
-# ---
-# l: the list
-# c: the color
-fun put_fill(l: *List, c: color.Color) {
-    if (l.sc.bad != 0) {
-        l.oom = true;
-        ret;
-    }
-
-    solid_tex(l);
-    var b: tess.Brush = white(l, c);
-
-    record(l, tess.fill(?l.mesh, ?l.sc, ?b));
+# l:   the list
+# r:   the rect, in logical pixels
+# q:   the asked radii, in logical pixels
+# ret: the fitted radii, in device pixels
+fun radii(l: *List, r: geom.Rect, q: geom.Radii) geom.Radii {
+    ret geom.scale_radii(geom.fit(r, q), l.scale);
 }
 
 # a filled rect with rounded corners, antialiased
@@ -680,15 +613,14 @@ fun put_fill(l: *List, c: color.Color) {
 pub fun round(l: *List, r: geom.Rect, q: geom.Radii, c: color.Color) {
     if (geom.empty(r) || c.a <= 0.0) { ret; }
 
-    if (square(q)) {
+    if (geom.sharp(q)) {
         rect(l, r, c);
         ret;
     }
 
     if (hidden(l, r, 1.0)) { ret; }
 
-    build_rounded(l, r, q);
-    put_convex(l, c);
+    add(l, prim.Prim.round{prim.Round{r: device(l, r), q: radii(l, r, q), c: ink(l, c)}});
 }
 
 # a rounded rect shaded from c0 at logical point a to c1 at logical point b
@@ -703,33 +635,19 @@ pub fun round(l: *List, r: geom.Rect, q: geom.Radii, c: color.Color) {
 pub fun gradient(l: *List, r: geom.Rect, q: geom.Radii, a: geom.Vec2, c0: color.Color, b: geom.Vec2, c1: color.Color) {
     if (geom.empty(r) || (c0.a <= 0.0 && c1.a <= 0.0) || hidden(l, r, 1.0)) { ret; }
 
-    solid_tex(l);
-    var wu: f32;
-    var wv: f32;
-    atlas.white_uv(?wu, ?wv);
-
-    val k:  f32        = l.scale;
-    var br: tess.Brush = tess.linear(a.x * k, a.y * k, ink(l, c0), b.x * k, b.y * k, ink(l, c1), wu, wv);
+    var g: prim.Gradient = prim.Gradient{a: dev(l, a), b: dev(l, b), c0: ink(l, c0), c1: ink(l, c1)};
 
     # square corners snap to whole device pixels as rect does
-    if (square(q)) {
-        val x0: f32 = geom.round(r.x * k);
-        val y0: f32 = geom.round(r.y * k);
-        val x1: f32 = geom.round((r.x + r.w) * k);
-        val y1: f32 = geom.round((r.y + r.h) * k);
-        if (x1 <= x0 || y1 <= y0) { ret; }
-
-        record(l, tess.rect(?l.mesh, x0, y0, x1, y1, wu, wv, wu, wv, ?br));
-        ret;
+    if (geom.sharp(q)) {
+        g.r = snapped(l, r);
+        if (geom.empty(g.r)) { ret; }
+    }
+    or {
+        g.r = device(l, r);
+        g.q = radii(l, r, q);
     }
 
-    build_rounded(l, r, q);
-    if (l.sc.bad != 0) {
-        l.oom = true;
-        ret;
-    }
-
-    record(l, tess.fill_convex(?l.mesh, ?l.sc, ?br));
+    add(l, prim.Prim.gradient{g});
 }
 
 # the outline of a rounded rect, w wide and inside r
@@ -742,26 +660,7 @@ pub fun gradient(l: *List, r: geom.Rect, q: geom.Radii, a: geom.Vec2, c0: color.
 pub fun stroke(l: *List, r: geom.Rect, q: geom.Radii, w: f32, c: color.Color) {
     if (w <= 0.0 || geom.empty(r) || c.a <= 0.0 || hidden(l, r, 1.0)) { ret; }
 
-    # square and not solid, four crisp rects
-    if (square(q) && w * 2.0 < r.w && w * 2.0 < r.h) {
-        rect(l, geom.Rect{x: r.x, y: r.y, w: r.w, h: w}, c);
-        rect(l, geom.Rect{x: r.x, y: r.y + r.h - w, w: r.w, h: w}, c);
-        rect(l, geom.Rect{x: r.x, y: r.y + w, w: w, h: r.h - w - w}, c);
-        rect(l, geom.Rect{x: r.x + r.w - w, y: r.y + w, w: w, h: r.h - w - w}, c);
-        ret;
-    }
-
-    # stroke along the centreline, half a width in
-    val h: f32        = w * 0.5;
-    val f: geom.Radii = fit_radii(r, q);
-    var i: geom.Radii;
-    i.tl = geom.max(f.tl - h, 0.0);
-    i.tr = geom.max(f.tr - h, 0.0);
-    i.br = geom.max(f.br - h, 0.0);
-    i.bl = geom.max(f.bl - h, 0.0);
-
-    build_rounded(l, geom.inset(r, h), i);
-    put_stroke(l, w, tess.JOIN_MITER, c);
+    add(l, prim.Prim.border{prim.Border{r: device(l, r), q: radii(l, r, q), w: w * l.scale, c: ink(l, c)}});
 }
 
 # a soft shadow under a rounded rect, spread logical pixels wide
@@ -772,19 +671,11 @@ pub fun stroke(l: *List, r: geom.Rect, q: geom.Radii, w: f32, c: color.Color) {
 # spread: how far the shadow reaches, in logical pixels
 # c:      the shadow color at full strength
 pub fun shadow(l: *List, r: geom.Rect, radius: f32, spread: f32, c: color.Color) {
-    if (c.a <= 0.0 || spread <= 0.0) { ret; }
+    if (c.a <= 0.0 || spread <= 0.0)                  { ret; }
+    if (hidden(l, geom.expand(r, spread * 0.5), 1.0)) { ret; }
 
-    # up to six stacked layers, each a share of the alpha
-    var n: usize = (spread / 2.0)::usize + 1;
-    if (n > 6) { n = 6; }
-    val step: color.Color = color.fade(c, 1.0 / n::f32);
-
-    var i: usize = 0;
-    for (i < n) {
-        val g: f32 = spread * (i + 1)::f32 / n::f32 - spread * 0.5;
-        round(l, geom.expand(r, g), geom.radii(geom.max(radius + g, 0.0)), step);
-        i = i + 1;
-    }
+    val k: f32 = l.scale;
+    add(l, prim.Prim.shadow{prim.Shadow{r: device(l, r), radius: radius * k, spread: spread * k, c: ink(l, c)}});
 }
 
 # a filled triangle
@@ -795,14 +686,7 @@ pub fun shadow(l: *List, r: geom.Rect, radius: f32, spread: f32, c: color.Color)
 # d: the third corner
 # c: the color
 pub fun triangle(l: *List, a: geom.Vec2, b: geom.Vec2, d: geom.Vec2, c: color.Color) {
-    val k: f32 = l.scale;
-
-    tess.begin(?l.sc);
-    tess.point(?l.sc, a.x * k, a.y * k);
-    tess.point(?l.sc, b.x * k, b.y * k);
-    tess.point(?l.sc, d.x * k, d.y * k);
-
-    put_convex(l, c);
+    add(l, prim.Prim.triangle{prim.Triangle{a: dev(l, a), b: dev(l, b), d: dev(l, d), c: ink(l, c)}});
 }
 
 # a straight line w wide
@@ -815,12 +699,11 @@ pub fun triangle(l: *List, a: geom.Vec2, b: geom.Vec2, d: geom.Vec2, c: color.Co
 pub fun line(l: *List, a: geom.Vec2, b: geom.Vec2, w: f32, c: color.Color) {
     if (w <= 0.0 || c.a <= 0.0) { ret; }
 
-    val k: f32 = l.scale;
-    tess.begin(?l.sc);
-    tess.point(?l.sc, a.x * k, a.y * k);
-    tess.point(?l.sc, b.x * k, b.y * k);
+    var ends: [2]geom.Vec2 = [2]geom.Vec2{a, b};
+    val at:   usize        = l.points.len;
+    if (!scaled(l, ?ends[0], 2)) { ret; }
 
-    put_stroke(l, w, tess.JOIN_MITER, c);
+    add(l, prim.Prim.polyline{prim.Polyline{first: at::u32, n: 2, closed: false, w: w * l.scale, c: ink(l, c)}});
 }
 
 # a line through n points, joined at each
@@ -834,17 +717,10 @@ pub fun line(l: *List, a: geom.Vec2, b: geom.Vec2, w: f32, c: color.Color) {
 pub fun polyline(l: *List, pts: *geom.Vec2, n: usize, closed: bool, w: f32, c: color.Color) {
     if (n < 2 || w <= 0.0 || c.a <= 0.0) { ret; }
 
-    val k: f32 = l.scale;
-    tess.begin(?l.sc);
-    tess.contour(?l.sc, closed::u8);
+    val at: usize = l.points.len;
+    if (!scaled(l, pts, n)) { ret; }
 
-    var i: usize = 0;
-    for (i < n) {
-        tess.point(?l.sc, pts[i].x * k, pts[i].y * k);
-        i = i + 1;
-    }
-
-    put_stroke(l, w, tess.JOIN_ROUND, c);
+    add(l, prim.Prim.polyline{prim.Polyline{first: at::u32, n: n::u32, closed: closed, w: w * l.scale, c: ink(l, c)}});
 }
 
 # the area between a polyline whose x never decreases and a horizontal line
@@ -862,8 +738,6 @@ pub fun polyline(l: *List, pts: *geom.Vec2, n: usize, closed: bool, w: f32, c: c
 pub fun area(l: *List, pts: *geom.Vec2, n: usize, base: f32, c: color.Color) {
     if (n < 2 || c.a <= 0.0) { ret; }
 
-    val k:  f32   = l.scale;
-    val y:  f32   = geom.round(base * k);
     var lo: f32   = base;
     var hi: f32   = base;
     var i:  usize = 0;
@@ -875,46 +749,10 @@ pub fun area(l: *List, pts: *geom.Vec2, n: usize, base: f32, c: color.Color) {
     val x0: f32 = pts[0].x;
     if (hidden(l, geom.Rect{x: x0, y: lo, w: pts[n - 1].x - x0, h: hi - lo}, 0.0)) { ret; }
 
-    # a crossing adds a vertex and keeps the segment's two triangles
-    val room: err[allo.Error] = tess.reserve(?l.mesh, n * 3, (n - 1) * 6);
-    if (sel room.err) {
-        l.oom = true;
-        ret;
-    }
+    val at: usize = l.points.len;
+    if (!scaled(l, pts, n)) { ret; }
 
-    solid_tex(l);
-    var wu: f32;
-    var wv: f32;
-    atlas.white_uv(?wu, ?wv);
-    val wuv: tess.Uv     = tess.uv(wu, wv);
-    val ic:  color.Rgba8 = color.pack(ink(l, c));
-    val m:   *tess.Mesh  = ?l.mesh;
-
-    var ax: f32 = pts[0].x * k;
-    var ay: f32 = pts[0].y * k;
-    var ta: u32 = tess.put(m, tess.vert(ax, ay, wuv, ic));
-    var ba: u32 = tess.put(m, tess.vert(ax, y, wuv, ic));
-    i = 1;
-    for (i < n) {
-        val zx: f32 = pts[i].x * k;
-        val zy: f32 = pts[i].y * k;
-        val tz: u32 = tess.put(m, tess.vert(zx, zy, wuv, ic));
-        val bz: u32 = tess.put(m, tess.vert(zx, y, wuv, ic));
-
-        if ((ay < y && zy > y) || (ay > y && zy < y)) {
-            val xc: f32 = ax + (zx - ax) * (y - ay) / (zy - ay);
-            val cr: u32 = tess.put(m, tess.vert(xc, y, wuv, ic));
-            tess.tri(m, ta, cr, ba);
-            tess.tri(m, cr, tz, bz);
-        }
-        or { tess.quad_tris(m, ta, tz, bz, ba); }
-
-        ax = zx;
-        ay = zy;
-        ta = tz;
-        ba = bz;
-        i  = i + 1;
-    }
+    add(l, prim.Prim.area{prim.Area{first: at::u32, n: n::u32, base: geom.round(base * l.scale), c: ink(l, c)}});
 }
 
 # a thin line through n points
@@ -942,53 +780,10 @@ pub fun trace(l: *List, pts: *geom.Vec2, n: usize, w: f32, c: color.Color) {
     }
     if (hidden(l, geom.Rect{x: lo.x, y: lo.y, w: hi.x - lo.x, h: hi.y - lo.y}, w)) { ret; }
 
-    val room: err[allo.Error] = tess.reserve(?l.mesh, (n - 1) * 8, (n - 1) * 18);
-    if (sel room.err) {
-        l.oom = true;
-        ret;
-    }
+    val at: usize = l.points.len;
+    if (!scaled(l, pts, n)) { ret; }
 
-    solid_tex(l);
-    var wu: f32;
-    var wv: f32;
-    atlas.white_uv(?wu, ?wv);
-    val k:    f32        = l.scale;
-    val wuv:  u32        = tess.uv(wu, wv);
-    val ic:   u32        = color.pack(ink(l, c));
-    val none: u32        = 0;
-    val m:    *tess.Mesh = ?l.mesh;
-    # the solid core and the fade beyond it, in device pixels from the middle
-    val core: f32 = geom.max(w * k - 1.0, 0.0) * 0.5;
-    val edge: f32 = core + 1.0;
-
-    i = 1;
-    for (i < n) {
-        val ax: f32 = pts[i - 1].x * k;
-        val ay: f32 = pts[i - 1].y * k;
-        val zx: f32 = pts[i].x * k;
-        val zy: f32 = pts[i].y * k;
-        val dx: f32 = zx - ax;
-        val dy: f32 = zy - ay;
-        val d2: f32 = dx * dx + dy * dy;
-        if (d2 > 0.0) {
-            # the unit normal to the segment
-            val inv: f32 = 1.0 / sqrt_f32(d2);
-            val nx:  f32 = -dy * inv;
-            val ny:  f32 = dx * inv;
-            val v:   u32 = tess.put(m, tess.vert(ax + nx * edge, ay + ny * edge, wuv, none));
-            tess.put(m, tess.vert(ax + nx * core, ay + ny * core, wuv, ic));
-            tess.put(m, tess.vert(ax - nx * core, ay - ny * core, wuv, ic));
-            tess.put(m, tess.vert(ax - nx * edge, ay - ny * edge, wuv, none));
-            tess.put(m, tess.vert(zx + nx * edge, zy + ny * edge, wuv, none));
-            tess.put(m, tess.vert(zx + nx * core, zy + ny * core, wuv, ic));
-            tess.put(m, tess.vert(zx - nx * core, zy - ny * core, wuv, ic));
-            tess.put(m, tess.vert(zx - nx * edge, zy - ny * edge, wuv, none));
-            tess.quad_tris(m, v, v + 4, v + 5, v + 1);
-            tess.quad_tris(m, v + 1, v + 5, v + 6, v + 2);
-            tess.quad_tris(m, v + 2, v + 6, v + 7, v + 3);
-        }
-        i = i + 1;
-    }
+    add(l, prim.Prim.trace{prim.Trace{first: at::u32, n: n::u32, w: w * l.scale, c: ink(l, c)}});
 }
 
 # a convex polygon through n points
@@ -1000,33 +795,10 @@ pub fun trace(l: *List, pts: *geom.Vec2, n: usize, w: f32, c: color.Color) {
 pub fun polygon(l: *List, pts: *geom.Vec2, n: usize, c: color.Color) {
     if (n < 3 || c.a <= 0.0) { ret; }
 
-    val k: f32 = l.scale;
-    tess.begin(?l.sc);
-    tess.contour(?l.sc, 1);
+    val at: usize = l.points.len;
+    if (!scaled(l, pts, n)) { ret; }
 
-    var i: usize = 0;
-    for (i < n) {
-        tess.point(?l.sc, pts[i].x * k, pts[i].y * k);
-        i = i + 1;
-    }
-
-    put_convex(l, c);
-}
-
-# put a circle's outline in the scratch, in device pixels
-# ---
-# l: the list
-# o: the centre, in logical pixels
-# r: the radius, in logical pixels
-fun build_circle(l: *List, o: geom.Vec2, r: f32) {
-    val k: f32 = l.scale;
-
-    tess.begin(?l.sc);
-    tess.contour(?l.sc, 1);
-    tess.quarter(?l.sc, o.x * k, o.y * k, r * k, 0);
-    tess.quarter(?l.sc, o.x * k, o.y * k, r * k, 1);
-    tess.quarter(?l.sc, o.x * k, o.y * k, r * k, 2);
-    tess.quarter(?l.sc, o.x * k, o.y * k, r * k, 3);
+    add(l, prim.Prim.polygon{prim.Polygon{first: at::u32, n: n::u32, c: ink(l, c)}});
 }
 
 # a filled circle
@@ -1041,8 +813,7 @@ pub fun circle(l: *List, o: geom.Vec2, r: f32, c: color.Color) {
     val box: geom.Rect = geom.Rect{x: o.x - r, y: o.y - r, w: r + r, h: r + r};
     if (hidden(l, box, 1.0)) { ret; }
 
-    build_circle(l, o, r);
-    put_convex(l, c);
+    add(l, prim.Prim.circle{prim.Circle{o: dev(l, o), r: r * l.scale, c: ink(l, c)}});
 }
 
 # the outline of a circle, w wide and inside its radius
@@ -1059,14 +830,13 @@ pub fun ring(l: *List, o: geom.Vec2, r: f32, w: f32, c: color.Color) {
     if (hidden(l, box, 1.0)) { ret; }
 
     # too wide for a hole
-    val mid: f32 = r - w * 0.5;
-    if (mid <= 0.0) {
+    if (r - w * 0.5 <= 0.0) {
         circle(l, o, r, c);
         ret;
     }
 
-    build_circle(l, o, mid);
-    put_stroke(l, w, tess.JOIN_MITER, c);
+    val k: f32 = l.scale;
+    add(l, prim.Prim.ring{prim.Ring{o: dev(l, o), r: r * k, w: w * k, c: ink(l, c)}});
 }
 
 # an arc of radius r from angle a0 to a1 in radians, clockwise from +x, w wide
@@ -1082,30 +852,63 @@ pub fun arc(l: *List, o: geom.Vec2, r: f32, a0: f32, a1: f32, w: f32, c: color.C
     if (r <= 0.0 || w <= 0.0 || c.a <= 0.0) { ret; }
 
     val k: f32 = l.scale;
-    tess.begin(?l.sc);
-    tess.arc(?l.sc, o.x * k, o.y * k, r * k, a0, a1);
-
-    put_stroke(l, w, tess.JOIN_MITER, c);
+    add(l, prim.Prim.arc{prim.Arc{o: dev(l, o), r: r * k, a0: a0, a1: a1, w: w * k, c: ink(l, c)}});
 }
 
-# flatten a path into the scratch, in device pixels
+# flatten a path into contours in device pixels at the end of the side buffers
 # ---
-# l:   the list
-# p:   the path
-# at:  where its origin goes, in logical pixels
-# s:   the scale of its coordinates
-# ret: false when the path ran out of memory building
-fun build_path(l: *List, p: *path.Path, at: geom.Vec2, s: f32) bool {
+# l:     the list
+# p:     the path
+# at:    where its origin goes, in logical pixels
+# s:     the scale of its coordinates
+# first: receives the first contour
+# ret:   the number of contours, 0 when there are none or memory ran out
+fun flat(l: *List, p: *path.Path, at: geom.Vec2, s: f32, first: *u32) usize {
     if (p.oom != 0) {
         l.oom = true;
-        ret false;
+        ret 0;
     }
 
     val k: f32 = l.scale;
     tess.begin(?l.sc);
     tess.flatten(?l.sc, p, at.x * k, at.y * k, s * k);
+    if (l.sc.bad != 0) {
+        l.oom = true;
+        ret 0;
+    }
 
-    ret true;
+    val np: usize                  = l.sc.pts.len;
+    val nc: usize                  = l.sc.marks.len;
+    val rp: res[usize, allo.Error] = vec.reserve[geom.Vec2](?l.points, np);
+    val rc: res[usize, allo.Error] = vec.reserve[prim.Contour](?l.contours, nc);
+    if (sel rp.err || sel rc.err) {
+        l.oom = true;
+        ret 0;
+    }
+
+    # contours index the list's points, so each mark moves by where they land
+    val base: usize = l.points.len;
+    var i:    usize = 0;
+    for (i < np) {
+        l.points.data[base + i] = l.sc.pts.data[i];
+        i                       = i + 1;
+    }
+    l.points.len = base + np;
+
+    @first = l.contours.len::u32;
+    i      = 0;
+    for (i < nc) {
+        val m:    usize = l.sc.marks.data[i];
+        var last: usize = np;
+        if (i + 1 < nc) { last = l.sc.marks.data[i + 1]; }
+
+        val c: prim.Contour = prim.Contour{first: (base + m)::u32, n: (last - m)::u32, closed: l.sc.shut.data[i] != 0};
+        l.contours.data[l.contours.len] = c;
+        l.contours.len                  = l.contours.len + 1;
+        i                               = i + 1;
+    }
+
+    ret nc;
 }
 
 # a path filled by the nonzero rule, its coordinates scaled by s and moved to at
@@ -1116,9 +919,13 @@ fun build_path(l: *List, p: *path.Path, at: geom.Vec2, s: f32) bool {
 # s:  the scale of its coordinates
 # c:  the color
 pub fun fill_path(l: *List, p: *path.Path, at: geom.Vec2, s: f32, c: color.Color) {
-    if (c.a <= 0.0 || !build_path(l, p, at, s)) { ret; }
+    if (c.a <= 0.0) { ret; }
 
-    put_fill(l, c);
+    var first: u32   = 0;
+    val n:     usize = flat(l, p, at, s, ?first);
+    if (n == 0) { ret; }
+
+    add(l, prim.Prim.fill{prim.Fill{first: first, count: n::u32, c: ink(l, c)}});
 }
 
 # a path stroked w wide, its coordinates scaled by s and moved to at
@@ -1130,18 +937,29 @@ pub fun fill_path(l: *List, p: *path.Path, at: geom.Vec2, s: f32, c: color.Color
 # w:  the width, in logical pixels
 # c:  the color
 pub fun stroke_path(l: *List, p: *path.Path, at: geom.Vec2, s: f32, w: f32, c: color.Color) {
-    if (c.a <= 0.0 || w <= 0.0 || !build_path(l, p, at, s)) { ret; }
+    if (c.a <= 0.0 || w <= 0.0) { ret; }
 
-    put_stroke(l, w, tess.JOIN_ROUND, c);
+    var first: u32   = 0;
+    val n:     usize = flat(l, p, at, s, ?first);
+    if (n == 0) { ret; }
+
+    add(l, prim.Prim.stroke{prim.Stroke{first: first, count: n::u32, w: w * l.scale, c: ink(l, c)}});
 }
 
-test list__commands_split_on_clip_and_sort_by_layer {
-    var a:    allo.Allocator;
-    val made: err[allo.Error] = page.make(?a);
-    if (sel made.err) { ret 1; }
-    var l:  List;
-    val ie: err[allo.Error] = init(?l, ?a);
-    if (sel ie.err) { ret 1; }
+# a list on the page allocator, for the tests below
+#[testing]
+fun fixture(a: *allo.Allocator, l: *List) bool {
+    val made: err[allo.Error] = page.make(a);
+    if (sel made.err) { ret false; }
+    val ie: err[allo.Error] = init(l, a);
+
+    ret sel ie.ok;
+}
+
+test list__spans_split_on_clip_and_layer_and_sort_by_layer {
+    var a: allo.Allocator;
+    var l: List;
+    if (!fixture(?a, ?l)) { ret 1; }
 
     begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 2.0);
     val c: color.Color = color.rgb(1.0, 1.0, 1.0);
@@ -1149,104 +967,163 @@ test list__commands_split_on_clip_and_sort_by_layer {
     rect(?l, geom.rect(0.0, 0.0, 10.0, 10.0), c);
     set_layer(?l, 1);
     rect(?l, geom.rect(0.0, 0.0, 10.0, 10.0), c);
+    image(?l, 7, geom.rect(0.0, 0.0, 10.0, 10.0), geom.rect(0.0, 0.0, 1.0, 1.0), c);
     push_clip(?l, geom.rect(0.0, 0.0, 50.0, 50.0));
     rect(?l, geom.rect(0.0, 0.0, 10.0, 10.0), c);
     pop_clip(?l);
     finish(?l);
 
-    if (cmd_count(?l) != 3) { ret 2; }
-    val cs: *Cmd = cmds(?l);
-    if (cs[0].layer != 1 || cs[1].layer != 1 || cs[2].layer != 5) { ret 3; }
-    if (cs[1].clip.w != 100.0)                                    { ret 4; }
-    if (verts(?l)[1].x != 20.0)                                   { ret 5; }
+    # a texture change keeps the span, a clip or layer change breaks it
+    if (span_count(?l) != 3 || prim_count(?l) != 4) { ret 2; }
+    val ss: *prim.Span = spans(?l);
+    if (ss[0].layer != 1 || ss[1].layer != 1 || ss[2].layer != 5) { ret 3; }
+    if (ss[0].clip.w != 200.0 || ss[1].clip.w != 100.0)           { ret 4; }
+    if (ss[0].first != 1 || ss[0].count != 2 || ss[2].first != 0) { ret 5; }
+
+    val p: prim.Prim = prims(?l)[1];
+    if (!sel p.rect)        { ret 6; }
+    if (p.rect.r.w != 20.0) { ret 7; }
+    val ps: *prim.Prim = prims(?l);
+    if (!sel ps[2].image) { ret 8; }
 
     val fe: err[allo.Error] = free(?l);
     if (sel fe.err) { ret 1; }
 }
 
 test rect__culled_outside_clip {
-    var a:    allo.Allocator;
-    val made: err[allo.Error] = page.make(?a);
-    if (sel made.err) { ret 1; }
-    var l:  List;
-    val ie: err[allo.Error] = init(?l, ?a);
-    if (sel ie.err) { ret 1; }
+    var a: allo.Allocator;
+    var l: List;
+    if (!fixture(?a, ?l)) { ret 1; }
 
     begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 1.0);
     rect(?l, geom.rect(200.0, 0.0, 10.0, 10.0), color.rgb(1.0, 0.0, 0.0));
-    if (vert_count(?l) != 0) { ret 2; }
+    if (prim_count(?l) != 0) { ret 2; }
     round(?l, geom.rect(10.0, 10.0, 30.0, 20.0), geom.radii(4.0), color.rgb(1.0, 0.0, 0.0));
-    if (vert_count(?l) == 0) { ret 3; }
+    if (prim_count(?l) != 1) { ret 3; }
+    # square corners are a rect, a clear color nothing
+    round(?l, geom.rect(10.0, 10.0, 30.0, 20.0), geom.radii(0.0), color.rgb(1.0, 0.0, 0.0));
+    round(?l, geom.rect(10.0, 10.0, 30.0, 20.0), geom.radii(4.0), color.rgba(1.0, 0.0, 0.0, 0.0));
+    val ps: *prim.Prim = prims(?l);
+    if (prim_count(?l) != 2 || !sel ps[1].rect) { ret 4; }
 
     val fe: err[allo.Error] = free(?l);
     if (sel fe.err) { ret 1; }
 }
 
-test area__two_vertices_a_point_split_where_it_crosses_the_line {
-    var a:    allo.Allocator;
-    val made: err[allo.Error] = page.make(?a);
-    if (sel made.err) { ret 1; }
-    var l:  List;
-    val ie: err[allo.Error] = init(?l, ?a);
-    if (sel ie.err) { ret 1; }
+test record__device_pixels_premultiplied_and_snapped {
+    var a: allo.Allocator;
+    var l: List;
+    if (!fixture(?a, ?l)) { ret 1; }
 
     begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 2.0);
-    val c: color.Color = color.rgb(1.0, 1.0, 1.0);
+    set_alpha(?l, 0.5);
+    val c: color.Color = color.rgb(1.0, 0.5, 0.0);
 
-    # above the line throughout: two vertices a point and two triangles a segment
-    var up: [3]geom.Vec2 = [3]geom.Vec2{geom.vec2(0.0, 10.0), geom.vec2(10.0, 4.0), geom.vec2(20.0, 8.0)};
-    area(?l, ?up[0], 3, 20.3, c);
-    if (vert_count(?l) != 6 || index_count(?l) != 12) { ret 2; }
-    # the line lands on a whole device pixel
-    if (verts(?l)[1].y != 41.0) { ret 3; }
+    # a rect lands on whole device pixels, faded and premultiplied
+    rect(?l, geom.rect(10.3, 10.0, 10.0, 5.0), c);
+    val r: prim.Prim = prims(?l)[0];
+    if (!sel r.rect)                                             { ret 2; }
+    if (r.rect.r.x != 21.0 || r.rect.r.w != 20.0)                { ret 3; }
+    if (r.rect.c != color.pack(color.rgba(0.5, 0.25, 0.0, 0.5))) { ret 4; }
 
-    # a segment crossing the line is two triangles meeting on it
-    var cross: [2]geom.Vec2 = [2]geom.Vec2{geom.vec2(0.0, 10.0), geom.vec2(10.0, 30.0)};
-    area(?l, ?cross[0], 2, 20.0, c);
-    if (vert_count(?l) != 11 || index_count(?l) != 18) { ret 4; }
-    val m: tess.Vert = verts(?l)[10];
-    if (m.x != 10.0 || m.y != 40.0) { ret 5; }
+    # a round keeps its device rect and fits its radii to it
+    round(?l, geom.rect(10.0, 10.0, 10.0, 6.0), geom.radii(5.0), c);
+    val o: prim.Prim = prims(?l)[1];
+    if (!sel o.round)                               { ret 5; }
+    if (o.round.r.w != 20.0 || o.round.q.tl != 6.0) { ret 6; }
 
-    # wholly outside the clip, nothing
-    var far: [2]geom.Vec2 = [2]geom.Vec2{geom.vec2(200.0, 10.0), geom.vec2(210.0, 30.0)};
-    area(?l, ?far[0], 2, 20.0, c);
-    if (vert_count(?l) != 11) { ret 6; }
+    # a circle, a border and a ring scale their lengths
+    circle(?l, geom.vec2(20.0, 20.0), 4.0, c);
+    stroke(?l, geom.rect(10.0, 10.0, 20.0, 20.0), geom.radii(0.0), 1.5, c);
+    ring(?l, geom.vec2(20.0, 20.0), 4.0, 1.0, c);
+    val ci: prim.Prim = prims(?l)[2];
+    val bo: prim.Prim = prims(?l)[3];
+    val ri: prim.Prim = prims(?l)[4];
+    if (!sel ci.circle)                              { ret 7; }
+    if (!sel bo.border)                              { ret 7; }
+    if (!sel ri.ring)                                { ret 7; }
+    if (ci.circle.o.x != 40.0 || ci.circle.r != 8.0) { ret 8; }
+    if (bo.border.w != 3.0 || ri.ring.w != 2.0)      { ret 9; }
+
+    # a ring too wide for a hole is a circle
+    ring(?l, geom.vec2(20.0, 20.0), 2.0, 5.0, c);
+    val ps: *prim.Prim = prims(?l);
+    if (!sel ps[5].circle) { ret 10; }
+
+    # points go to the point buffer in device pixels, an area's line snapped
+    var pts: [3]geom.Vec2 = [3]geom.Vec2{geom.vec2(0.0, 10.0), geom.vec2(10.0, 4.0), geom.vec2(20.0, 8.0)};
+    polyline(?l, ?pts[0], 3, true, 1.0, c);
+    area(?l, ?pts[0], 3, 20.3, c);
+    val pl: prim.Prim = prims(?l)[6];
+    val ar: prim.Prim = prims(?l)[7];
+    if (!sel pl.polyline)                                { ret 11; }
+    if (!sel ar.area)                                    { ret 11; }
+    if (pl.polyline.first != 0 || pl.polyline.n != 3)    { ret 12; }
+    if (!pl.polyline.closed || pl.polyline.w != 2.0)     { ret 13; }
+    if (ar.area.first != 3 || ar.area.base != 41.0)      { ret 14; }
+    if (point_count(?l) != 6 || points(?l)[4].x != 20.0) { ret 15; }
+
+    # a gradient carries both ends, a shadow its spread
+    gradient(?l, geom.rect(0.0, 0.0, 10.0, 10.0), geom.radii(0.0), geom.vec2(0.0, 0.0), c, geom.vec2(10.0, 0.0), color.rgb(0.0, 0.0, 1.0));
+    shadow(?l, geom.rect(10.0, 10.0, 10.0, 10.0), 2.0, 6.0, c);
+    val gr: prim.Prim = prims(?l)[8];
+    val sh: prim.Prim = prims(?l)[9];
+    if (!sel gr.gradient)                                            { ret 16; }
+    if (!sel sh.shadow)                                              { ret 16; }
+    if (gr.gradient.b.x != 20.0 || gr.gradient.c1 == gr.gradient.c0) { ret 17; }
+    if (sh.shadow.spread != 12.0 || sh.shadow.radius != 4.0)         { ret 18; }
 
     val fe: err[allo.Error] = free(?l);
     if (sel fe.err) { ret 1; }
 }
 
-test trace__a_quad_a_segment_across_the_line {
-    var a:    allo.Allocator;
-    val made: err[allo.Error] = page.make(?a);
-    if (sel made.err) { ret 1; }
-    var l:  List;
-    val ie: err[allo.Error] = init(?l, ?a);
-    if (sel ie.err) { ret 1; }
+test fill_path__flattened_into_contours_of_device_points {
+    var a: allo.Allocator;
+    var l: List;
+    if (!fixture(?a, ?l)) { ret 1; }
 
-    begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 1.0);
-    val c: color.Color = color.rgb(1.0, 1.0, 1.0);
+    begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 2.0);
 
-    # a level line 3 px wide: a 2 px core and a pixel of fade each side
-    var pts: [3]geom.Vec2 = [3]geom.Vec2{geom.vec2(10.0, 20.0), geom.vec2(20.0, 20.0), geom.vec2(30.0, 20.0)};
-    trace(?l, ?pts[0], 3, 3.0, c);
-    if (vert_count(?l) != 16 || index_count(?l) != 36) { ret 2; }
-    val vs: *tess.Vert = verts(?l);
-    if (vs[4].y != 22.0 || vs[5].y != 21.0 || vs[6].y != 19.0 || vs[7].y != 18.0) { ret 3; }
-    # the fade is clear at its outer edge and solid at the core
-    if (tess.alpha(vs[4]) != 0.0 || tess.alpha(vs[5]) != 1.0) { ret 4; }
+    # an outline and a hole, then an open stroke after them
+    var p: path.Path = path.init(?a);
+    path.move(?p, 0.0, 0.0);
+    path.line(?p, 20.0, 0.0);
+    path.line(?p, 20.0, 20.0);
+    path.close(?p);
+    path.move(?p, 5.0, 5.0);
+    path.line(?p, 10.0, 5.0);
+    path.line(?p, 10.0, 10.0);
+    path.close(?p);
+    fill_path(?l, ?p, geom.vec2(1.0, 1.0), 1.0, color.rgb(1.0, 1.0, 1.0));
+    path.reset(?p);
+    path.move(?p, 0.0, 0.0);
+    path.line(?p, 10.0, 0.0);
+    stroke_path(?l, ?p, geom.vec2(0.0, 0.0), 1.0, 1.0, color.rgb(1.0, 1.0, 1.0));
 
+    if (prim_count(?l) != 2 || contour_count(?l) != 3) { ret 2; }
+    val f: prim.Prim = prims(?l)[0];
+    val s: prim.Prim = prims(?l)[1];
+    if (!sel f.fill)                                { ret 3; }
+    if (!sel s.stroke)                              { ret 3; }
+    if (f.fill.first != 0 || f.fill.count != 2)     { ret 4; }
+    if (s.stroke.first != 2 || s.stroke.count != 1) { ret 5; }
+
+    val cs: *prim.Contour = contours(?l);
+    if (!cs[0].closed || !cs[1].closed || cs[2].closed) { ret 6; }
+    if (cs[1].first != cs[0].first + cs[0].n)           { ret 7; }
+    val q: geom.Vec2 = points(?l)[cs[0].first + 1];
+    if (q.x != 42.0 || q.y != 2.0) { ret 8; }
+
+    val pe: err[allo.Error] = path.free(?p);
+    if (sel pe.err) { ret 1; }
     val fe: err[allo.Error] = free(?l);
     if (sel fe.err) { ret 1; }
 }
 
 test run__quads_tested_only_when_the_box_leaves_the_clip {
-    var a:    allo.Allocator;
-    val made: err[allo.Error] = page.make(?a);
-    if (sel made.err) { ret 1; }
-    var l:  List;
-    val ie: err[allo.Error] = init(?l, ?a);
-    if (sel ie.err) { ret 1; }
+    var a: allo.Allocator;
+    var l: List;
+    if (!fixture(?a, ?l)) { ret 1; }
 
     begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 2.0);
     val c: color.Color = color.rgb(1.0, 1.0, 1.0);
@@ -1255,18 +1132,60 @@ test run__quads_tested_only_when_the_box_leaves_the_clip {
     var r: Run = run(?l, 2, geom.rect(10.0, 10.0, 20.0, 10.0), c);
     if (!r.ok || r.clip) { ret 2; }
     run_quad(?l, ?r, 0, 20.0, 20.0, 30.0, 30.0, tess.uv(0.0, 0.0), tess.uv(1.0, 1.0));
-    if (vert_count(?l) != 4) { ret 3; }
+    if (quad_count(?l) != 1) { ret 3; }
 
     # across the edge: the quad past it is dropped, the one inside kept
     r = run(?l, 2, geom.rect(90.0, 10.0, 40.0, 10.0), c);
     if (!r.ok || !r.clip) { ret 4; }
     run_quad(?l, ?r, 0, 182.0, 20.0, 190.0, 30.0, tess.uv(0.0, 0.0), tess.uv(1.0, 1.0));
     run_quad(?l, ?r, 0, 210.0, 20.0, 220.0, 30.0, tess.uv(0.0, 0.0), tess.uv(1.0, 1.0));
-    if (vert_count(?l) != 8) { ret 5; }
+    if (quad_count(?l) != 2) { ret 5; }
 
     # wholly outside, or clear: nothing
     if (run(?l, 2, geom.rect(200.0, 10.0, 20.0, 10.0), c).ok)                             { ret 6; }
     if (run(?l, 2, geom.rect(10.0, 10.0, 20.0, 10.0), color.rgba(1.0, 1.0, 1.0, 0.0)).ok) { ret 7; }
+
+    val fe: err[allo.Error] = free(?l);
+    if (sel fe.err) { ret 1; }
+}
+
+test run__one_quads_primitive_a_page_and_a_new_one_after_another_call {
+    var a: allo.Allocator;
+    var l: List;
+    if (!fixture(?a, ?l)) { ret 1; }
+
+    begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 1.0);
+    val c: color.Color = color.rgb(1.0, 1.0, 1.0);
+    val t: tess.Uv     = tess.uv(0.0, 0.0);
+
+    # two quads on page 0, one on page 1, then page 0 again after a rect
+    var r: Run = run(?l, 5, geom.rect(0.0, 0.0, 80.0, 20.0), c);
+    run_quad(?l, ?r, 0, 0.0, 0.0, 8.0, 10.0, t, t);
+    run_quad(?l, ?r, 0, 10.0, 0.0, 18.0, 10.0, t, t);
+    run_quad(?l, ?r, 1, 20.0, 0.0, 28.0, 10.0, t, t);
+    rect(?l, geom.rect(0.0, 30.0, 10.0, 10.0), c);
+    run_quad(?l, ?r, 1, 30.0, 0.0, 38.0, 10.0, t, t);
+    # a clip change ends the open primitive too
+    set_clip(?l, geom.rect(0.0, 0.0, 50.0, 50.0));
+    run_quad(?l, ?r, 1, 40.0, 0.0, 48.0, 10.0, t, t);
+    finish(?l);
+
+    if (prim_count(?l) != 5 || quad_count(?l) != 5 || span_count(?l) != 2) { ret 2; }
+    val ps: *prim.Prim = prims(?l);
+    if (!sel ps[2].rect) { ret 3; }
+    # each quads primitive's count, and where its quads start
+    var want: [5]u32 = [5]u32{2, 1, 0, 1, 1};
+    var at:   [5]u32 = [5]u32{0, 2, 0, 3, 4};
+    var i:    usize  = 0;
+    for (i < 5) {
+        if (i != 2) {
+            if (!sel ps[i].quads)                                           { ret 4; }
+            if (ps[i].quads.count != want[i] || ps[i].quads.first != at[i]) { ret 5; }
+        }
+        i = i + 1;
+    }
+    if (sel ps[1].quads && ps[1].quads.page != 1) { ret 6; }
+    if (quads(?l)[2].x0 != 20.0)                  { ret 8; }
 
     val fe: err[allo.Error] = free(?l);
     if (sel fe.err) { ret 1; }

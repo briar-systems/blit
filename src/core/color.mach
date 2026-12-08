@@ -115,6 +115,22 @@ pub fun pack(c: Color) Rgba8 {
     ret byte(c.r) | (byte(c.g) << 8) | (byte(c.b) << 16) | (byte(c.a) << 24);
 }
 
+# a packed color back as four channels, the inverse of pack
+# ---
+# c:   the packed premultiplied color
+# ret: the premultiplied color, each channel a byte over 255
+#[inline("always")]
+pub fun unpack(c: Rgba8) Color {
+    val k: f32 = 1.0 / 255.0;
+
+    ret Color{
+        r: (c & 0xFF)::f32 * k,
+        g: ((c >> 8) & 0xFF)::f32 * k,
+        b: ((c >> 16) & 0xFF)::f32 * k,
+        a: (c >> 24)::f32 * k
+    };
+}
+
 # relative luminance, for picking legible text over a fill
 # ---
 # c:   the color
