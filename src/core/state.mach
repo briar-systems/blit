@@ -48,11 +48,12 @@ rec Entry {
     used:   bool;
 }
 
-# the fallback block for a refused allocation
+# the fallback block for a refused allocation, aligned for any kept type up to 16
 # ---
 # bytes: the block, SCRATCH bytes
+#[align(16)]
 rec Scratch {
-    bytes: [1024]u8;
+    bytes: [SCRATCH]u8;
 }
 
 # every kept block, by id and type
@@ -265,8 +266,11 @@ fun slot(s: *Store, id: u64, kind: u64, size: usize, align: usize) ptr {
 # id:  the id
 # ret: the kept T, or the zeroed scratch block when the allocator refuses
 pub fun get[T](s: *Store, id: u64) *T {
-    $if ($size_of(T) > 1024) {
+    $if ($size_of(T) > $size_of(Scratch)) {
         $error("state larger than the store's scratch block");
+    }
+    $if ($align_of(T) > $align_of(Scratch)) {
+        $error("state aligned past the store's scratch block");
     }
 
     val p: ptr = slot(s, id, $type_id(T), $size_of(T), $align_of(T));
@@ -442,4 +446,10 @@ test get__zeroed_kept_and_swept {
     pin[u64](?s, 7, true);
     val fe: err[allo.Error] = free(?s);
     if (sel fe.err) { ret 1; }
+}
+
+# the scratch block suits any type up to its alignment
+test scratch__is_aligned_for_wide_types {
+    if ($align_of(Scratch) < 16)                { ret 1; }
+    if (($offset_of(Store, scratch) % 16) != 0) { ret 2; }
 }
