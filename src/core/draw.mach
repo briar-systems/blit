@@ -23,6 +23,7 @@ use allo: std.allocator;
 use std.allocator.page;
 use std.collections.sort;
 use vec: std.collections.vector;
+use std.math.float.sqrt_f32;
 
 # what a command samples: an atlas page the host uploads, or a host texture
 # ---
@@ -219,6 +220,7 @@ pub fun cmd_count(l: *List) usize {
 # a:   one texture
 # b:   the other
 # ret: true when both are the same page or the same image
+#[inline("always")]
 fun same_tex(a: Tex, b: Tex) bool {
     if (sel a.atlas) {
         if (sel b.atlas) { ret a.atlas == b.atlas; }
@@ -252,6 +254,7 @@ fun close(l: *List) {
 # ---
 # l: the list
 # t: the texture later calls sample
+#[inline("always")]
 fun want(l: *List, t: Tex) {
     if (same_tex(l.cur.tex, t)) { ret; }
 
@@ -262,6 +265,7 @@ fun want(l: *List, t: Tex) {
 # make sure the open command samples an atlas page for a solid shape
 # ---
 # l: the list
+#[inline("always")]
 fun solid_tex(l: *List) {
     if (sel l.cur.tex.atlas) { ret; }
 
@@ -356,6 +360,7 @@ fun device(l: *List, r: geom.Rect) geom.Rect {
 # l:   the list
 # c:   the straight-alpha color
 # ret: c faded by the list's opacity and premultiplied
+#[inline("always")]
 fun ink(l: *List, c: color.Color) color.Color {
     ret color.premultiply(color.fade(c, l.alpha));
 }
@@ -379,6 +384,7 @@ fun white(l: *List, c: color.Color) tess.Brush {
 # r:   the rect, in logical pixels
 # m:   the margin it grows by, for a feathered edge
 # ret: true when nothing of it can show
+#[inline("always")]
 fun hidden(l: *List, r: geom.Rect, m: f32) bool {
     val c: geom.Rect = l.cur.clip;
 
@@ -394,6 +400,7 @@ fun hidden(l: *List, r: geom.Rect, m: f32) bool {
 # ---
 # l: the list
 # e: the result of a write into the mesh
+#[inline("always")]
 fun record(l: *List, e: err[allo.Error]) {
     if (sel e.err) { l.oom = true; }
 }
@@ -410,10 +417,15 @@ fun record(l: *List, e: err[allo.Error]) {
 # u1: right u
 # v1: bottom v
 # c:  the premultiplied color
+#[inline("always")]
 fun quad_dev(l: *List, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, c: color.Color) {
-    var b: tess.Brush = tess.solid(c, 0.0, 0.0);
+    val room: err[allo.Error] = tess.reserve(?l.mesh, 4, 6);
+    if (sel room.err) {
+        l.oom = true;
+        ret;
+    }
 
-    record(l, tess.rect(?l.mesh, x0, y0, x1, y1, u0, v0, u1, v1, ?b));
+    tess.quad(?l.mesh, x0, y0, x1, y1, u0, v0, u1, v1, c);
 }
 
 # a solid axis-aligned rect, unfeathered
@@ -462,6 +474,74 @@ pub fun texel(l: *List, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, 
     l.page = page;
 
     quad_dev(l, x0, y0, x1, y1, u0, v0, u1, v1, ink(l, c));
+}
+
+# a run of atlas quads in one color, as the glyphs of a line, set up once
+# ---
+# ic:   the premultiplied color
+# inv:  logical pixels per device pixel
+# clip: some quad may fall outside the clip, so each is tested
+# ok:   room was reserved and the run is visible
+pub rec Run {
+    ic:   color.Color;
+    inv:  f32;
+    clip: bool;
+    ok:   bool;
+}
+
+# start a run of up to n atlas quads inside box
+#
+# the room for every quad and the color are settled here, and a box wholly
+# inside the clip spares each quad its own test.
+# ---
+# l:   the list
+# n:   the most quads the run holds
+# box: a rect holding every quad, in logical pixels
+# c:   the color
+# ret: the run, not ok when nothing of it shows or room was refused
+pub fun run(l: *List, n: usize, box: geom.Rect, c: color.Color) Run {
+    var r: Run;
+    if (n == 0 || c.a <= 0.0 || hidden(l, box, 0.0)) { ret r; }
+
+    val room: err[allo.Error] = tess.reserve(?l.mesh, n * 4, n * 6);
+    if (sel room.err) {
+        l.oom = true;
+        ret r;
+    }
+
+    val cl: geom.Rect = l.cur.clip;
+    r.ic   = ink(l, c);
+    r.inv  = 1.0 / l.scale;
+    r.clip = box.x < cl.x || box.y < cl.y || box.x + box.w > cl.x + cl.w || box.y + box.h > cl.y + cl.h;
+    r.ok   = true;
+
+    ret r;
+}
+
+# one quad of a run sampling an atlas page, in device pixels
+# ---
+# l:    the list
+# r:    the run, ok
+# page: the atlas page
+# x0:   left
+# y0:   top
+# x1:   right
+# y1:   bottom
+# u0:   left u
+# v0:   top v
+# u1:   right u
+# v1:   bottom v
+#[inline("always")]
+pub fun run_quad(l: *List, r: *Run, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32) {
+    if (r.clip) {
+        val k: f32 = r.inv;
+        if (hidden(l, geom.Rect{x: x0 * k, y: y0 * k, w: (x1 - x0) * k, h: (y1 - y0) * k}, 0.0)) { ret; }
+    }
+
+    want(l, Tex.atlas{page});
+    l.page = page;
+
+    tess.quad(?l.mesh, x0, y0, x1, y1, u0, v0, u1, v1, r.ic);
 }
 
 # a host texture drawn into r, sampling uv (0..1), tinted by c
@@ -769,6 +849,148 @@ pub fun polyline(l: *List, pts: *geom.Vec2, n: usize, closed: bool, w: f32, c: c
     put_stroke(l, w, tess.JOIN_ROUND, c);
 }
 
+# the area between a polyline whose x never decreases and a horizontal line
+#
+# two vertices a point, one on the polyline and one on the line below it, and a
+# segment crossing the line splits there, so it costs n whatever the shape. its
+# sloped edge is unfeathered, for a polyline stroked over it as a plot does, and
+# the line lands on whole device pixels.
+# ---
+# l:    the list
+# pts:  the points, left to right, in logical pixels
+# n:    the number of points
+# base: the line's y, in logical pixels
+# c:    the color
+pub fun area(l: *List, pts: *geom.Vec2, n: usize, base: f32, c: color.Color) {
+    if (n < 2 || c.a <= 0.0) { ret; }
+
+    val k:  f32   = l.scale;
+    val y:  f32   = geom.round(base * k);
+    var lo: f32   = base;
+    var hi: f32   = base;
+    var i:  usize = 0;
+    for (i < n) {
+        lo = geom.min(lo, pts[i].y);
+        hi = geom.max(hi, pts[i].y);
+        i  = i + 1;
+    }
+    val x0: f32 = pts[0].x;
+    if (hidden(l, geom.Rect{x: x0, y: lo, w: pts[n - 1].x - x0, h: hi - lo}, 0.0)) { ret; }
+
+    # a crossing adds a vertex and keeps the segment's two triangles
+    val room: err[allo.Error] = tess.reserve(?l.mesh, n * 3, (n - 1) * 6);
+    if (sel room.err) {
+        l.oom = true;
+        ret;
+    }
+
+    solid_tex(l);
+    var wu: f32;
+    var wv: f32;
+    atlas.white_uv(?wu, ?wv);
+    val ic: color.Color = ink(l, c);
+    val m:  *tess.Mesh  = ?l.mesh;
+
+    var ax: f32 = pts[0].x * k;
+    var ay: f32 = pts[0].y * k;
+    var ta: u32 = tess.put(m, tess.vert(ax, ay, wu, wv, ic));
+    var ba: u32 = tess.put(m, tess.vert(ax, y, wu, wv, ic));
+    i = 1;
+    for (i < n) {
+        val zx: f32 = pts[i].x * k;
+        val zy: f32 = pts[i].y * k;
+        val tz: u32 = tess.put(m, tess.vert(zx, zy, wu, wv, ic));
+        val bz: u32 = tess.put(m, tess.vert(zx, y, wu, wv, ic));
+
+        if ((ay < y && zy > y) || (ay > y && zy < y)) {
+            val xc: f32 = ax + (zx - ax) * (y - ay) / (zy - ay);
+            val cr: u32 = tess.put(m, tess.vert(xc, y, wu, wv, ic));
+            tess.tri(m, ta, cr, ba);
+            tess.tri(m, cr, tz, bz);
+        }
+        or { tess.quad_tris(m, ta, tz, bz, ba); }
+
+        ax = zx;
+        ay = zy;
+        ta = tz;
+        ba = bz;
+        i  = i + 1;
+    }
+}
+
+# a thin line through n points
+#
+# each segment is its own quad across the line: a core w wide with a pixel of
+# fade either side. it costs n whatever the shape and keeps its width on every
+# slope. the joins are left open, a notch at a sharp turn that a line a few
+# pixels wide barely shows, where a miter would run past the point it turns at.
+# ---
+# l:   the list
+# pts: the points, in logical pixels
+# n:   the number of points
+# w:   the width, in logical pixels
+# c:   the color
+pub fun trace(l: *List, pts: *geom.Vec2, n: usize, w: f32, c: color.Color) {
+    if (n < 2 || w <= 0.0 || c.a <= 0.0) { ret; }
+
+    var lo: geom.Vec2 = pts[0];
+    var hi: geom.Vec2 = pts[0];
+    var i:  usize     = 1;
+    for (i < n) {
+        lo = geom.Vec2{x: geom.min(lo.x, pts[i].x), y: geom.min(lo.y, pts[i].y)};
+        hi = geom.Vec2{x: geom.max(hi.x, pts[i].x), y: geom.max(hi.y, pts[i].y)};
+        i  = i + 1;
+    }
+    if (hidden(l, geom.Rect{x: lo.x, y: lo.y, w: hi.x - lo.x, h: hi.y - lo.y}, w)) { ret; }
+
+    val room: err[allo.Error] = tess.reserve(?l.mesh, (n - 1) * 8, (n - 1) * 18);
+    if (sel room.err) {
+        l.oom = true;
+        ret;
+    }
+
+    solid_tex(l);
+    var wu: f32;
+    var wv: f32;
+    atlas.white_uv(?wu, ?wv);
+    val k:    f32         = l.scale;
+    val ic:   color.Color = ink(l, c);
+    val none: color.Color = color.rgba(0.0, 0.0, 0.0, 0.0);
+    val m:    *tess.Mesh  = ?l.mesh;
+    # the solid core and the fade beyond it, in device pixels from the middle
+    val core: f32 = geom.max(w * k - 1.0, 0.0) * 0.5;
+    val edge: f32 = core + 1.0;
+
+    i = 1;
+    for (i < n) {
+        val ax: f32 = pts[i - 1].x * k;
+        val ay: f32 = pts[i - 1].y * k;
+        val zx: f32 = pts[i].x * k;
+        val zy: f32 = pts[i].y * k;
+        val dx: f32 = zx - ax;
+        val dy: f32 = zy - ay;
+        val d2: f32 = dx * dx + dy * dy;
+        if (d2 > 0.0) {
+            # the unit normal to the segment
+            val inv: f32 = 1.0 / sqrt_f32(d2);
+            val nx:  f32 = -dy * inv;
+            val ny:  f32 = dx * inv;
+            val v:   u32 = tess.put(m, tess.vert(ax + nx * edge, ay + ny * edge, wu, wv, none));
+            tess.put(m, tess.vert(ax + nx * core, ay + ny * core, wu, wv, ic));
+            tess.put(m, tess.vert(ax - nx * core, ay - ny * core, wu, wv, ic));
+            tess.put(m, tess.vert(ax - nx * edge, ay - ny * edge, wu, wv, none));
+            tess.put(m, tess.vert(zx + nx * edge, zy + ny * edge, wu, wv, none));
+            tess.put(m, tess.vert(zx + nx * core, zy + ny * core, wu, wv, ic));
+            tess.put(m, tess.vert(zx - nx * core, zy - ny * core, wu, wv, ic));
+            tess.put(m, tess.vert(zx - nx * edge, zy - ny * edge, wu, wv, none));
+            tess.quad_tris(m, v, v + 4, v + 5, v + 1);
+            tess.quad_tris(m, v + 1, v + 5, v + 6, v + 2);
+            tess.quad_tris(m, v + 2, v + 6, v + 7, v + 3);
+        }
+        i = i + 1;
+    }
+}
+
 # a convex polygon through n points
 # ---
 # l:   the list
@@ -955,6 +1177,96 @@ test rect__culled_outside_clip {
     if (vert_count(?l) != 0) { ret 2; }
     round(?l, geom.rect(10.0, 10.0, 30.0, 20.0), geom.radii(4.0), color.rgb(1.0, 0.0, 0.0));
     if (vert_count(?l) == 0) { ret 3; }
+
+    val fe: err[allo.Error] = free(?l);
+    if (sel fe.err) { ret 1; }
+}
+
+test area__two_vertices_a_point_split_where_it_crosses_the_line {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var l:  List;
+    val ie: err[allo.Error] = init(?l, ?a);
+    if (sel ie.err) { ret 1; }
+
+    begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 2.0);
+    val c: color.Color = color.rgb(1.0, 1.0, 1.0);
+
+    # above the line throughout: two vertices a point and two triangles a segment
+    var up: [3]geom.Vec2 = [3]geom.Vec2{geom.vec2(0.0, 10.0), geom.vec2(10.0, 4.0), geom.vec2(20.0, 8.0)};
+    area(?l, ?up[0], 3, 20.3, c);
+    if (vert_count(?l) != 6 || index_count(?l) != 12) { ret 2; }
+    # the line lands on a whole device pixel
+    if (verts(?l)[1].y != 41.0) { ret 3; }
+
+    # a segment crossing the line is two triangles meeting on it
+    var cross: [2]geom.Vec2 = [2]geom.Vec2{geom.vec2(0.0, 10.0), geom.vec2(10.0, 30.0)};
+    area(?l, ?cross[0], 2, 20.0, c);
+    if (vert_count(?l) != 11 || index_count(?l) != 18) { ret 4; }
+    val m: tess.Vert = verts(?l)[10];
+    if (m.x != 10.0 || m.y != 40.0) { ret 5; }
+
+    # wholly outside the clip, nothing
+    var far: [2]geom.Vec2 = [2]geom.Vec2{geom.vec2(200.0, 10.0), geom.vec2(210.0, 30.0)};
+    area(?l, ?far[0], 2, 20.0, c);
+    if (vert_count(?l) != 11) { ret 6; }
+
+    val fe: err[allo.Error] = free(?l);
+    if (sel fe.err) { ret 1; }
+}
+
+test trace__a_quad_a_segment_across_the_line {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var l:  List;
+    val ie: err[allo.Error] = init(?l, ?a);
+    if (sel ie.err) { ret 1; }
+
+    begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 1.0);
+    val c: color.Color = color.rgb(1.0, 1.0, 1.0);
+
+    # a level line 3 px wide: a 2 px core and a pixel of fade each side
+    var pts: [3]geom.Vec2 = [3]geom.Vec2{geom.vec2(10.0, 20.0), geom.vec2(20.0, 20.0), geom.vec2(30.0, 20.0)};
+    trace(?l, ?pts[0], 3, 3.0, c);
+    if (vert_count(?l) != 16 || index_count(?l) != 36) { ret 2; }
+    val vs: *tess.Vert = verts(?l);
+    if (vs[4].y != 22.0 || vs[5].y != 21.0 || vs[6].y != 19.0 || vs[7].y != 18.0) { ret 3; }
+    # the fade is clear at its outer edge and solid at the core
+    if (vs[4].a != 0.0 || vs[5].a != 1.0) { ret 4; }
+
+    val fe: err[allo.Error] = free(?l);
+    if (sel fe.err) { ret 1; }
+}
+
+test run__quads_tested_only_when_the_box_leaves_the_clip {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var l:  List;
+    val ie: err[allo.Error] = init(?l, ?a);
+    if (sel ie.err) { ret 1; }
+
+    begin(?l, geom.rect(0.0, 0.0, 100.0, 100.0), 2.0);
+    val c: color.Color = color.rgb(1.0, 1.0, 1.0);
+
+    # wholly inside: no test a quad
+    var r: Run = run(?l, 2, geom.rect(10.0, 10.0, 20.0, 10.0), c);
+    if (!r.ok || r.clip) { ret 2; }
+    run_quad(?l, ?r, 0, 20.0, 20.0, 30.0, 30.0, 0.0, 0.0, 1.0, 1.0);
+    if (vert_count(?l) != 4) { ret 3; }
+
+    # across the edge: the quad past it is dropped, the one inside kept
+    r = run(?l, 2, geom.rect(90.0, 10.0, 40.0, 10.0), c);
+    if (!r.ok || !r.clip) { ret 4; }
+    run_quad(?l, ?r, 0, 182.0, 20.0, 190.0, 30.0, 0.0, 0.0, 1.0, 1.0);
+    run_quad(?l, ?r, 0, 210.0, 20.0, 220.0, 30.0, 0.0, 0.0, 1.0, 1.0);
+    if (vert_count(?l) != 8) { ret 5; }
+
+    # wholly outside, or clear: nothing
+    if (run(?l, 2, geom.rect(200.0, 10.0, 20.0, 10.0), c).ok)                             { ret 6; }
+    if (run(?l, 2, geom.rect(10.0, 10.0, 20.0, 10.0), color.rgba(1.0, 1.0, 1.0, 0.0)).ok) { ret 7; }
 
     val fe: err[allo.Error] = free(?l);
     if (sel fe.err) { ret 1; }
