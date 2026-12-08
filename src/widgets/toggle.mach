@@ -1,4 +1,4 @@
-# an on/off switch across the row, its label on the left
+# an on/off switch sized to its label, the label on the right
 
 use std.types.bool.bool;
 use std.types.bool.true;

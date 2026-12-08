@@ -1,4 +1,4 @@
-# a horizontal slider over a range, its label on the left and value on the right
+# a horizontal slider over a range, its value inside the track and its label on the right
 
 use std.types.bool.true;
 use std.types.string.str;
