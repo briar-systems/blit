@@ -13,17 +13,11 @@ use std.types.size.usize;
 use allo: std.allocator;
 use std.allocator.page;
 
-# side of every page in texels
-pub val PAGE_SIDE: usize = 512;
+pub val PAGE_SIDE: usize = 512; # side of every page in texels
+pub val PAGE_MAX:  usize = 16; # most pages one atlas opens before it refuses glyphs
 
-# most pages one atlas opens before it refuses glyphs
-pub val PAGE_MAX: usize = 16;
-
-# transparent texels kept around every packed glyph
-val GUTTER: usize = 1;
-
-# side of the white block in the top-left corner of every page
-val WHITE: usize = 4;
+val GUTTER: usize = 1; # transparent texels kept around every packed glyph
+val WHITE:  usize = 4; # side of the white block in the top-left corner of every page
 
 # a rect of texels, [x0, x1) x [y0, y1), empty when x1 <= x0
 # ---

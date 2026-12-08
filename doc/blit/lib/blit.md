@@ -13,7 +13,7 @@ Source: [`src/lib/blit.mach`](../../../src/lib/blit.mach)
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
-| `VERSION` | `str` | `"0.15.0"` | the library version |
+| `VERSION` | `str` | `$mach.project.version` | the library version |
 
 ## Forwards
 

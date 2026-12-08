@@ -23,11 +23,8 @@ use blit.widgets.paint;
 use blit.widgets.probe;
 use allo: std.allocator;
 
-# seconds the pointer rests before a tooltip shows
-pub val DELAY: f64 = 0.5;
-
-# widest a text tooltip grows before it wraps
-pub val WIDTH: f32 = 280.0;
+pub val DELAY: f64 = 0.5; # seconds the pointer rests before a tooltip shows
+pub val WIDTH: f32 = 280.0; # widest a text tooltip grows before it wraps
 
 # an open or closed custom tooltip, passed from begin to end
 # ---

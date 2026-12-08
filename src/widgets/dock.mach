@@ -65,11 +65,8 @@ use blit.widgets.window;
 use allo: std.allocator;
 use vec:  std.collections.vector;
 
-# the share of a leaf a window docked at one of its edges takes
-pub val SHARE: f32 = 0.5;
-
-# the share of the whole space a window docked at one of its outer edges takes
-pub val OUTER: f32 = 0.25;
+pub val SHARE: f32 = 0.5; # the share of a leaf a window docked at one of its edges takes
+pub val OUTER: f32 = 0.25; # the share of the whole space a window docked at one of its outer edges takes
 
 # the modifiers that, held, keep a drag from docking, unless set_suppress says
 # otherwise
@@ -110,11 +107,8 @@ val ACT_FLOAT: u8 = 1;
 val ACT_MOVE:  u8 = 2;
 val ACT_DOCK:  u8 = 3;
 
-# a tab arrived from another bar, resolved to ACT_MOVE once every bar is laid out
-val ACT_ARRIVE: u8 = 4;
-
-# rank a window docked at the end of a stack takes, past any real index
-val LAST: f64 = 1.0e9;
+val ACT_ARRIVE: u8  = 4; # a tab arrived from another bar, resolved to ACT_MOVE once every bar is laid out
+val LAST:       f64 = 1.0e9; # rank a window docked at the end of a stack takes, past any real index
 
 # the layer key drop zones draw in, above every window and below a drag's
 # preview

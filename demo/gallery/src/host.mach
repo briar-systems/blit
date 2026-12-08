@@ -19,14 +19,9 @@ use gl.lib.gl;
 use glfwc: glfw.c;
 use glfw.lib.glfw;
 
-# most key presses kept between frames
-val MAX_KEYS: usize = 64;
-
-# most bytes of typed text kept between frames, the terminator included
-val MAX_TEXT: usize = 256;
-
-# most atlas pages the renderer holds textures for
-val MAX_PAGES: usize = 16;
+val MAX_KEYS:  usize = 64; # most key presses kept between frames
+val MAX_TEXT:  usize = 256; # most bytes of typed text kept between frames, the terminator included
+val MAX_PAGES: usize = 16; # most atlas pages the renderer holds textures for
 
 # the window, the input gathered between frames, and the renderer's gl objects
 # ---

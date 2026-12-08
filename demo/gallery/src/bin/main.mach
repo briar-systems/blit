@@ -17,8 +17,7 @@ use blit.widgets.persist;
 use gallery.app;
 use gallery.host;
 
-# where the gallery keeps its window and dock layout between runs
-val LAYOUT: str = "out/gallery.layout";
+val LAYOUT: str = "out/gallery.layout"; # where the gallery keeps its window and dock layout between runs
 
 # restore the layout a previous run saved, if any
 # ---
