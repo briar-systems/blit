@@ -110,7 +110,7 @@ pub fun init(f: *Text, a: *allo.Allocator) err[allo.Error] {
     forget(f);
     val at: err[allo.Error] = atlas.init(?f.atlas, a);
     if (sel at.err) {
-        val freed: err[allo.Error] = allo.deallocate[Hot](a, f.hot, HOT_SLOTS::usize);
+        allo.deallocate[Hot](a, f.hot, HOT_SLOTS::usize);
         f.hot = nil;
     }
     ret at;
@@ -236,8 +236,8 @@ fun entry(f: *Text, si: u32, id: u32, scale: f32) Entry {
     var k:     Key         = Key{source: si, id: id, scale: scale:~u32};
     val known: opt[*Entry] = gmap.get[Key, Entry](?f.cache, ?k);
     if (sel known.some) { ret @known.some; }
-    val e:    Entry                 = resolve(?f.srcs[si], id, scale);
-    val kept: res[bool, allo.Error] = gmap.insert[Key, Entry](?f.cache, k, e);
+    val e: Entry = resolve(?f.srcs[si], id, scale);
+    gmap.insert[Key, Entry](?f.cache, k, e);
     ret e;
 }
 
@@ -474,8 +474,8 @@ fun place_in(f: *Text, si: u32, id: u32, sc: f32) Placed {
     or (e.state == 2)                          { ret e.placed; }
     or (e.state == 3 && e.at == f.atlas.frame) { ret e.placed; }
     rasterise(f, si, e, sc);
-    var k:    Key                   = Key{source: si, id: id, scale: sc:~u32};
-    val kept: res[bool, allo.Error] = gmap.insert[Key, Entry](?f.cache, k, @e);
+    var k: Key = Key{source: si, id: id, scale: sc:~u32};
+    gmap.insert[Key, Entry](?f.cache, k, @e);
     ret e.placed;
 }
 
@@ -584,7 +584,7 @@ pub fun lines(t: *Text, f: Font, k: f32, s: str, n: usize, w: f32) usize {
     var i:     usize = 0;
     for (i < n) {
         var after: usize = n;
-        val e:     usize = wrap(t, f, k, s, n, i, w, ?after);
+        wrap(t, f, k, s, n, i, w, ?after);
         count = count + 1;
         if (after <= i) { brk; }
         i = after;
@@ -659,8 +659,13 @@ fun ellipsis(t: *Text, f: Font, k: f32) str {
 # draw one line cut to w logical pixels with an ellipsis where it overflows
 pub fun draw_fit(t: *Text, l: *draw.List, f: Font, s: str, x: f32, y: f32, w: f32, c: color.Color) {
     if (s == nil) { ret; }
-    val k: f32   = l.scale;
-    val n: usize = str_len(s);
+    draw_fit_n(t, l, f, s, str_len(s), x, y, w, c);
+}
+
+# draw the first n bytes on one line cut to w logical pixels with an ellipsis where they overflow
+pub fun draw_fit_n(t: *Text, l: *draw.List, f: Font, s: str, n: usize, x: f32, y: f32, w: f32, c: color.Color) {
+    if (s == nil || n == 0) { ret; }
+    val k: f32 = l.scale;
     if (width_n(t, f, k, s, n) <= w) {
         draw_line(t, l, f, s, n, x, y, c);
         ret;

@@ -26,10 +26,10 @@ rec Kept {
 
 # scroll the content until end_scroll inside a viewport h logical pixels tall, or the rest of the frame for fill
 pub fun begin_scroll(u: *ui.Ui, key: str, h: ui.Size) Scroll {
-    val id: u64         = ui.id(u, key);
-    val r:  geom.Rect   = layout.next(u, layout.fill(), h);
-    val k:  *Kept       = ui.get[Kept](u, id);
-    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
+    val id: u64       = ui.id(u, key);
+    val r:  geom.Rect = layout.next(u, layout.fill(), h);
+    val k:  *Kept     = ui.get[Kept](u, id);
+    ui.interact(u, id, r, ui.Sense{});
     draw.push_clip(?u.dl, r);
     var inner: geom.Rect = geom.Rect{x: r.x, y: r.y - k.off, w: r.w - u.theme.bar - 2.0, h: 100000.0};
     layout.push(u, inner, ui.Axis.column{}, u.theme.gap);

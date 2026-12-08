@@ -45,5 +45,5 @@ pub fun end_section(u: *ui.Ui, s: Section) {
     if (!s.open) { ret; }
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u).used;
-    val r:    geom.Rect = layout.next(u, layout.fill(), layout.px(used.y));
+    layout.next(u, layout.fill(), layout.px(used.y));
 }

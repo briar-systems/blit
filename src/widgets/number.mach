@@ -80,7 +80,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
         }
         or (!rs.focused) { rs.changed = commit(k, v, rg); }
         or {
-            val ed: bool = field.keys(u, ?b, ?k.edit, false);
+            field.keys(u, ?b, ?k.edit, false);
             k.len = b.len;
             if (rs.pressed) {
                 val at: usize = text.index_at(?u.text, u.theme.font, u.scale, ?k.bytes[0], k.len, u.mouse.x - box.x - paint.margin(u));
@@ -153,7 +153,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
 fun frame(u: *ui.Ui, t: f64, s: probe.Step, v: *f32) ui.Response {
     probe.begin(u, t, s);
     val rs: ui.Response = number(u, "n", v, slider.Range{lo: 0.0, hi: 100.0, step: 1.0});
-    val o:  io.Output   = ui.end(u);
+    ui.end(u);
     ret rs;
 }
 
@@ -165,13 +165,13 @@ test number__drag_steps_and_double_click_types {
     val r0: ui.Response = frame(?u, 0.0, probe.at(100.0, 10.0), ?v);
     val x:  f32         = r0.rect.x + 20.0;
     val y:  f32         = r0.rect.y + 5.0;
-    val r1: ui.Response = frame(?u, 0.1, probe.at(x, y), ?v);
-    val r2: ui.Response = frame(?u, 0.2, probe.press(x, y), ?v);
+    frame(?u, 0.1, probe.at(x, y), ?v);
+    frame(?u, 0.2, probe.press(x, y), ?v);
     val r3: ui.Response = frame(?u, 0.3, probe.Step{x: x + 7.0, y: y, down: io.BUTTON_LEFT}, ?v);
     if (!r3.changed || v != 17.0) { ret 2; }
-    val r4: ui.Response = frame(?u, 0.4, probe.release(x + 7.0, y), ?v);
-    val r5: ui.Response = frame(?u, 1.0, probe.press(x, y), ?v);
-    val r6: ui.Response = frame(?u, 1.05, probe.release(x, y), ?v);
+    frame(?u, 0.4, probe.release(x + 7.0, y), ?v);
+    frame(?u, 1.0, probe.press(x, y), ?v);
+    frame(?u, 1.05, probe.release(x, y), ?v);
     val r7: ui.Response = frame(?u, 1.1, probe.press(x, y), ?v);
     if (!ui.get[Kept](?u, r7.id).typing) { ret 3; }
     var esc: [1]io.Key;

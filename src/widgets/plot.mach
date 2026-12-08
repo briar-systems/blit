@@ -9,7 +9,6 @@
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
-use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
@@ -163,7 +162,7 @@ pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
     val k: *Kept     = ui.get[Kept](u, ui.id(u, key));
     p.id   = ui.id(u, key);
     p.rect = r;
-    val fx: bool = range(axes.x_lo, axes.x_hi, k.lo.x, k.hi.x, k.seen, ?p.x0, ?p.x1);
+    range(axes.x_lo, axes.x_hi, k.lo.x, k.hi.x, k.seen, ?p.x0, ?p.x1);
     val fy: bool = range(axes.y_lo, axes.y_hi, k.lo.y, k.hi.y, k.seen, ?p.y0, ?p.y1);
     val lh: f32  = ui.line_height(u);
     p.ys = nice(p.y1 - p.y0, geom.max(r.h / (lh * 2.5), 1.0));
@@ -265,7 +264,7 @@ fun stroke(u: *ui.Ui, p: *Plot, s: Series, c: color.Color) {
     }
     if (s.n == 1) { draw.circle(?u.dl, pts[0], 2.0, c); }
     or            { draw.polyline(?u.dl, pts, s.n, false, 2.0, c); }
-    val f: err[allo.Error] = allo.deallocate[geom.Vec2](u.a, pts, s.n);
+    allo.deallocate[geom.Vec2](u.a, pts, s.n);
 }
 
 fun baseline(p: *Plot) f32 {
@@ -295,7 +294,7 @@ pub fun area(u: *ui.Ui, p: *Plot, s: Series) {
         path.line(?pa, vn.x, base);
         path.close(?pa);
         draw.fill_path(?u.dl, ?pa, geom.Vec2{}, 1.0, color.fade(c, 0.25));
-        val f: err[allo.Error] = path.free(?pa);
+        path.free(?pa);
         note(p, geom.Vec2{x: s.at(s.self, 0).x, y: 0.0});
     }
     stroke(u, p, s, c);
@@ -421,7 +420,7 @@ pub fun sparkline(u: *ui.Ui, xs: *f32, n: usize, h: f32) ui.Response {
         i      = i + 1;
     }
     draw.polyline(?u.dl, pts, n, false, 1.5, u.theme.primary);
-    val f: err[allo.Error] = allo.deallocate[geom.Vec2](u.a, pts, n);
+    allo.deallocate[geom.Vec2](u.a, pts, n);
     ret rs;
 }
 
@@ -430,8 +429,8 @@ fun frame(u: *ui.Ui, t: f64, xs: *f32) Plot {
     probe.begin(u, t, probe.at(1.0, 1.0));
     var p: Plot = begin(u, "p", layout.px(200.0), Axes{});
     line(u, ?p, f32s(xs, 3));
-    val rs: ui.Response = end(u, ?p);
-    val o:  io.Output   = ui.end(u);
+    end(u, ?p);
+    ui.end(u);
     ret p;
 }
 
@@ -471,9 +470,9 @@ test plot__every_mark_draws_with_legend_and_hover {
         area(?u, ?p, s);
         bars(?u, ?p, f32s(?xs[0], 4));
         scatter(?u, ?p, s);
-        val rs: ui.Response = end(?u, ?p);
-        val sp: ui.Response = sparkline(?u, ?xs[0], 4, 20.0);
-        val o:  io.Output   = ui.end(?u);
+        end(?u, ?p);
+        sparkline(?u, ?xs[0], 4, 20.0);
+        ui.end(?u);
         k = k + 1;
     }
     if (p.nlegend != 2 || p.count != 3)           { ret 2; }

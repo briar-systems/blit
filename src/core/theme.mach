@@ -36,6 +36,7 @@ use blit.core.text;
 # unit:       frame height and the side of every square control
 # bar:        thickness of scroll bars
 # motion:     seconds hover and open transitions take, 0 for none
+# item:       share of a labelled row its frame takes, the label the rest
 pub rec Theme {
     background: color.Color;
     surface:    color.Color;
@@ -61,6 +62,7 @@ pub rec Theme {
     unit:       f32;
     bar:        f32;
     motion:     f32;
+    item:       f32;
 }
 
 # the theme every ui starts with: dark, flat and pixel exact on the 7x13 face
@@ -88,7 +90,8 @@ pub val DEFAULT: Theme = Theme{
     gap:        4.0,
     unit:       19.0,
     bar:        14.0,
-    motion:     0.08
+    motion:     0.08,
+    item:       0.65
 };
 
 pub fun dark() Theme {

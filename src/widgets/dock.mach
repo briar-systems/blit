@@ -670,7 +670,7 @@ fun leaf(u: *ui.Ui, p: *Pass, id: u64, n: *Node) {
     var i:  usize     = 0;
     for (i < k) {
         val dk: *window.Docked = p.m.data[nth(p, lo, hi, i)].dk;
-        val rs: ui.Response    = tabs.tab(u, ?tb, ?dk.label[0], dk.closable);
+        tabs.tab(u, ?tb, ?dk.label[0], dk.closable);
         i = i + 1;
     }
     tabs.end(u, ?tb);
@@ -961,7 +961,7 @@ fun ground(u: *ui.Ui, p: *Pass) {
     val c: *Node     = node(u, p.sp.central);
     if (c == nil || !c.open || c.laid + 1 < p.stamp) {
         draw.rect(?u.dl, a, u.theme.background);
-        val rs: ui.Response = ui.interact(u, p.sid, a, ui.Sense{});
+        ui.interact(u, p.sid, a, ui.Sense{});
         ret;
     }
     var r: [4]geom.Rect;
@@ -973,7 +973,7 @@ fun ground(u: *ui.Ui, p: *Pass) {
     for (i < 4) {
         if (r[i].w > 0.0 && r[i].h > 0.0) {
             draw.rect(?u.dl, r[i], u.theme.background);
-            val rs: ui.Response = ui.interact(u, bid.of_int(p.sid, i::u64), r[i], ui.Sense{});
+            ui.interact(u, bid.of_int(p.sid, i::u64), r[i], ui.Sense{});
         }
         i = i + 1;
     }
@@ -1003,7 +1003,7 @@ pub fun space(u: *ui.Ui, key: str, rect: geom.Rect) u64 {
     measure(u, ?p, rid);
     lay(u, ?p, rid, rect);
     zones(u, ?p, rid);
-    val f: err[allo.Error] = vec.dnit[Member](?p.m);
+    vec.dnit[Member](?p.m);
     apply(u, ?p);
     ret p.sid;
 }
@@ -1026,7 +1026,7 @@ fun frame(u: *ui.Ui, at: f64, s: probe.Step, ra: *geom.Rect, rb: *geom.Rect) u64
     @rb = geom.Rect{};
     if (wa.open) { @ra = wa.rect; }
     if (wb.open) { @rb = wb.rect; }
-    val o: io.Output = ui.end(u);
+    ui.end(u);
     ret sid;
 }
 
@@ -1041,31 +1041,31 @@ test dock__tab_drops_on_an_edge_zone_to_split_and_splitter_resizes {
     var al: allo.Allocator;
     var u:  ui.Ui;
     if (!probe.open(?u, ?al)) { ret 1; }
-    var a:   geom.Rect;
-    var b:   geom.Rect;
-    val sid: u64 = frame(?u, 0.0, probe.at(30.0, 14.0), ?a, ?b);
-    val s1:  u64 = frame(?u, 0.1, probe.at(30.0, 14.0), ?a, ?b);
+    var a: geom.Rect;
+    var b: geom.Rect;
+    frame(?u, 0.0, probe.at(30.0, 14.0), ?a, ?b);
+    frame(?u, 0.1, probe.at(30.0, 14.0), ?a, ?b);
     # B was added last, so it is shown
     if (b.w != probe.W || a.w != 0.0) { ret 2; }
     # tab A spans 0 to 22 and tab B 22 to 44. drag A onto the right zone of the leaf
-    val s2: u64 = frame(?u, 0.2, probe.press(10.0, 14.0), ?a, ?b);
-    val s3: u64 = frame(?u, 0.3, held_at(100.0, 100.0), ?a, ?b);
+    frame(?u, 0.2, probe.press(10.0, 14.0), ?a, ?b);
+    frame(?u, 0.3, held_at(100.0, 100.0), ?a, ?b);
     # the leaf's zones centre on it, 42 square with a gap of a quarter of that
     val zx: f32 = probe.W * 0.5 + 52.0;
     val zy: f32 = probe.H * 0.5;
-    val s4: u64 = frame(?u, 0.4, held_at(zx, zy), ?a, ?b);
-    val s5: u64 = frame(?u, 0.5, probe.release(zx, zy), ?a, ?b);
-    val s6: u64 = frame(?u, 0.6, probe.at(zx, zy), ?a, ?b);
-    val s7: u64 = frame(?u, 0.7, probe.at(zx, zy), ?a, ?b);
+    frame(?u, 0.4, held_at(zx, zy), ?a, ?b);
+    frame(?u, 0.5, probe.release(zx, zy), ?a, ?b);
+    frame(?u, 0.6, probe.at(zx, zy), ?a, ?b);
+    frame(?u, 0.7, probe.at(zx, zy), ?a, ?b);
     if (a.w == 0.0 || b.w == 0.0)          { ret 3; }
     if (a.x <= b.x || a.w > probe.W * 0.6) { ret 4; }
     val before: f32 = b.w;
     val sx:     f32 = b.x + b.w + 2.0;
-    val s8:     u64 = frame(?u, 0.8, probe.at(sx, 150.0), ?a, ?b);
-    val s9:     u64 = frame(?u, 0.9, probe.press(sx, 150.0), ?a, ?b);
-    val s10:    u64 = frame(?u, 1.0, held_at(sx - 40.0, 150.0), ?a, ?b);
-    val s11:    u64 = frame(?u, 1.1, probe.release(sx - 40.0, 150.0), ?a, ?b);
-    val s12:    u64 = frame(?u, 1.2, probe.at(sx - 40.0, 150.0), ?a, ?b);
+    frame(?u, 0.8, probe.at(sx, 150.0), ?a, ?b);
+    frame(?u, 0.9, probe.press(sx, 150.0), ?a, ?b);
+    frame(?u, 1.0, held_at(sx - 40.0, 150.0), ?a, ?b);
+    frame(?u, 1.1, probe.release(sx - 40.0, 150.0), ?a, ?b);
+    frame(?u, 1.2, probe.at(sx - 40.0, 150.0), ?a, ?b);
     if (b.w != before - 40.0) { ret 5; }
 }
 
@@ -1073,32 +1073,32 @@ test dock__torn_tab_floats_and_its_title_bar_docks_it_back {
     var al: allo.Allocator;
     var u:  ui.Ui;
     if (!probe.open(?u, ?al)) { ret 1; }
-    var a:  geom.Rect;
-    var b:  geom.Rect;
-    val s0: u64 = frame(?u, 0.0, probe.at(30.0, 14.0), ?a, ?b);
-    val s1: u64 = frame(?u, 0.1, probe.at(30.0, 14.0), ?a, ?b);
+    var a: geom.Rect;
+    var b: geom.Rect;
+    frame(?u, 0.0, probe.at(30.0, 14.0), ?a, ?b);
+    frame(?u, 0.1, probe.at(30.0, 14.0), ?a, ?b);
     # tear B off and release it away from every zone
-    val s2: u64 = frame(?u, 0.2, probe.press(30.0, 14.0), ?a, ?b);
-    val s3: u64 = frame(?u, 0.3, held_at(60.0, 80.0), ?a, ?b);
-    val s4: u64 = frame(?u, 0.4, held_at(60.0, 250.0), ?a, ?b);
-    val s5: u64 = frame(?u, 0.5, probe.release(60.0, 250.0), ?a, ?b);
-    val s6: u64 = frame(?u, 0.6, probe.at(60.0, 250.0), ?a, ?b);
-    val s7: u64 = frame(?u, 0.7, probe.at(60.0, 250.0), ?a, ?b);
+    frame(?u, 0.2, probe.press(30.0, 14.0), ?a, ?b);
+    frame(?u, 0.3, held_at(60.0, 80.0), ?a, ?b);
+    frame(?u, 0.4, held_at(60.0, 250.0), ?a, ?b);
+    frame(?u, 0.5, probe.release(60.0, 250.0), ?a, ?b);
+    frame(?u, 0.6, probe.at(60.0, 250.0), ?a, ?b);
+    frame(?u, 0.7, probe.at(60.0, 250.0), ?a, ?b);
     if (node_of(?u, ui.id(?u, "B")) != 0) { ret 2; }
     if (a.w != probe.W)                   { ret 3; }
     # it never floated, so it floats at its leaf's size with its title bar under the pointer
     if (b.w != probe.W || b.y != 250.0 - 14.0) { ret 4; }
     # drag B by its title bar onto the centre zone
-    val tx:  f32 = 20.0;
-    val ty:  f32 = b.y + 5.0;
-    val s8:  u64 = frame(?u, 0.8, probe.at(tx, ty), ?a, ?b);
-    val s9:  u64 = frame(?u, 0.9, probe.press(tx, ty), ?a, ?b);
-    val cx:  f32 = probe.W * 0.5;
-    val cy:  f32 = probe.H * 0.5;
-    val s10: u64 = frame(?u, 1.0, held_at(cx - 20.0, cy), ?a, ?b);
-    val s11: u64 = frame(?u, 1.1, held_at(cx, cy), ?a, ?b);
-    val s12: u64 = frame(?u, 1.2, probe.release(cx, cy), ?a, ?b);
-    val s13: u64 = frame(?u, 1.3, probe.at(cx, cy), ?a, ?b);
+    val tx: f32 = 20.0;
+    val ty: f32 = b.y + 5.0;
+    frame(?u, 0.8, probe.at(tx, ty), ?a, ?b);
+    frame(?u, 0.9, probe.press(tx, ty), ?a, ?b);
+    val cx: f32 = probe.W * 0.5;
+    val cy: f32 = probe.H * 0.5;
+    frame(?u, 1.0, held_at(cx - 20.0, cy), ?a, ?b);
+    frame(?u, 1.1, held_at(cx, cy), ?a, ?b);
+    frame(?u, 1.2, probe.release(cx, cy), ?a, ?b);
+    frame(?u, 1.3, probe.at(cx, cy), ?a, ?b);
     if (node_of(?u, ui.id(?u, "B")) == 0) { ret 5; }
     if (b.w != probe.W)                   { ret 6; }
 }

@@ -78,8 +78,8 @@ pub fun end(u: *ui.Ui, p: Popup) {
 fun scene(u: *ui.Ui, open: *bool) Popup {
     val p: Popup = begin(u, "pop", geom.Rect{x: 10.0, y: 10.0, w: 80.0, h: 20.0}, open);
     if (p.open) {
-        val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(20.0));
-        val rs: ui.Response = ui.interact(u, ui.id(u, "item"), r, ui.Sense{click: true});
+        val r: geom.Rect = layout.next(u, layout.fill(), layout.px(20.0));
+        ui.interact(u, ui.id(u, "item"), r, ui.Sense{click: true});
     }
     end(u, p);
     ret p;
@@ -91,21 +91,21 @@ test popup__sizes_to_content_and_closes_outside {
     if (!probe.open(?u, ?a)) { ret 1; }
     var open: bool = true;
     probe.begin(?u, 0.0, probe.at(300.0, 250.0));
-    val p0: Popup     = scene(?u, ?open);
-    val o0: io.Output = ui.end(?u);
+    scene(?u, ?open);
+    ui.end(?u);
     probe.begin(?u, 0.1, probe.at(300.0, 250.0));
-    val p1: Popup     = scene(?u, ?open);
-    val o1: io.Output = ui.end(?u);
+    val p1: Popup = scene(?u, ?open);
+    ui.end(?u);
     if (!p1.open || p1.rect.y != 30.0 || p1.rect.w < 80.0 || p1.rect.h < 20.0) { ret 2; }
     probe.begin(?u, 0.2, probe.at(30.0, 40.0));
-    val p2: Popup     = scene(?u, ?open);
-    val o2: io.Output = ui.end(?u);
+    scene(?u, ?open);
+    ui.end(?u);
     probe.begin(?u, 0.3, probe.press(30.0, 40.0));
-    val p3: Popup     = scene(?u, ?open);
-    val o3: io.Output = ui.end(?u);
+    scene(?u, ?open);
+    ui.end(?u);
     if (!open) { ret 3; }
     probe.begin(?u, 0.4, probe.press(300.0, 250.0));
-    val p4: Popup     = scene(?u, ?open);
-    val o4: io.Output = ui.end(?u);
+    val p4: Popup = scene(?u, ?open);
+    ui.end(?u);
     if (open || p4.open) { ret 4; }
 }

@@ -90,7 +90,7 @@ test select__opens_on_press_and_picks {
     for (i < 6) {
         probe.begin(?u, t, steps[i]);
         val rs: ui.Response = select(?u, "", ?c, ?OPTS[0], 3);
-        val o:  io.Output   = ui.end(?u);
+        ui.end(?u);
         if (rs.changed) { changed = true; }
         t = t + 0.1;
         i = i + 1;

@@ -15,9 +15,9 @@ use std.types.size.usize;
 use std.types.string.str;
 
 use blit.core;
-use glfw.lib.glfw;
-use glfwc: glfw.c;
 use gl.lib.gl;
+use glfwc: glfw.c;
+use glfw.lib.glfw;
 
 val MAX_KEYS: usize = 64;
 val MAX_TEXT: usize = 256;
@@ -47,21 +47,21 @@ fun host_of(w: ptr) *Host {
 }
 
 fun key_code(k: i32) u32 {
-    if (k >= 'A' && k <= 'Z') { ret k::u32; }
-    if (k >= '0' && k <= '9') { ret k::u32; }
-    if (k == glfw.KEY_SPACE) { ret core.io.KEY_SPACE; }
-    if (k == glfw.KEY_TAB) { ret core.io.KEY_TAB; }
-    if (k == glfw.KEY_ENTER) { ret core.io.KEY_ENTER; }
-    if (k == glfw.KEY_ESCAPE) { ret core.io.KEY_ESCAPE; }
+    if (k >= 'A' && k <= 'Z')    { ret k::u32; }
+    if (k >= '0' && k <= '9')    { ret k::u32; }
+    if (k == glfw.KEY_SPACE)     { ret core.io.KEY_SPACE; }
+    if (k == glfw.KEY_TAB)       { ret core.io.KEY_TAB; }
+    if (k == glfw.KEY_ENTER)     { ret core.io.KEY_ENTER; }
+    if (k == glfw.KEY_ESCAPE)    { ret core.io.KEY_ESCAPE; }
     if (k == glfw.KEY_BACKSPACE) { ret core.io.KEY_BACKSPACE; }
-    if (k == glfw.KEY_DELETE) { ret core.io.KEY_DELETE; }
-    if (k == glfw.KEY_LEFT) { ret core.io.KEY_LEFT; }
-    if (k == glfw.KEY_RIGHT) { ret core.io.KEY_RIGHT; }
-    if (k == glfw.KEY_UP) { ret core.io.KEY_UP; }
-    if (k == glfw.KEY_DOWN) { ret core.io.KEY_DOWN; }
-    if (k == glfw.KEY_HOME) { ret core.io.KEY_HOME; }
-    if (k == glfw.KEY_END) { ret core.io.KEY_END; }
-    if (k == glfw.KEY_PAGE_UP) { ret core.io.KEY_PAGE_UP; }
+    if (k == glfw.KEY_DELETE)    { ret core.io.KEY_DELETE; }
+    if (k == glfw.KEY_LEFT)      { ret core.io.KEY_LEFT; }
+    if (k == glfw.KEY_RIGHT)     { ret core.io.KEY_RIGHT; }
+    if (k == glfw.KEY_UP)        { ret core.io.KEY_UP; }
+    if (k == glfw.KEY_DOWN)      { ret core.io.KEY_DOWN; }
+    if (k == glfw.KEY_HOME)      { ret core.io.KEY_HOME; }
+    if (k == glfw.KEY_END)       { ret core.io.KEY_END; }
+    if (k == glfw.KEY_PAGE_UP)   { ret core.io.KEY_PAGE_UP; }
     if (k == glfw.KEY_PAGE_DOWN) { ret core.io.KEY_PAGE_DOWN; }
     ret 0;
 }
@@ -111,7 +111,7 @@ fun bit(button: i32) u8 {
 fun on_button(w: ptr, button: i32, action: i32, mods: i32) {
     val h: *Host = host_of(w);
     if (action == glfw.PRESS) { h.pressed = h.pressed | bit(button); }
-    or { h.released = h.released | bit(button); }
+    or                        { h.released = h.released | bit(button); }
 }
 
 fun on_scroll(w: ptr, dx: f64, dy: f64) {
@@ -168,7 +168,7 @@ pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
     glfw.set_window_user_pointer(h.win, h::ptr);
     glfw.make_context_current(opt[glfw.Window].some{h.win});
     glfw.swap_interval(1);
-    val loaded: i64 = gl.load(glfwc.glfwGetProcAddress);
+    gl.load(glfwc.glfwGetProcAddress);
     glfw.set_key_callback(h.win, on_key);
     glfw.set_char_callback(h.win, on_char);
     glfw.set_mouse_button_callback(h.win, on_button);
@@ -227,7 +227,7 @@ pub fun wait(h: *Host, out: core.Output) {
     if (out.wake > 0.0) {
         val left: f64 = out.wake - glfw.get_time();
         if (left > 0.0) { glfw.wait_events_timeout(left); }
-        or { glfw.poll_events(); }
+        or              { glfw.poll_events(); }
         ret;
     }
     glfw.wait_events();
@@ -275,9 +275,9 @@ pub fun input(h: *Host) core.Input {
     if (glfw.get_key(h.win, 340) == glfw.PRESS || glfw.get_key(h.win, 344) == glfw.PRESS) { mods = mods | core.io.MOD_SHIFT; }
     if (glfw.get_key(h.win, 341) == glfw.PRESS || glfw.get_key(h.win, 345) == glfw.PRESS) { mods = mods | core.io.MOD_CTRL; }
     if (glfw.get_key(h.win, 342) == glfw.PRESS || glfw.get_key(h.win, 346) == glfw.PRESS) { mods = mods | core.io.MOD_ALT; }
-    in.mods  = mods;
-    in.keys  = ?h.keys[0];
-    in.nkeys = h.nkeys;
+    in.mods         = mods;
+    in.keys         = ?h.keys[0];
+    in.nkeys        = h.nkeys;
     h.text[h.ntext] = 0;
     if (h.ntext > 0) { in.text = ?h.text[0]; }
     if (h.paste) {
@@ -294,11 +294,11 @@ pub fun input(h: *Host) core.Input {
 }
 
 fun cursor_index(c: core.io.Cursor) usize {
-    if (sel c.text) { ret 1; }
-    if (sel c.hand) { ret 2; }
-    if (sel c.move) { ret 3; }
-    if (sel c.resize_h) { ret 4; }
-    if (sel c.resize_v) { ret 5; }
+    if (sel c.text)        { ret 1; }
+    if (sel c.hand)        { ret 2; }
+    if (sel c.move)        { ret 3; }
+    if (sel c.resize_h)    { ret 4; }
+    if (sel c.resize_v)    { ret 5; }
     if (sel c.resize_nwse) { ret 6; }
     if (sel c.resize_nesw) { ret 7; }
     ret 0;
@@ -309,7 +309,7 @@ pub fun serve(h: *Host, out: core.Output) {
     val c: glfw.Cursor = h.cursors[cursor_index(out.cursor)];
     if (c.handle != nil) { glfw.set_cursor(h.win, opt[glfw.Cursor].some{c}); }
     if (out.copy != nil) { glfw.set_clipboard_string(out.copy); }
-    if (out.paste) { h.paste = true; }
+    if (out.paste)       { h.paste = true; }
 }
 
 fun upload(h: *Host, at: *core.atlas.Atlas) {
@@ -361,7 +361,7 @@ pub fun render(h: *Host, u: *core.Ui, w: f32, ht: f32) {
     gl.buffer_data(gl.ELEMENT_ARRAY_BUFFER, (core.draw.index_count(?u.dl) * 4)::i64, core.draw.indices(?u.dl)::ptr, gl.STREAM_DRAW);
     gl.active_texture(gl.TEXTURE0);
     val cmds: *core.draw.Cmd = core.draw.cmds(?u.dl);
-    var i: usize = 0;
+    var i:    usize          = 0;
     for (i < core.draw.cmd_count(?u.dl)) {
         val c: core.draw.Cmd = cmds[i];
         if (sel c.tex.atlas) {

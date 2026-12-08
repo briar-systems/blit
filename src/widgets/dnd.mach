@@ -207,15 +207,15 @@ test drag__payload_reaches_the_target_intact {
         var card: Card = Card{a: 0x1122334455667788, b: 99};
         probe.begin(?u, 0.0, probe.at(20.0, 20.0));
         flying = frame(?u, ?card, ?got, ?dropped);
-        val o0: io.Output = ui.end(?u);
+        ui.end(?u);
         probe.begin(?u, 0.1, probe.press(20.0, 20.0));
         flying = frame(?u, ?card, ?got, ?dropped);
-        val o1:   io.Output  = ui.end(?u);
+        ui.end(?u);
         var held: probe.Step = probe.at(60.0, 20.0);
         held.down = io.BUTTON_LEFT;
         probe.begin(?u, 0.2, held);
         flying = frame(?u, ?card, ?got, ?dropped);
-        val o2: io.Output = ui.end(?u);
+        ui.end(?u);
         if (!flying) { ret 2; }
         card.a = 0;
     }
@@ -224,17 +224,17 @@ test drag__payload_reaches_the_target_intact {
     var junk: Card;
     probe.begin(?u, 0.3, over);
     flying = frame(?u, ?junk, ?got, ?dropped);
-    val mid: bool      = dragging(?u, "card");
-    val o3:  io.Output = ui.end(?u);
+    val mid: bool = dragging(?u, "card");
+    ui.end(?u);
     if (!mid || dropped) { ret 3; }
     probe.begin(?u, 0.4, probe.release(110.0, 20.0));
     flying = frame(?u, ?junk, ?got, ?dropped);
-    val o4: io.Output = ui.end(?u);
+    ui.end(?u);
     if (!dropped)                                   { ret 4; }
     if (got.a != 0x1122334455667788 || got.b != 99) { ret 5; }
     probe.begin(?u, 0.5, probe.at(110.0, 20.0));
     if (dragging(?u, "card")) { ret 6; }
-    val o5: io.Output = ui.end(?u);
+    ui.end(?u);
 }
 
 test drag__released_over_nothing_just_ends {
@@ -245,21 +245,21 @@ test drag__released_over_nothing_just_ends {
     var got:     Card;
     var dropped: bool = false;
     probe.begin(?u, 0.0, probe.at(20.0, 20.0));
-    val f0: bool      = frame(?u, ?card, ?got, ?dropped);
-    val o0: io.Output = ui.end(?u);
+    frame(?u, ?card, ?got, ?dropped);
+    ui.end(?u);
     probe.begin(?u, 0.1, probe.press(20.0, 20.0));
-    val f1:   bool       = frame(?u, ?card, ?got, ?dropped);
-    val o1:   io.Output  = ui.end(?u);
+    frame(?u, ?card, ?got, ?dropped);
+    ui.end(?u);
     var held: probe.Step = probe.at(30.0, 80.0);
     held.down = io.BUTTON_LEFT;
     probe.begin(?u, 0.2, held);
-    val f2: bool      = frame(?u, ?card, ?got, ?dropped);
-    val o2: io.Output = ui.end(?u);
+    frame(?u, ?card, ?got, ?dropped);
+    ui.end(?u);
     probe.begin(?u, 0.3, probe.release(30.0, 80.0));
-    val f3: bool      = frame(?u, ?card, ?got, ?dropped);
-    val o3: io.Output = ui.end(?u);
+    frame(?u, ?card, ?got, ?dropped);
+    ui.end(?u);
     if (dropped) { ret 2; }
     probe.begin(?u, 0.4, probe.at(30.0, 80.0));
     if (dragging(?u, "card")) { ret 3; }
-    val o4: io.Output = ui.end(?u);
+    ui.end(?u);
 }

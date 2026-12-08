@@ -52,7 +52,7 @@ pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
     var t: f32 = 0.0;
     if (span != 0.0) { t = geom.clamp((@v - rg.lo) / span, 0.0, 1.0); }
     paint.control(u, tr, rs);
-    val g:   geom.Rect = paint.grab(u, tr, tr.x + m + run * t, paint.lit(u, rs));
+    paint.grab(u, tr, tr.x + m + run * t, paint.lit(u, rs));
     var buf: [32]u8;
     ui.label_center(u, text.number(?buf, (@v)::f64, rg.places), tr, u.theme.text);
     ret rs;

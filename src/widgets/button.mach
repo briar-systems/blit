@@ -32,14 +32,14 @@ test button__clicks_on_release_over_it {
     if (!probe.open(?u, ?a)) { ret 1; }
     probe.begin(?u, 0.0, probe.at(10.0, 10.0));
     val r0: ui.Response = row(?u);
-    val o0: io.Output   = ui.end(?u);
+    ui.end(?u);
     if (r0.rect.w <= 0.0 || r0.rect.h != u.theme.unit) { ret 2; }
     probe.begin(?u, 0.1, probe.press(10.0, 10.0));
     val r1: ui.Response = row(?u);
-    val o1: io.Output   = ui.end(?u);
+    ui.end(?u);
     if (!r1.pressed) { ret 3; }
     probe.begin(?u, 0.2, probe.release(10.0, 10.0));
     val r2: ui.Response = row(?u);
-    val o2: io.Output   = ui.end(?u);
+    ui.end(?u);
     if (!r2.clicked) { ret 4; }
 }

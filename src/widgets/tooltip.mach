@@ -115,7 +115,7 @@ pub fun show(u: *ui.Ui, rs: ui.Response, s: str) bool {
     val r:   geom.Rect   = near(u, w + pad * 2.0 + 1.0, h + pad * 2.0);
     val l:   layer.Layer = layer.begin(u, bid.of(rs.id, "tip"), layer.Order.tooltip{}, r);
     paint.overlay(u, r);
-    val used: f32 = text.draw_wrapped(?u.text, ?u.dl, u.theme.font, s, n, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
+    text.draw_wrapped(?u.text, ?u.dl, u.theme.font, s, n, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
     layer.end(u, l);
     ret true;
 }
@@ -132,18 +132,18 @@ test tooltip__shows_after_a_rest {
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
     probe.begin(?u, 0.0, probe.at(10.0, 10.0));
-    val s0: bool      = scene(?u);
-    val o0: io.Output = ui.end(?u);
+    val s0: bool = scene(?u);
+    ui.end(?u);
     probe.begin(?u, 0.1, probe.at(10.0, 10.0));
     val s1: bool      = scene(?u);
     val o1: io.Output = ui.end(?u);
     if (s0 || s1 || o1.wake <= 0.1) { ret 2; }
     probe.begin(?u, 0.7, probe.at(10.0, 10.0));
-    val s2: bool      = scene(?u);
-    val o2: io.Output = ui.end(?u);
+    val s2: bool = scene(?u);
+    ui.end(?u);
     if (!s2) { ret 3; }
     probe.begin(?u, 0.8, probe.at(200.0, 200.0));
-    val s3: bool      = scene(?u);
-    val o3: io.Output = ui.end(?u);
+    val s3: bool = scene(?u);
+    ui.end(?u);
     if (s3) { ret 4; }
 }

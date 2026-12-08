@@ -14,6 +14,7 @@ use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_len;
 
 use blit.core.color;
 use blit.core.draw;
@@ -27,6 +28,7 @@ use allo: std.allocator;
 use std.allocator.page;
 use vec: std.collections.vector;
 use std.memory;
+use std.print;
 
 # seconds and logical pixels within which a second press makes a double click
 pub val DOUBLE_TIME: f64 = 0.3;
@@ -74,9 +76,11 @@ pub rec Response {
 # ---
 # px:   exactly this many logical pixels
 # fill: the rest of the frame, needing at least this many to show its content
+# frac: this share of the frame, gaps counted so shares summing to 1 fill it exactly
 pub tag Size: u8 {
     px:   f32;
     fill: f32;
+    frac: f32;
 }
 
 # what a closed frame's items took
@@ -109,7 +113,12 @@ pub tag Axis: u8 {
 # pinned: whether put holds
 # want_w: a width overriding the next item's own
 # want_h: a height overriding the next item's own
-# wanted: whether want_w and want_h hold
+# has_w:  whether want_w holds
+# has_h:  whether want_h holds
+# across: where an item shorter than the frame sits across it, 0 start to 1 end
+# key:    the id an aligned frame keeps its last length under, 0 when unaligned
+# along:  where the items sit along an aligned frame, 0 start to 1 end
+# off:    the slack the alignment put before the first item
 pub rec Frame {
     area:   geom.Rect;
     axis:   Axis;
@@ -124,7 +133,12 @@ pub rec Frame {
     pinned: bool;
     want_w: Size;
     want_h: Size;
-    wanted: bool;
+    has_w:  bool;
+    has_h:  bool;
+    across: f32;
+    key:    u64;
+    along:  f32;
+    off:    f32;
 }
 
 # an open floating layer, restored by its end
@@ -185,6 +199,8 @@ pub rec Ui {
     z_top:    u64;
     disabled: u64;
     faded:    f32;
+    open:     u8;
+    aligned:  u64;
 }
 
 # open a ui with the default theme over the built-in bitmap face
@@ -308,12 +324,13 @@ pub fun begin(ui: *Ui, in: io.Input, w: f32, h: f32) {
     ui.mouse  = geom.Vec2{x: in.mouse.x / ui.scale, y: in.mouse.y / ui.scale};
     ui.wheel  = in.wheel;
     ui.screen = geom.Rect{x: 0.0, y: 0.0, w: w / ui.scale, h: h / ui.scale};
-    ui.out    = io.Output{cursor: io.Cursor.arrow{}, copy: nil, paste: false, ime: false, caret: geom.Rect{}, wake: 0.0, redraw: false};
+    ui.out    = io.Output{cursor: io.Cursor.arrow{}, copy: nil, paste: false, ime: false, caret: geom.Rect{}, wake: 0.0, redraw: false, open: 0};
     swap_claims(ui);
     resolve(ui);
     ui.ordinal  = 0;
     ui.seq      = 0;
     ui.disabled = 0;
+    ui.aligned  = 0;
     ui.seen     = false;
     vec.clear[u64](?ui.ids);
     vec.clear[Frame](?ui.frames);
@@ -345,8 +362,26 @@ fun draw_ring(ui: *Ui) {
     }
 }
 
+# report the stacks the frame left open, printed once in a debug build as they first go wrong
+fun balance(ui: *Ui) {
+    var o: u8 = 0;
+    if (ui.frames.len != 1) { o = o | io.OPEN_FRAME; }
+    if (ui.ids.len != 1)    { o = o | io.OPEN_ID; }
+    if (ui.layers.len != 0) { o = o | io.OPEN_LAYER; }
+    if (ui.themes.len != 0) { o = o | io.OPEN_THEME; }
+    if (ui.disabled != 0)   { o = o | io.OPEN_DISABLED; }
+    $if ($mach.build.mode == $mach.mode.debug) {
+        if (o != 0 && ui.open == 0) {
+            print.eprintlnf("blit: frame {} left stacks open (bits {}: 1 layout, 2 id, 4 layer, 8 theme, 16 disabled)", ui.frame, o);
+        }
+    }
+    ui.open     = o;
+    ui.out.open = o;
+}
+
 # finish the frame and hand back what it asks of the host
 pub fun end(ui: *Ui) io.Output {
+    balance(ui);
     draw_ring(ui);
     if (!ui.seen)                           { ui.focus = 0; }
     if ((ui.in.down & io.BUTTON_LEFT) == 0) { ui.active = 0; }
@@ -466,9 +501,30 @@ pub fun chord(ui: *Ui, code: u32, mods: u8) bool {
     ret false;
 }
 
-# the id of a key under the current scope
+# the id of a key under the current scope. text after ## in a label keeps
+# its id apart without showing, and ### makes only the text after it the id,
+# so a label can change while its id holds
 pub fun id(ui: *Ui, key: str) u64 {
-    ret bid.of(ui.ids.data[ui.ids.len - 1], key);
+    val parent: u64 = ui.ids.data[ui.ids.len - 1];
+    if (key == nil) { ret bid.of(parent, key); }
+    val n: usize = str_len(key);
+    var i: usize = 0;
+    for (i + 2 < n) {
+        if (key[i] == '#' && key[i + 1] == '#' && key[i + 2] == '#') { ret bid.of(parent, ?key[i + 3]); }
+        i = i + 1;
+    }
+    ret bid.of_n(parent, key, n);
+}
+
+# the bytes of a label that show, those before any ##
+pub fun shown(s: str) usize {
+    if (s == nil) { ret 0; }
+    var i: usize = 0;
+    for (s[i] != 0) {
+        if (s[i] == '#' && s[i + 1] == '#') { ret i; }
+        i = i + 1;
+    }
+    ret i;
 }
 
 # the id of an integer key under the current scope
@@ -570,9 +626,10 @@ pub fun line_height(ui: *Ui) f32 {
     ret text.height(?ui.text, ui.theme.font, ui.scale);
 }
 
-# the width of body text
+# the width of the shown part of a label in body text
 pub fun text_width(ui: *Ui, s: str) f32 {
-    ret text.width(?ui.text, ui.theme.font, ui.scale, s);
+    if (s == nil) { ret 0.0; }
+    ret text.width_n(?ui.text, ui.theme.font, ui.scale, s, shown(s));
 }
 
 # draw body text with its top-left at p
@@ -580,13 +637,13 @@ pub fun label(ui: *Ui, s: str, p: geom.Vec2, c: color.Color) {
     text.draw_text(?ui.text, ?ui.dl, ui.theme.font, s, p.x, p.y, c);
 }
 
-# draw one line of body text left in r, centred vertically, cut to fit with an ellipsis
+# draw the shown part of a label left in r, centred vertically, cut to fit with an ellipsis
 pub fun label_in(ui: *Ui, s: str, r: geom.Rect, c: color.Color) {
     val y: f32 = r.y + (r.h - line_height(ui)) * 0.5;
-    text.draw_fit(?ui.text, ?ui.dl, ui.theme.font, s, r.x, y, r.w, c);
+    text.draw_fit_n(?ui.text, ?ui.dl, ui.theme.font, s, shown(s), r.x, y, r.w, c);
 }
 
-# draw one line of body text centred in r
+# draw the shown part of a label centred in r
 pub fun label_center(ui: *Ui, s: str, r: geom.Rect, c: color.Color) {
     val w: f32 = geom.min(text_width(ui, s), r.w);
     label_in(ui, s, geom.Rect{x: r.x + (r.w - w) * 0.5, y: r.y, w: w + 1.0, h: r.h}, c);
@@ -614,16 +671,16 @@ test interact__hover_routes_through_the_prior_frame {
     val r:  geom.Rect = geom.rect(10.0, 10.0, 50.0, 20.0);
     val bt: Sense     = Sense{click: true};
     begin(?ui, click_input(0.0, 20.0, 20.0, 0, 0, 0), 200.0, 200.0);
-    val r0: Response  = interact(?ui, 7, r, bt);
-    val o0: io.Output = end(?ui);
+    val r0: Response = interact(?ui, 7, r, bt);
+    end(?ui);
     if (r0.hovered) { ret 2; }
     begin(?ui, click_input(0.1, 20.0, 20.0, 1, 0, 1), 200.0, 200.0);
-    val r1: Response  = interact(?ui, 7, r, bt);
-    val o1: io.Output = end(?ui);
+    val r1: Response = interact(?ui, 7, r, bt);
+    end(?ui);
     if (!r1.hovered || !r1.pressed || !r1.held || r1.clicked) { ret 3; }
     begin(?ui, click_input(0.2, 20.0, 20.0, 0, 1, 0), 200.0, 200.0);
-    val r2: Response  = interact(?ui, 7, r, bt);
-    val o2: io.Output = end(?ui);
+    val r2: Response = interact(?ui, 7, r, bt);
+    end(?ui);
     if (!r2.clicked || r2.held) { ret 4; }
     val fe: err[allo.Error] = free(?ui);
     if (sel fe.err) { ret 1; }
@@ -639,13 +696,13 @@ test interact__topmost_claim_wins_and_tab_moves_focus {
     val r: geom.Rect = geom.rect(0.0, 0.0, 50.0, 50.0);
     val k: Sense     = Sense{click: true, key: true};
     begin(?ui, click_input(0.0, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
-    val a0: Response  = interact(?ui, 1, r, k);
-    val b0: Response  = interact(?ui, 2, r, k);
-    val o0: io.Output = end(?ui);
+    interact(?ui, 1, r, k);
+    interact(?ui, 2, r, k);
+    end(?ui);
     begin(?ui, click_input(0.1, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
-    val a1: Response  = interact(?ui, 1, r, k);
-    val b1: Response  = interact(?ui, 2, r, k);
-    val o1: io.Output = end(?ui);
+    val a1: Response = interact(?ui, 1, r, k);
+    val b1: Response = interact(?ui, 2, r, k);
+    end(?ui);
     if (a1.hovered || !b1.hovered) { ret 2; }
     var tabkey: [1]io.Key;
     tabkey[0] = io.Key{code: io.KEY_TAB, mods: 0};
@@ -653,10 +710,27 @@ test interact__topmost_claim_wins_and_tab_moves_focus {
     in.keys  = ?tabkey[0];
     in.nkeys = 1;
     begin(?ui, in, 100.0, 100.0);
-    val a2: Response  = interact(?ui, 1, r, k);
-    val b2: Response  = interact(?ui, 2, r, k);
-    val o2: io.Output = end(?ui);
+    val a2: Response = interact(?ui, 1, r, k);
+    val b2: Response = interact(?ui, 2, r, k);
+    end(?ui);
     if (!a2.focused || b2.focused) { ret 3; }
     val fe: err[allo.Error] = free(?ui);
     if (sel fe.err) { ret 1; }
+}
+
+test id__hashes_hide_and_triple_hashes_keep_the_id {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+    var in: io.Input;
+    begin(?ui, in, 100.0, 100.0);
+    if (id(?ui, "x##a") == id(?ui, "x##b"))                 { ret 2; }
+    if (id(?ui, "Save 3###doc") != id(?ui, "Save 9###doc")) { ret 3; }
+    if (shown("x##a") != 1 || shown("plain") != 5)          { ret 4; }
+    if (text_width(?ui, "x##abc") != text_width(?ui, "x"))  { ret 5; }
+    end(?ui);
+    free(?ui);
 }

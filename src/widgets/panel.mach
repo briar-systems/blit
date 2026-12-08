@@ -31,8 +31,8 @@ pub fun begin_panel(u: *ui.Ui, key: str) Panel {
     var r:   geom.Rect = layout.next(u, layout.fill(), layout.px(k.h));
     if (fit) { r.h = k.h; }
     paint.surface(u, r);
-    val rs:    ui.Response = ui.interact(u, id, r, ui.Sense{});
-    var inner: geom.Rect   = geom.inset(r, u.theme.pad);
+    ui.interact(u, id, r, ui.Sense{});
+    var inner: geom.Rect = geom.inset(r, u.theme.pad);
     if (fit) { inner.h = 100000.0; }
     layout.push(u, inner, ui.Axis.column{}, u.theme.gap);
     ui.push_scope(u, id);

@@ -45,7 +45,7 @@ fun frame(u: *ui.Ui, t: f64, s: probe.Step, chosen: *u64) ui.Response {
     var src: Source = Source{self: nil, count: kids, child: kid};
     probe.begin(u, t, s);
     val rs: ui.Response = view(u, "t", ?src, chosen, layout.px(200.0));
-    val o:  io.Output   = ui.end(u);
+    ui.end(u);
     ret rs;
 }
 
@@ -53,15 +53,15 @@ test tree__chevron_opens_and_keys_move_selection {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    var chosen: u64         = 0;
-    val rh:     f32         = u.theme.unit;
-    val r0:     ui.Response = frame(?u, 0.0, probe.at(rh * 0.5, rh * 0.5), ?chosen);
-    val r1:     ui.Response = frame(?u, 0.1, probe.press(rh * 0.5, rh * 0.5), ?chosen);
-    val r2:     ui.Response = frame(?u, 0.2, probe.release(rh * 0.5, rh * 0.5), ?chosen);
+    var chosen: u64 = 0;
+    val rh:     f32 = u.theme.unit;
+    frame(?u, 0.0, probe.at(rh * 0.5, rh * 0.5), ?chosen);
+    frame(?u, 0.1, probe.press(rh * 0.5, rh * 0.5), ?chosen);
+    val r2: ui.Response = frame(?u, 0.2, probe.release(rh * 0.5, rh * 0.5), ?chosen);
     if (!is_open(?u, r2.id, 1)) { ret 2; }
-    val r3: ui.Response = frame(?u, 0.3, probe.at(rh * 3.0, rh * 1.5), ?chosen);
-    val r4: ui.Response = frame(?u, 0.4, probe.press(rh * 3.0, rh * 1.5), ?chosen);
-    val r5: ui.Response = frame(?u, 0.5, probe.release(rh * 3.0, rh * 1.5), ?chosen);
+    frame(?u, 0.3, probe.at(rh * 3.0, rh * 1.5), ?chosen);
+    frame(?u, 0.4, probe.press(rh * 3.0, rh * 1.5), ?chosen);
+    frame(?u, 0.5, probe.release(rh * 3.0, rh * 1.5), ?chosen);
     if (chosen != 10) { ret 3; }
     var down: [1]io.Key;
     down[0] = io.Key{code: io.KEY_DOWN, mods: 0};
@@ -73,7 +73,7 @@ test tree__chevron_opens_and_keys_move_selection {
     var left: [1]io.Key;
     left[0] = io.Key{code: io.KEY_LEFT, mods: 0};
     s.keys  = ?left[0];
-    val r7: ui.Response = frame(?u, 0.7, s, ?chosen);
+    frame(?u, 0.7, s, ?chosen);
     if (chosen != 1) { ret 5; }
 }
 
@@ -237,7 +237,7 @@ pub fun view(u: *ui.Ui, key: str, src: *Source, selected: *u64, h: ui.Size) ui.R
     w.out.id      = r.id;
     w.out.rect    = r.area;
     w.out.focused = r.focused;
-    val done: bool = draw_walk(?w, ?r, 0, 0);
+    draw_walk(?w, ?r, 0, 0);
     rows.end(u, ?r);
     if (w.sel != sel_at && w.sel < total) {
         if (!w.found) {

@@ -199,7 +199,7 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
         r     = reachable(u, k.r);
         ui.set_cursor(u, io.Cursor.move{});
     }
-    val flying: bool = dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil);
+    dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil);
     head = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
     paint.overlay(u, r);
     paint.title(u, r, title, xw);
@@ -254,7 +254,7 @@ fun scene(u: *ui.Ui) geom.Rect {
 fun step(u: *ui.Ui, t: f64, s: probe.Step) geom.Rect {
     probe.begin(u, t, s);
     val r: geom.Rect = scene(u);
-    val o: io.Output = ui.end(u);
+    ui.end(u);
     ret r;
 }
 
@@ -262,16 +262,16 @@ test window__title_drag_moves_and_grip_resizes {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    val r0: geom.Rect = step(?u, 0.0, probe.at(60.0, 60.0));
-    val r1: geom.Rect = step(?u, 0.1, probe.press(60.0, 60.0));
-    val r2: geom.Rect = step(?u, 0.2, probe.Step{x: 90.0, y: 70.0, down: io.BUTTON_LEFT});
+    step(?u, 0.0, probe.at(60.0, 60.0));
+    step(?u, 0.1, probe.press(60.0, 60.0));
+    step(?u, 0.2, probe.Step{x: 90.0, y: 70.0, down: io.BUTTON_LEFT});
     val r3: geom.Rect = step(?u, 0.3, probe.release(90.0, 70.0));
     if (r3.x != 80.0 || r3.y != 60.0) { ret 2; }
-    val gx: f32       = r3.x + r3.w - 4.0;
-    val gy: f32       = r3.y + r3.h - 4.0;
-    val r4: geom.Rect = step(?u, 0.4, probe.at(gx, gy));
-    val r5: geom.Rect = step(?u, 0.5, probe.press(gx, gy));
-    val r6: geom.Rect = step(?u, 0.6, probe.Step{x: gx + 20.0, y: gy + 10.0, down: io.BUTTON_LEFT});
+    val gx: f32 = r3.x + r3.w - 4.0;
+    val gy: f32 = r3.y + r3.h - 4.0;
+    step(?u, 0.4, probe.at(gx, gy));
+    step(?u, 0.5, probe.press(gx, gy));
+    step(?u, 0.6, probe.Step{x: gx + 20.0, y: gy + 10.0, down: io.BUTTON_LEFT});
     val r7: geom.Rect = step(?u, 0.7, probe.release(gx + 20.0, gy + 10.0));
     if (r7.w != 220.0 || r7.h != 160.0) { ret 3; }
 }
@@ -292,7 +292,7 @@ test window__close_button_clears_open {
         probe.begin(?u, i::f64 * 0.1, steps[i]);
         val win: Win = begin(?u, "Tools", opts);
         end(?u, win);
-        val o: io.Output = ui.end(?u);
+        ui.end(?u);
         i = i + 1;
     }
     if (open) { ret 2; }

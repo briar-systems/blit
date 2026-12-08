@@ -96,6 +96,7 @@ pub tag Cursor: u8 {
 # caret:  where the input method's window belongs, in device pixels
 # wake:   time at which to run a frame even with no input, or 0
 # redraw: something is moving, so run the next frame without waiting
+# open:   stacks the frame left open, OPEN_ bits, 0 when every begin met its end
 pub rec Output {
     cursor: Cursor;
     copy:   str;
@@ -104,7 +105,15 @@ pub rec Output {
     caret:  geom.Rect;
     wake:   f64;
     redraw: bool;
+    open:   u8;
 }
+
+# a stack a frame left unbalanced: a layout frame, an id scope, a floating layer, a theme or a disabled run
+pub val OPEN_FRAME:    u8 = 1;
+pub val OPEN_ID:       u8 = 2;
+pub val OPEN_LAYER:    u8 = 4;
+pub val OPEN_THEME:    u8 = 8;
+pub val OPEN_DISABLED: u8 = 16;
 
 pub fun held(in: *Input, b: u8) bool {
     ret (in.down & b) != 0;

@@ -26,7 +26,8 @@ pub tag Dir: u8 {
 # every control is one unit tall and every edge lands on a whole pixel. a
 # check box, radio or swatch is a unit square and a toggle two. a labelled
 # frame (slider, number, select, field, progress, segmented) takes the item
-# width and puts its label on the right, so frames share both edges. marks
+# share of the row and puts its label on the right, so frames share both
+# edges, and takes the whole row when it has no label. marks
 # and grabs sit space inside their frame and text sits margin inside. a skin
 # changes colors, radius and the unit, and the proportions follow.
 
@@ -40,14 +41,14 @@ pub fun margin(u: *ui.Ui) f32 {
     ret geom.max(geom.floor(u.theme.unit / 4.0), 1.0);
 }
 
-# the width of a labelled frame in a row r wide: two thirds, in whole pixels
+# the width of a labelled frame in a row w wide: the theme's item share, in whole pixels
 pub fun item(u: *ui.Ui, w: f32) f32 {
-    ret geom.floor(w * 0.65);
+    ret geom.floor(w * geom.clamp(u.theme.item, 0.0, 1.0));
 }
 
-# split a row into its frame and a label on the right, drawing the label. without a label the frame still takes the item width
+# split a row into its frame and a label on the right, drawing the label. without a label the frame takes the whole row
 pub fun labelled(u: *ui.Ui, r: geom.Rect, s: str) geom.Rect {
-    if (s == nil || s[0] == 0) { ret geom.Rect{x: r.x, y: r.y, w: item(u, r.w), h: r.h}; }
+    if (ui.shown(s) == 0) { ret r; }
     val f: geom.Rect = geom.Rect{x: r.x, y: r.y, w: item(u, r.w), h: r.h};
     val x: f32       = f.x + f.w + u.theme.gap;
     ui.label_in(u, s, geom.Rect{x: x, y: r.y, w: geom.max(r.x + r.w - x, 0.0), h: r.h}, u.theme.text);

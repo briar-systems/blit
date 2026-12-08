@@ -235,7 +235,7 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
 fun frame(u: *ui.Ui, t: f64, s: probe.Step, b: *field.Buffer) ui.Response {
     probe.begin(u, t, s);
     val rs: ui.Response = textarea(u, "notes", b, layout.px(120.0));
-    val o:  io.Output   = ui.end(u);
+    ui.end(u);
     ret rs;
 }
 
@@ -251,9 +251,9 @@ test textarea__enter_inserts_and_down_moves_a_line {
     val r0: ui.Response  = frame(?u, 0.0, probe.at(1.0, 1.0), ?b);
     val x:  f32          = r0.rect.x + 7.0;
     val y:  f32          = r0.rect.y + 9.0;
-    val r1: ui.Response  = frame(?u, 0.1, probe.at(x, y), ?b);
-    val r2: ui.Response  = frame(?u, 0.2, probe.press(x, y), ?b);
-    val r3: ui.Response  = frame(?u, 0.3, probe.release(x, y), ?b);
+    frame(?u, 0.1, probe.at(x, y), ?b);
+    frame(?u, 0.2, probe.press(x, y), ?b);
+    val r3: ui.Response = frame(?u, 0.3, probe.release(x, y), ?b);
     if (!r3.focused || ui.get[field.Edit](?u, r3.id).caret != 0) { ret 2; }
     var keys: [1]io.Key;
     keys[0] = io.Key{code: io.KEY_ENTER, mods: 0};

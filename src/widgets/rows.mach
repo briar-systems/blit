@@ -216,12 +216,12 @@ test rows__visits_only_visible_and_wheel_scrolls {
     if (!probe.open(?u, ?a)) { ret 1; }
     var first: usize = 99;
     probe.begin(?u, 0.0, probe.at(50.0, 50.0));
-    val n0: usize     = visit(?u, ?first);
-    val o0: io.Output = ui.end(?u);
+    val n0: usize = visit(?u, ?first);
+    ui.end(?u);
     if (n0 == 0 || n0 > 6 || first != 0) { ret 2; }
     probe.begin(?u, 0.1, probe.at(50.0, 50.0));
     u.wheel = geom.Vec2{x: 0.0, y: 10.0};
-    val n1: usize     = visit(?u, ?first);
-    val o1: io.Output = ui.end(?u);
+    val n1: usize = visit(?u, ?first);
+    ui.end(?u);
     if (first == 0 || n1 > 7) { ret 3; }
 }

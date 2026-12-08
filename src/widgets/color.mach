@@ -241,7 +241,7 @@ test hsv__round_trips_and_hex_parses {
     if (geom.abs(back.r - c.r) > 0.001 || geom.abs(back.g - c.g) > 0.001 || geom.abs(back.b - c.b) > 0.001) { ret 1; }
     if (to_hsv(color.rgb(1.0, 0.0, 0.0)).h != 0.0 || to_hsv(color.rgb(0.0, 0.0, 1.0)).h < 0.66)             { ret 2; }
     var buf: [16]u8;
-    val s:   str = hex_text(color.rgba(1.0, 0.5, 0.0, 1.0), false, ?buf);
+    hex_text(color.rgba(1.0, 0.5, 0.0, 1.0), false, ?buf);
     if (buf[0] != '#' || buf[1] != 'F' || buf[3] != '8' || buf[6] != '0' || buf[7] != 0) { ret 3; }
     val p: opt[color.Color] = parse_hex("#ff800080", 9);
     if (sel p.none)                                   { ret 4; }
@@ -255,14 +255,14 @@ test swatch__clicks {
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
     probe.begin(?u, 0.0, probe.at(5.0, 5.0));
-    val r0: ui.Response = swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
-    val o0: io.Output   = ui.end(?u);
+    swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    ui.end(?u);
     probe.begin(?u, 0.1, probe.press(5.0, 5.0));
-    val r1: ui.Response = swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
-    val o1: io.Output   = ui.end(?u);
+    swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
+    ui.end(?u);
     probe.begin(?u, 0.2, probe.release(5.0, 5.0));
     val r2: ui.Response = swatch(?u, "c", color.rgba(1.0, 0.0, 0.0, 0.5));
-    val o2: io.Output   = ui.end(?u);
+    ui.end(?u);
     if (!r2.clicked) { ret 2; }
 }
 
@@ -272,16 +272,16 @@ test picker__drags_value_and_types_hex {
     if (!probe.open(?u, ?a)) { ret 1; }
     var c: color.Color = color.rgb(1.0, 0.0, 0.0);
     probe.begin(?u, 0.0, probe.at(1.0, 1.0));
-    val r0: ui.Response = picker(?u, "c", ?c, true);
-    val o0: io.Output   = ui.end(?u);
+    picker(?u, "c", ?c, true);
+    ui.end(?u);
     probe.begin(?u, 0.1, probe.press(1.0, 223.0));
     val r1: ui.Response = picker(?u, "c", ?c, true);
-    val o1: io.Output   = ui.end(?u);
+    ui.end(?u);
     if (!r1.changed || c.r > 0.01 || c.g > 0.01 || c.b > 0.01) { ret 2; }
     probe.begin(?u, 0.2, probe.release(1.0, 223.0));
-    val r2:  ui.Response = picker(?u, "c", ?c, true);
-    val o2:  io.Output   = ui.end(?u);
+    picker(?u, "c", ?c, true);
+    ui.end(?u);
     var buf: [16]u8;
-    val s:   str         = hex_text(c, true, ?buf);
+    hex_text(c, true, ?buf);
     if (buf[1] != '0' || buf[7] != 'F' || buf[8] != 'F') { ret 3; }
 }

@@ -26,7 +26,7 @@ pub fun toggle(u: *ui.Ui, s: str, v: *bool) ui.Response {
     val tr: geom.Rect = geom.Rect{x: c.x, y: c.y, w: b * 2.0, h: b};
     val k:  f32       = anim.fade(u, rs.id, @v);
     paint.control(u, tr, rs);
-    val g: geom.Rect = paint.grab(u, tr, tr.x + b * 0.5 + b * k, color.mix(u.theme.muted, paint.lit(u, rs), k));
+    paint.grab(u, tr, tr.x + b * 0.5 + b * k, color.mix(u.theme.muted, paint.lit(u, rs), k));
     ui.label_in(u, s, geom.Rect{x: tr.x + tr.w + u.theme.gap, y: r.y, w: r.w - tr.w - u.theme.gap, h: r.h}, u.theme.text);
     ret rs;
 }

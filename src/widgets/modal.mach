@@ -92,7 +92,7 @@ pub fun confirm(u: *ui.Ui, key: str, title: str, message: str, labels: *str, n: 
     var chosen: usize = n;
     val m:      Modal = begin(u, title, ?open);
     if (m.open) {
-        val p: ui.Response = label.paragraph(u, message);
+        label.paragraph(u, message);
         layout.row(u);
         var i: usize = 0;
         for (i < n) {
@@ -131,7 +131,7 @@ test modal__blocks_input_beneath {
     for (i < 3) {
         probe.begin(?u, i::f64 * 0.1, steps[i]);
         if (scene(?u, ?open)) { hit = true; }
-        val o: io.Output = ui.end(?u);
+        ui.end(?u);
         i = i + 1;
     }
     if (!hit) { ret 2; }
@@ -141,7 +141,7 @@ test modal__blocks_input_beneath {
     for (i < 3) {
         probe.begin(?u, 1.0 + i::f64 * 0.1, steps[i]);
         if (scene(?u, ?open)) { hit = true; }
-        val o: io.Output = ui.end(?u);
+        ui.end(?u);
         i = i + 1;
     }
     if (hit || !open) { ret 3; }

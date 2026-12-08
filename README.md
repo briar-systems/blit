@@ -26,8 +26,8 @@ core.layout.put(?u, core.Rect{x: 16.0, y: 16.0, w: 320.0, h: 0.0});
 val p: w.Panel = w.begin_panel(?u, "controls");
 val b: core.Response = w.button(?u, "step");
 if (b.clicked) { step(); }
-val c: core.Response = w.check(?u, "running", ?running);
-val s: core.Response = w.slider(?u, "rate", ?rate, w.Range{lo: 0.0, hi: 1.0, places: 2});
+w.check(?u, "running", ?running);
+w.slider(?u, "rate", ?rate, w.Range{lo: 0.0, hi: 1.0, places: 2});
 w.end_panel(?u, p);
 val out: core.Output = core.end(?u);
 # act on out, then draw u.dl with the atlas pages in u.text.atlas
@@ -40,15 +40,18 @@ them looks and behaves native.
 
 - A control is a function taking `*core.Ui` and returning `core.Response`
   (hovered, pressed, held, clicked, double, secondary, changed, focused,
-  drag).
+  drag). Call it as a statement when the response is not needed.
 - A container is a `begin` that returns a token record and an `end` that
   takes it. Content goes between them, usually only while the token says
   it is open, and `end` is called either way.
 - Values live with the caller and are passed by pointer. Anything a widget
   must remember between frames lives in the per-id state store through
   `ui.get[T](u, id)`, and is swept when its widget stops appearing.
-- Ids come from the label hashed under the current id scope. Use
-  `ui.push_id`/`ui.pop_id` to tell apart widgets that share a label.
+- Ids come from the label hashed under the current id scope. Text after
+  `##` keeps an id apart without showing (`"x##close"`), and `###` makes only
+  the text after it the id, so a label can change while its id holds
+  (`"Saved 3 files###status"`). `ui.push_id`/`ui.pop_id` scope a run of
+  widgets, as in a loop.
 - Colors come only from theme roles, and sizes only from theme metrics,
   through the `paint` helpers.
 
@@ -72,20 +75,41 @@ them looks and behaves native.
 ### Layout
 
 The ui keeps a stack of frames. A widget asks `layout.next` for a rect with a
-size per axis, `layout.px(v)` for an exact size or `layout.fill()` for the
-rest, and the frame places it. `layout.fill_min(least)` fills while declaring
-the least width its content needs, which is how popups, menus and tooltips
-size to their content.
+size per axis and the frame places it. A size is one of
+
+- `layout.px(v)`: exactly v logical pixels
+- `layout.fill()`: the rest of the frame. Fill is greedy, so in a row it goes last
+- `layout.frac(f)`: a share of the frame, gaps counted, so shares summing to 1 fill it exactly
+- `layout.fill_min(least)`: fill while declaring the least size its content
+  needs, which is how popups, menus and tooltips size to their content
+
+Buttons size to their label and labelled controls fill the row. `width(w)`
+overrides the next widget's width and `size(w, h)` both its sizes, and
+`put(r)` pins its rect outside the flow.
 
 ```mach
 core.layout.row(?u);
-val a: core.Response = w.button(?u, "run");
-val b: core.Response = w.button(?u, "reset");
+w.button(?u, "run");
+core.layout.width(?u, core.layout.frac(0.5));
+w.slider(?u, "rate", ?rate, range);
+w.field(?u, "name", ?name, nil);
+core.layout.end(?u);
+
+# ok and cancel at the right of the row
+core.layout.row_at(?u, core.layout.END, core.layout.CENTER);
+w.button(?u, "ok");
+w.button(?u, "cancel");
 core.layout.end(?u);
 ```
 
-`row`, `column` and `grid(cols)` open nested frames. `put(r)` pins the next
-widget's rect and `size(w, h)` overrides its sizes.
+`row`, `column` and `grid(cols)` open nested frames. `row_at` and
+`column_at` also align: the items sit at the start, centre or end along the
+frame, from the length they took the frame before, and each item shorter
+than the frame sits at the start, centre or end across it.
+
+Every begin needs its end. `core.end` reports any layout frame, id scope,
+layer, theme or disabled run a frame left open in `Output.open`, and a debug
+build prints it once.
 
 ### Theme
 
@@ -106,15 +130,16 @@ core.ui.pop_theme(?u);
 The roles are `background`, `surface`, `raised`, `overlay`, `primary`,
 `secondary`, `tertiary`, `text`, `muted`, `on_primary`, `border`, `shadow`,
 `success`, `warning` and `danger`. The metrics are `font`, `mono`, `radius`,
-`border_w`, `pad`, `gap`, `unit`, `bar` and `motion`. `theme.dark()` is the
+`border_w`, `pad`, `gap`, `unit`, `bar`, `motion` and `item`, the share of a
+labelled row its frame takes. `theme.dark()` is the
 default and `theme.light()` its pale counterpart.
 
 The default look is flat and pixel exact. Frames are neutral gray, and
 `primary` marks only values and choices: check and radio marks, grabs, fills
 and the selected segment, tab or row. Every control is one `unit` tall (19px
 on the 13px face), marks and grabs sit a sixth of the unit inside their
-frame, and labelled frames take two thirds of the row with the label on the
-right. Change `unit`, `radius` or the colors and the proportions follow.
+frame, and labelled frames take `item` of the row (0.65) with the label on
+the right, or the whole row with no label. Change `unit`, `radius` or the colors and the proportions follow.
 
 ### Text
 
@@ -141,6 +166,7 @@ widgets, and calls `core.end(?u)`, which returns a `core.Output`:
 - text to copy, and whether a paste was asked for
 - whether IME is wanted, and the caret rect
 - a time to wake at, and whether to redraw right away
+- the stacks the frame left open, 0 when every begin met its end
 
 `core.ui.set_scale(?u, s)` sets the device scale. Everything is laid out in
 logical pixels and scaled at emission.
@@ -201,6 +227,7 @@ val file: menu.Menu = menu.begin(?u, "File");
 if (file.open) {
     val o: core.Response = menu.item(?u, "Open", "Ctrl+O");
     if (o.clicked) { open(); }
+    menu.item(?u, "Close", nil);
 }
 menu.end(?u, file);
 menu.end_bar(?u, bar);

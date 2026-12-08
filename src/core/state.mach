@@ -187,7 +187,7 @@ pub fun find_of[T](s: *Store, id: u64) *T {
 pub fun drop[T](s: *Store, id: u64) {
     val at: usize = find(s, id, $type_id(T));
     if (at >= s.cap) { ret; }
-    val e: err[allo.Error] = allo.deallocate_raw(s.a, s.slots[at].data, s.slots[at].size, s.slots[at].align);
+    allo.deallocate_raw(s.a, s.slots[at].data, s.slots[at].size, s.slots[at].align);
     remove(s, at);
 }
 
@@ -215,7 +215,7 @@ pub fun sweep(s: *Store) {
     for (i < s.cap) {
         val e: *Entry = ?s.slots[i];
         if (e.used && !e.pinned && s.frame - e.seen >= s.max_age) {
-            val f: err[allo.Error] = allo.deallocate_raw(s.a, e.data, e.size, e.align);
+            allo.deallocate_raw(s.a, e.data, e.size, e.align);
             remove(s, i);
             cnt;
         }

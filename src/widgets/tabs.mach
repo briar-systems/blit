@@ -82,7 +82,7 @@ pub fun begin(u: *ui.Ui, key: str, selected: *usize) Tabs {
     val k:   *Kept     = ui.get[Kept](u, id);
     var fit: f32       = 1.0;
     if (k.natural > r.w && k.natural > 0.0) { fit = r.w / k.natural; }
-    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
+    ui.interact(u, id, r, ui.Sense{});
     ui.push_scope(u, id);
     ret Tabs{id: id, rect: r, selected: selected, count: 0, closed: NONE, moved_from: NONE, moved_to: NONE, arrived_at: NONE, from_bar: 0, from_index: 0, pen: 0.0, fit: fit, natural: 0.0};
 }
@@ -110,9 +110,9 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
         @t.selected = i;
         rs.changed  = true;
     }
-    var td:     TabDrag  = TabDrag{bar: t.id, index: i};
-    val flying: bool     = dnd.source(u, rs, KIND, (?td)::ptr, $size_of(TabDrag), label);
-    val held:   *TabDrag = dnd.peek(u, KIND)::*TabDrag;
+    var td: TabDrag = TabDrag{bar: t.id, index: i};
+    dnd.source(u, rs, KIND, (?td)::ptr, $size_of(TabDrag), label);
+    val held: *TabDrag = dnd.peek(u, KIND)::*TabDrag;
     if (held != nil && held.bar == t.id && held.index != i) {
         val d: dnd.Drop = dnd.target(u, r, KIND);
         if (d.dropped) {
@@ -159,10 +159,10 @@ pub fun end(u: *ui.Ui, t: *Tabs) {
 
 #[testing]
 fun bar(u: *ui.Ui, pick: *usize, mf: *usize, mt: *usize, closed: *usize) {
-    var t: Tabs        = begin(u, "bar", pick);
-    val a: ui.Response = tab(u, ?t, "alpha", false);
-    val b: ui.Response = tab(u, ?t, "beta", true);
-    val c: ui.Response = tab(u, ?t, "gamma", false);
+    var t: Tabs = begin(u, "bar", pick);
+    tab(u, ?t, "alpha", false);
+    tab(u, ?t, "beta", true);
+    tab(u, ?t, "gamma", false);
     end(u, ?t);
     @mf     = t.moved_from;
     @mt     = t.moved_to;
@@ -173,7 +173,7 @@ fun bar(u: *ui.Ui, pick: *usize, mf: *usize, mt: *usize, closed: *usize) {
 fun step(u: *ui.Ui, t: f64, s: probe.Step, pick: *usize, mf: *usize, mt: *usize, closed: *usize) {
     probe.begin(u, t, s);
     bar(u, pick, mf, mt, closed);
-    val o: io.Output = ui.end(u);
+    ui.end(u);
 }
 
 test tabs__press_selects_and_drag_reports_a_move {

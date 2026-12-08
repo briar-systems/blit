@@ -129,8 +129,8 @@ pub fun show(u: *ui.Ui, t: *Toasts) {
         val rs:  ui.Response = ui.interact(u, bid.of(id, "body"), r, ui.Sense{click: true});
         val was: f32         = draw.set_alpha(?u.dl, u.dl.alpha * a::f32);
         paint.overlay(u, r);
-        val used: f32 = text.draw_wrapped(?u.text, ?u.dl, u.theme.font, ?e.text[0], e.len, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
-        val back: f32 = draw.set_alpha(?u.dl, was);
+        text.draw_wrapped(?u.text, ?u.dl, u.theme.font, ?e.text[0], e.len, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
+        draw.set_alpha(?u.dl, was);
         layer.end(u, l);
         if (rs.clicked) { e.live = false; }
         y    = r.y - u.theme.gap;
@@ -157,7 +157,7 @@ test toast__posts_fade_and_expire {
     if (o1.redraw || o1.wake <= 0.5) { ret 4; }
     probe.begin(?u, 1.05, probe.at(0.0, 0.0));
     show(?u, ?t);
-    val o2: io.Output = ui.end(?u);
+    ui.end(?u);
     if (count(?t) != 1) { ret 5; }
     var i: usize = 0;
     for (i < 20) {

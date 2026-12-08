@@ -108,7 +108,7 @@ pub fun begin_bar(u: *ui.Ui) Bar {
     val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     draw.rect(?u.dl, r, u.theme.surface);
     draw.rect(?u.dl, geom.Rect{x: r.x, y: r.y + r.h - u.theme.border_w, w: r.w, h: u.theme.border_w}, u.theme.border);
-    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
+    ui.interact(u, id, r, ui.Sense{});
     layout.push(u, r, ui.Axis.row{}, 0.0);
     ui.push_scope(u, id);
     push_level(u, id, BAR);
@@ -116,7 +116,7 @@ pub fun begin_bar(u: *ui.Ui) Bar {
 }
 
 pub fun end_bar(u: *ui.Ui, b: Bar) {
-    val lv: Level = pop_level(u);
+    pop_level(u);
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u).used;
 }
@@ -167,7 +167,7 @@ pub fun begin(u: *ui.Ui, label: str) Menu {
 
 pub fun end(u: *ui.Ui, m: Menu) {
     if (!m.open) { ret; }
-    val lv: Level = pop_level(u);
+    pop_level(u);
     popup.end(u, m.popup);
     ui.pop_id(u);
 }
@@ -229,8 +229,8 @@ fun scene(u: *ui.Ui, item_at: *geom.Rect, clicked: *bool) bool {
 #[testing]
 fun step(u: *ui.Ui, t: f64, s: probe.Step, at: *geom.Rect, clicked: *bool) bool {
     probe.begin(u, t, s);
-    val open: bool      = scene(u, at, clicked);
-    val o:    io.Output = ui.end(u);
+    val open: bool = scene(u, at, clicked);
+    ui.end(u);
     ret open;
 }
 
@@ -247,7 +247,7 @@ test menu__item_click_closes_the_chain {
     val y: f32 = at.y + at.h * 0.5;
     if (!step(?u, 0.3, probe.at(x, y), ?at, ?clicked))    { ret 5; }
     if (!step(?u, 0.4, probe.press(x, y), ?at, ?clicked)) { ret 6; }
-    val o5: bool = step(?u, 0.5, probe.release(x, y), ?at, ?clicked);
+    step(?u, 0.5, probe.release(x, y), ?at, ?clicked);
     if (!clicked)                                     { ret 7; }
     if (step(?u, 0.6, probe.at(x, y), ?at, ?clicked)) { ret 8; }
 }
@@ -258,10 +258,10 @@ test menu__press_outside_closes {
     if (!probe.open(?u, ?a)) { ret 1; }
     var at:      geom.Rect;
     var clicked: bool = false;
-    val o0:      bool = step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked);
-    val o1:      bool = step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked);
-    val o2:      bool = step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked);
-    val o3:      bool = step(?u, 0.3, probe.at(300.0, 250.0), ?at, ?clicked);
+    step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked);
+    step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked);
+    step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked);
+    step(?u, 0.3, probe.at(300.0, 250.0), ?at, ?clicked);
     if (step(?u, 0.4, probe.press(300.0, 250.0), ?at, ?clicked))   { ret 2; }
     if (step(?u, 0.5, probe.release(300.0, 250.0), ?at, ?clicked)) { ret 3; }
 }

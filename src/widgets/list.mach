@@ -50,13 +50,13 @@ test list__click_selects_a_row {
     var chosen: usize = 4;
     val y:      f32   = u.theme.unit * 2.5;
     probe.begin(?u, 0.0, probe.at(30.0, y));
-    val r0: ui.Response = pick(?u, ?chosen);
-    val o0: io.Output   = ui.end(?u);
+    pick(?u, ?chosen);
+    ui.end(?u);
     probe.begin(?u, 0.1, probe.press(30.0, y));
-    val r1: ui.Response = pick(?u, ?chosen);
-    val o1: io.Output   = ui.end(?u);
+    pick(?u, ?chosen);
+    ui.end(?u);
     probe.begin(?u, 0.2, probe.release(30.0, y));
     val r2: ui.Response = pick(?u, ?chosen);
-    val o2: io.Output   = ui.end(?u);
+    ui.end(?u);
     if (chosen != 2 || !r2.changed) { ret 2; }
 }
