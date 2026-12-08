@@ -17,7 +17,8 @@ open says. shortcuts stay quiet while a text widget takes typing.
 an open menu holds the keyboard. up and down move the highlight, enter or
 space fires the highlighted item, right or enter opens a highlighted
 submenu and left closes the submenu it is in. a context menu opens at the
-pointer when its widget takes a right press. call end for every begin.
+pointer when its widget takes a right press, and a menu under a widget
+opens and closes by a press on it. call end for every begin.
 
 Source: [`src/widgets/menu.mach`](../../../src/widgets/menu.mach)
 
@@ -39,6 +40,7 @@ Uses types from [`blit.core.geom`](../core/geom.md), [`blit.core.ui`](../core/ui
 | [`begin`](#begin) | a menu under a bar header or a submenu inside another menu |
 | [`end`](#end) | close a menu begin opened, whether it showed or not |
 | [`begin_context`](#begin_context) | a menu opening at the pointer when rs takes a right press |
+| [`begin_under`](#begin_under) | a menu hanging under the widget rs, opened and closed by a press on it, as a title bar item or a toolbar button opens one |
 | [`item`](#item) | an item of a menu, drawn while the menu is open |
 | [`separator`](#separator) | a rule between groups of items, in an open menu |
 
@@ -212,6 +214,21 @@ a menu opening at the pointer when rs takes a right press
 | :--- | :--- |
 | `u` | the ui to draw into |
 | `rs` | the widget's response |
+| **returns** | the menu, to pass to end |
+
+### begin_under
+
+```mach
+pub fun begin_under(u: *blit.core.ui.Ui, rs: blit.core.ui.Response) Menu
+```
+
+a menu hanging under the widget rs, opened and closed by a press on it, as
+a title bar item or a toolbar button opens one
+
+| Parameter | |
+| :--- | :--- |
+| `u` | the ui to draw into |
+| `rs` | the widget's response, closing the menu while its rect is empty |
 | **returns** | the menu, to pass to end |
 
 ### item

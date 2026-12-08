@@ -33,7 +33,8 @@ val out: core.Output = core.end(?u);
   redo, plus masked, read-only and length-limited fields.
 - **Data:** lists, trees, tables, plots and sparklines.
 - **Windows:** floating windows that move, resize from any edge, collapse, pin,
-  lock, and dock into split and tabbed layouts.
+  lock, fade, and dock into split and tabbed layouts, with the app's own
+  buttons and toggles in the title bar and its clicks handed to the app.
 - **Overlays:** menu bars with keyboard shortcuts, context menus, popups,
   tooltips, modals and toasts.
 - **Saved layouts:** window and dock layouts serialise to bytes for an app to
@@ -59,6 +60,13 @@ are `begin`/`end` pairs. Values stay with the caller, and anything a widget
 remembers between frames lives in a state store keyed by its id. Unbalanced
 begin and end pairs are reported at the end of every frame.
 
+Drawing records primitives, not triangles. Every drawing call culls, scales
+to device pixels, fades and appends one primitive (a rect, a rounded rect, a
+glyph run, an image, a line, an area, a path and so on) to the draw list, in
+spans that share a layer and a clip. `blit.core.expand` is the stock backend
+that turns a finished list into indexed triangles, and a host may instead walk
+the spans and primitives and draw them in its own shaders.
+
 
 ## Using blit
 
@@ -69,9 +77,11 @@ mach dep add . blit --git https://github.com/briar-systems/blit
 ```
 
 A host fills a `core.Input` each frame, runs the frame and draws what comes
-out: the draw list's vertices and indices, one command per texture and
-scissor. `demo/gallery` is a complete host on GLFW and OpenGL that shows every
-widget:
+out. `core.triangles` expands the frame once into 16-byte vertices, indices
+and one command per texture, layer and scissor, for a host with a plain
+triangle renderer. A host with its own renderer reads the primitives from the
+draw list instead and never pays for the expansion. `demo/gallery` is a
+complete host on GLFW and OpenGL that shows every widget:
 
 ```sh
 git clone https://github.com/briar-systems/blit

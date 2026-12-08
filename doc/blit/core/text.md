@@ -12,7 +12,7 @@ and cached by face, glyph and device size.
 
 Source: [`src/core/text.mach`](../../../src/core/text.mach)
 
-Uses types from [`blit.core.atlas`](atlas.md), [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`blit.core.glyph`](glyph.md).
+Uses types from [`blit.core.atlas`](atlas.md), [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`blit.core.glyph`](glyph.md), [`blit.core.tess`](tess.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -89,6 +89,8 @@ pub rec Placed {
     v0:    f32;
     u1:    f32;
     v1:    f32;
+    tl:    blit.core.tess.Uv;
+    br:    blit.core.tess.Uv;
 }
 ```
 
@@ -103,6 +105,8 @@ a glyph ready to draw: its metrics and where its bitmap sits in the atlas
 | `v0` | `f32` | top v |
 | `u1` | `f32` | right u |
 | `v1` | `f32` | bottom v |
+| `tl` | `blit.core.tess.Uv` | the top-left uv packed for a vertex |
+| `br` | `blit.core.tess.Uv` | the bottom-right uv packed for a vertex |
 
 ### Text
 
@@ -120,6 +124,7 @@ pub rec Text {
     run:     *blit.core.glyph.Shaped;
     run_cap: usize;
     hot:     *Hot;
+    last:    Last;
     missing: usize;
     oom:     u8;
 }
@@ -141,6 +146,7 @@ the faces text draws from, with their glyph cache and atlas
 | `run` | `*blit.core.glyph.Shaped` | the glyphs the last shape made, room for run_cap |
 | `run_cap` | `usize` | the room in run |
 | `hot` | `*Hot` | HOT_SLOTS slots in front of the cache |
+| `last` | `Last` | what the run was last shaped from, so the same line shapes once |
 | `missing` | `usize` | glyphs a source could not rasterise or the atlas could not hold |
 | `oom` | `u8` | 1 once an allocation failed |
 
@@ -215,6 +221,7 @@ advance the atlas clock once per frame
 ### next
 
 ```mach
+#[inline("always")]
 pub fun next(s: str, i: usize, n: usize, cp: *u32) usize
 ```
 
@@ -231,6 +238,7 @@ decode one codepoint at byte i
 ### is_control
 
 ```mach
+#[inline("always")]
 pub fun is_control(cp: u32) bool
 ```
 

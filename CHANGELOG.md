@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-08
+
+### Added
+- A primitive draw list with triangles as one backend (#230). `blit.core.prim` defines the primitives, one `Prim` case per kind (`rect`, `round`, `border`, `gradient`, `shadow`, `image`, `quads`, `triangle`, `polyline`, `trace`, `area`, `polygon`, `circle`, `ring`, `arc`, `fill`, `stroke`), in device pixels with premultiplied `color.Rgba8` colors. A host walks `draw.spans`, each `prim.Span` a layer, a clip and a range of `draw.prims`, and reads the side buffers `draw.points`, `draw.quads` and `draw.contours` by range, with `span_count`, `prim_count`, `point_count`, `quad_count` and `contour_count` beside them.
+- `blit.core.expand`, the stock backend: `expand.build` turns a finished list into the 16-byte triangles and commands blit drew before, and `ui.triangles` (forwarded as `core.triangles`) builds them once a frame on the first ask after `end`.
+- `tess.Cursor` writes a run of vertices and indices into reserved room with the mesh's lengths written once, and `geom.fit`, `geom.sharp`, `geom.scale_radii` and `color.unpack` join the helpers.
+- `draw.area` fills between a polyline whose x never falls and a horizontal line, and `draw.trace` draws a thin line as one feathered quad a segment. Both cost one pass over their points whatever the shape (#228).
+- `draw.run` and `draw.run_quad` draw a run of atlas quads in one color, the glyphs of a line, with the room reserved, the color premultiplied and the clip tested once (#228).
+- `ui.points` lends a grow-only buffer of points the ui owns, for a widget that fills points and draws them before it returns (#228).
+- A window's header response (#232): `Win.header` is the title bar's `Response` after the window took its own drag and collapse, so an app sees a right click, a double click or a hover on the title bar, for a context menu or a tooltip of its own. A press that moves past `dnd.THRESHOLD` is a drag and reports no click on its release.
+- Window opacity (#233): `Window.fade` fades a window's chrome and content for a frame and `State.fade` keeps a fade the app may change at run time. Each runs from 0 for opaque to 1 for unseen, so the zeroed `Window` draws opaque, and the two multiply each other and any outer `draw.set_alpha`.
+- Title bar items on windows (#231): `Window.items` and `Window.count` add the app's own `Item`s to a window's title bar, laid out right to left beside the built-in controls. An item shows an `Icon` (a short label, a cross, a pin, a chevron or the app's own `Painter`), has a tooltip, and is a button or, with `on` set, a toggle of that flag. `begin` writes each item's response back into it, so the app reads its click, and `menu.begin_under` hangs a menu under it, opened and closed by its press. Items that do not fit beside one unit of title hide. The collapse chevron, the close button and the new pin toggle, shown by `Window.pin` and bound to `State.pinned`, are items too.
+
+### Changed
+- Breaking: the draw list records primitives instead of triangles (#230). Every drawing call keeps its signature, culling, scaling, fading and pixel snapping, and appends one primitive, a glyph run one `quads` primitive per atlas page. Spans break on layer and clip but not texture, and `finish` orders them by layer as it ordered commands. `ui.end` no longer tessellates.
+- Breaking: the triangles move to the expander (#230). `draw.Cmd`, `draw.Tex`, `draw.verts`, `draw.vert_count`, `draw.indices`, `draw.index_count`, `draw.cmds` and `draw.cmd_count` are now `expand.Cmd`, `expand.Tex` and the same accessors on an `expand.Expander`, which a host gets from `core.triangles(u)` after `core.end(u)`. The triangles match what the direct path drew, but a gradient's vertex colors may differ by one in a channel, since its ends are packed before it is shaded, and a shadow stacks its layers by its spread in device pixels, so a scaled one may stack one more. `draw.List` loses its `mesh`, `cmds`, `cur` and `page` fields.
+- Breaking: a vertex is 16 bytes, a float position, a unorm16 uv pair and a premultiplied rgba8 color, written as one aligned store. A backend reads it as two f32, two normalized u16 and four normalized u8. `color.Rgba8` and `tess.Uv` name the packed forms, `color.pack` and `tess.uv` make them, `tess.quad_uv` draws between packed corners, and `draw.run_quad` takes packed corners (#229).
+- `plot.area`, `plot.line` and `sparkline` draw with `draw.area` and `draw.trace` and allocate nothing per frame. A filled area of 300 points cost about a millisecond a frame through the path filler and now costs a few microseconds. A series whose x never falls is thinned to the lowest and highest point of each device pixel column it crowds (#228).
+- Text and solid quads are cheaper to draw. Glyph and rect quads are written in one color without a gradient brush, a line's glyphs draw as one run, and a line measured and then drawn in the same frame is shaped once. A 30-widget panel builds in about half the time (#228).
+
 ## [0.15.0] - 2026-12-08
 
 ### Changed

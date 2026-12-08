@@ -23,9 +23,11 @@ use blit.core.color;
 use blit.core.draw;
 use blit.core.geom;
 use blit.core.glyph;
+use blit.core.tess;
 use allo: std.allocator;
 use std.allocator.page;
 use gmap: std.collections.map;
+use std.memory;
 use std.text.utf8;
 
 # the codepoint drawn for bytes that are not valid utf-8
@@ -55,6 +57,8 @@ pub rec Font {
 # v0:    top v
 # u1:    right u
 # v1:    bottom v
+# tl:    the top-left uv packed for a vertex
+# br:    the bottom-right uv packed for a vertex
 pub rec Placed {
     g:     glyph.Glyph;
     drawn: u8;
@@ -63,6 +67,8 @@ pub rec Placed {
     v0:    f32;
     u1:    f32;
     v1:    f32;
+    tl:    tess.Uv;
+    br:    tess.Uv;
 }
 
 # what a glyph is cached by
@@ -119,6 +125,7 @@ rec Hot {
 # run:     the glyphs the last shape made, room for run_cap
 # run_cap: the room in run
 # hot:     HOT_SLOTS slots in front of the cache
+# last:    what the run was last shaped from, so the same line shapes once
 # missing: glyphs a source could not rasterise or the atlas could not hold
 # oom:     1 once an allocation failed
 pub rec Text {
@@ -134,8 +141,33 @@ pub rec Text {
     run:     *glyph.Shaped;
     run_cap: usize;
     hot:     *Hot;
+    last:    Last;
     missing: usize;
     oom:     u8;
+}
+
+# the longest line the run remembers shaping
+val LAST_MAX: usize = 256;
+
+# the line the run holds the shaping of
+#
+# a ui measures a line to lay it out and then draws it, so the same bytes in
+# the same font are shaped again and again in a frame. while the run still
+# holds them they are not.
+# ---
+# bytes: the line, n of them
+# n:     its length
+# si:    the face it was shaped in
+# sc:    the device size, as bits
+# g:     the glyphs it shaped to
+# ok:    1 while the run holds them
+rec Last {
+    bytes: [LAST_MAX]u8;
+    n:     usize;
+    si:    u32;
+    sc:    u32;
+    g:     usize;
+    ok:    u8;
 }
 
 # open over the built-in bitmap face
@@ -239,6 +271,7 @@ pub fun set_face(f: *Text, src: glyph.Source) {
 # ---
 # f: the text
 fun forget(f: *Text) {
+    f.last.ok = 0;
     var i: usize = 0;
     for (i < HOT_SLOTS::usize) {
         f.hot[i].full = 0;
@@ -311,7 +344,13 @@ fun line_height(f: *Text, id: Font, scale: f32) f32 {
 # n:   the length of s in bytes
 # cp:  receives the codepoint, REPLACEMENT for an invalid sequence
 # ret: the bytes it took, 1 for an invalid sequence
+#[inline("always")]
 pub fun next(s: str, i: usize, n: usize, cp: *u32) usize {
+    if (s[i] < 0x80) {
+        @cp = s[i]::u32;
+        ret 1;
+    }
+
     val used: usize = utf8.decode(?s[i], n - i, cp);
     if (used == 0) {
         @cp = REPLACEMENT;
@@ -325,6 +364,7 @@ pub fun next(s: str, i: usize, n: usize, cp: *u32) usize {
 # ---
 # cp:  the codepoint
 # ret: true for a control character other than NEWLINE
+#[inline("always")]
 pub fun is_control(cp: u32) bool {
     if (cp == NEWLINE) { ret false; }
 
@@ -390,6 +430,7 @@ fun entry(f: *Text, si: u32, id: u32, scale: f32) Entry {
 # id:    the codepoint or glyph id
 # scale: the device size
 # ret:   the slot's copy of the entry
+#[inline("always")]
 fun hot(f: *Text, si: u32, id: u32, scale: f32) *Entry {
     # a few bits of size and face spread one glyph's sizes over four slots
     val bits: u32  = scale:~u32;
@@ -472,6 +513,7 @@ fun reserve_glyphs(f: *Text, n: usize) u8 {
 # m:   the number of codepoints
 # ret: the number of glyphs in run
 fun shape_cps(f: *Text, si: u32, sc: f32, m: usize) usize {
+    f.last.ok = 0;
     if (m == 0) { ret 0; }
 
     # a shaping face, asked once more with room when it makes more glyphs
@@ -519,6 +561,11 @@ fun shape_cps(f: *Text, si: u32, sc: f32, m: usize) usize {
 pub fun shape(f: *Text, id: Font, scale: f32, s: str, n: usize) usize {
     if (s == nil || n == 0) { ret 0; }
 
+    var sc: f32   = 0.0::f32;
+    val si: u32   = face(f, id, scale, ?sc);
+    val l:  *Last = ?f.last;
+    if (l.ok != 0 && l.n == n && l.si == si && l.sc == sc:~u32 && memory.equal[u8](?l.bytes[0], s, n)) { ret l.g; }
+
     if (reserve_run(f, n) == 0) {
         f.oom = 1;
         ret 0;
@@ -535,10 +582,17 @@ pub fun shape(f: *Text, id: Font, scale: f32, s: str, n: usize) usize {
         }
     }
 
-    var sc: f32 = 0.0::f32;
-    val si: u32 = face(f, id, scale, ?sc);
+    val g: usize = shape_cps(f, si, sc, m);
+    if (n <= LAST_MAX && f.oom == 0) {
+        memory.copy[u8](?l.bytes[0], s, n);
+        l.n  = n;
+        l.si = si;
+        l.sc = sc:~u32;
+        l.g  = g;
+        l.ok = 1;
+    }
 
-    ret shape_cps(f, si, sc, m);
+    ret g;
 }
 
 # the run the last shape filled
@@ -739,6 +793,8 @@ fun rasterise(f: *Text, si: u32, e: *Entry, scale: f32) {
     e.placed.v0    = slot.some.y::f32 / side;
     e.placed.u1    = (slot.some.x::usize + w)::f32 / side;
     e.placed.v1    = (slot.some.y::usize + h)::f32 / side;
+    e.placed.tl    = tess.uv(e.placed.u0, e.placed.v0);
+    e.placed.br    = tess.uv(e.placed.u1, e.placed.v1);
 }
 
 # a glyph of a face ready to draw, rasterised when it is not on the atlas
@@ -747,28 +803,28 @@ fun rasterise(f: *Text, si: u32, e: *Entry, scale: f32) {
 # si:  the face index
 # id:  the codepoint or glyph id
 # sc:  the device size
-# ret: the placed glyph
-fun place_in(f: *Text, si: u32, id: u32, sc: f32) Placed {
+# ret: the placed glyph in its hot slot, good until the next lookup
+fun place_in(f: *Text, si: u32, id: u32, sc: f32) *Placed {
     val e: *Entry = hot(f, si, id, sc);
     if (e.state == 0 && e.drawn != id) { ret place_in(f, si, e.drawn, sc); }
 
     # settled and still on its page, or not worth retrying yet
     if (e.state == 1) {
-        if (e.placed.drawn == 0) { ret e.placed; }
+        if (e.placed.drawn == 0) { ret ?e.placed; }
         if (atlas.page_gen(?f.atlas, e.placed.page::usize) == e.gen) {
             atlas.touch(?f.atlas, e.placed.page::usize);
-            ret e.placed;
+            ret ?e.placed;
         }
     }
-    or (e.state == 2)                          { ret e.placed; }
-    or (e.state == 3 && e.at == f.atlas.frame) { ret e.placed; }
+    or (e.state == 2)                          { ret ?e.placed; }
+    or (e.state == 3 && e.at == f.atlas.frame) { ret ?e.placed; }
 
     rasterise(f, si, e, sc);
 
     var k: Key = Key{source: si, id: id, scale: sc:~u32};
     gmap.insert[Key, Entry](?f.cache, k, @e);
 
-    ret e.placed;
+    ret ?e.placed;
 }
 
 # a glyph ready to draw at device size, rasterised on first use
@@ -782,7 +838,7 @@ pub fun place(f: *Text, id: Font, scale: f32, g: u32) Placed {
     var sc: f32 = 0.0::f32;
     val si: u32 = face(f, id, scale, ?sc);
 
-    ret place_in(f, si, g, sc);
+    ret @place_in(f, si, g, sc);
 }
 
 # glyphs a source could not rasterise or the atlas could not hold
@@ -990,17 +1046,24 @@ pub fun draw_line(t: *Text, l: *draw.List, f: Font, s: str, n: usize, x: f32, y:
     var pen:  f32               = geom.round(x * k);
     val g:    usize             = shape(t, f, k, s, n);
 
-    var i: usize = 0;
+    # the line's box, a line height out each way for glyphs reaching past it
+    val lh:  f32       = (m.ascent + m.descent + m.gap) / k;
+    val box: geom.Rect = geom.Rect{x: x - lh, y: y - lh, w: run_width(t, g) / k + lh * 2.0, h: lh * 3.0};
+    var r:   draw.Run  = draw.run(l, g, box, c);
+    if (!r.ok) { ret; }
+
+    var sc: f32   = 0.0::f32;
+    val si: u32   = face(t, f, k, ?sc);
+    var i:  usize = 0;
     for (i < g) {
         val sh: glyph.Shaped = t.run[i];
-        val p:  Placed       = place(t, f, k, sh.id);
+        # the hot slot's copy, read before the next glyph may take its slot
+        val p: *Placed = place_in(t, si, sh.id, sc);
         if (p.drawn != 0) {
             # whole device pixels keep texels one to one with screen pixels
-            val gx:  f32 = geom.round(pen + sh.dx + p.g.x0);
-            val gy:  f32 = geom.round(base + sh.dy + p.g.y0);
-            val gx1: f32 = gx + p.g.x1 - p.g.x0;
-            val gy1: f32 = gy + p.g.y1 - p.g.y0;
-            draw.texel(l, p.page, gx, gy, gx1, gy1, p.u0, p.v0, p.u1, p.v1, c);
+            val gx: f32 = geom.round(pen + sh.dx + p.g.x0);
+            val gy: f32 = geom.round(base + sh.dy + p.g.y0);
+            draw.run_quad(l, ?r, p.page, gx, gy, gx + p.g.x1 - p.g.x0, gy + p.g.y1 - p.g.y0, p.tl, p.br);
         }
         pen = pen + sh.advance;
         i   = i + 1;
@@ -1329,4 +1392,41 @@ test number__large_values_with_many_places_stay_in_range {
 
     val s2: str = number(?out, 12.345, 2);
     if (!str_equals(s2, "12.35") && !str_equals(s2, "12.34")) { ret 3; }
+}
+
+test shape__the_same_line_reuses_its_run_and_nothing_else_does {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+    var t:  Text;
+    val ie: err[allo.Error] = init(?t, ?a);
+    if (sel ie.err) { ret 1; }
+
+    var rasters: u64          = 0;
+    val src:     glyph.Source = glyph.Source{
+        self: (?rasters)::ptr, line: test_line, glyph: test_glyph, kern: test_kern, raster: test_raster, shape: nil
+    };
+    val id: opt[u32] = add_face(?t, src);
+    if (sel id.none) { ret 2; }
+    val f: Font = Font{face: id.some, size: 1.0};
+
+    if (shape(?t, f, 1.0, "AV", 2) != 2 || t.last.ok == 0) { ret 3; }
+    if (width(?t, f, 1.0, "AV") != 9.75)                   { ret 4; }
+    # equal bytes elsewhere in memory are the same line
+    var copy: [2]u8 = "AV";
+    if (width_n(?t, f, 1.0, ?copy[0], 2) != 9.75) { ret 5; }
+    # another order, size or face shapes afresh
+    if (width(?t, f, 1.0, "VA") != 11.0) { ret 6; }
+    if (width(?t, f, 2.0, "VA") != 11.0) { ret 7; }
+    val bit: Font = Font{face: 0, size: 13.0};
+    if (width(?t, bit, 1.0, "VA") != 14.0) { ret 8; }
+    # a non-shaping face steps a codepoint without the run
+    if (step(?t, f, 1.0, 0, 'A') <= 0.0) { ret 9; }
+    if (t.last.ok == 0)                  { ret 10; }
+    # one codepoint shaped alone takes the run, so the line is shaped again
+    if (!covers(?t, f, 1.0, 'A'))        { ret 11; }
+    if (width(?t, f, 1.0, "AV") != 9.75) { ret 12; }
+
+    val fe: err[allo.Error] = free(?t);
+    if (sel fe.err) { ret 1; }
 }

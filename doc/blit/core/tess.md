@@ -14,8 +14,10 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`bl
 
 | Type | | |
 | :--- | :--- | :--- |
-| [`Vert`](#vert) | `rec` | one vertex: position in device pixels, atlas or image uv, premultiplied color |
+| [`Vert`](#vert) | `rec` | a vertex, 16 bytes, which a backend reads as two f32, two unorm16 and four unorm8 |
 | [`Mesh`](#mesh) | `rec` | growable vertex and triangle index buffers |
+| [`Cursor`](#cursor) | `rec` | a write position in reserved room, for a run of vertices and indices that keeps its place in registers and writes the mesh's lengths once, at commit |
+| [`Uv`](#uv) | `def` | a texture coordinate as a vertex holds it, u in the low half and v in the high, unorm16 |
 | [`Brush`](#brush) | `rec` | how a shape's vertices are colored: a solid color, or a linear gradient |
 | [`Scratch`](#scratch) | `rec` | the buffers shapes are built and tessellated in, reused across shapes |
 
@@ -32,10 +34,19 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`bl
 | [`put`](#put) | append a vertex into reserved room |
 | [`tri`](#tri) | append a triangle into reserved room |
 | [`quad_tris`](#quad_tris) | append a quad as two triangles into reserved room |
-| [`vert`](#vert-1) | a vertex from a position, uv and premultiplied color |
+| [`cursor`](#cursor-1) | a cursor at the end of a mesh with room reserved |
+| [`emit`](#emit) | write a vertex at a cursor as one aligned 128-bit store |
+| [`emit_tri`](#emit_tri) | write a triangle at a cursor |
+| [`emit_quad`](#emit_quad) | write a quad as two triangles at a cursor |
+| [`emit_rect`](#emit_rect) | write an axis-aligned quad of one color between two packed corner uvs at a cursor |
+| [`commit`](#commit) | write a cursor's position back into its mesh |
+| [`uv`](#uv-1) | a texture coordinate packed for a vertex |
+| [`vert`](#vert-1) | a vertex from a position, a packed uv and a packed premultiplied color |
 | [`solid`](#solid) | a brush of one premultiplied color sampling (u, v) |
 | [`linear`](#linear) | a brush running from c0 at (x0, y0) to c1 at (x1, y1) in screen pixels |
 | [`rect`](#rect) | an axis-aligned quad sampling (u0, v0)-(u1, v1), colored by the brush at its corners and not feathered, for glyphs, images and pixel-aligned rects |
+| [`quad`](#quad) | an axis-aligned quad of one color sampling (u0, v0)-(u1, v1), into reserved room, for glyphs, images and pixel-aligned rects |
+| [`quad_uv`](#quad_uv) | an axis-aligned quad of one color between two packed corner uvs, into reserved room, for glyphs whose uvs were packed once when placed |
 | [`init`](#init) | empty scratch buffers growing from a, owning nothing yet |
 | [`free`](#free) | release every scratch buffer, carrying on past a refusal |
 | [`begin`](#begin) | drop every contour to start building a new shape |
@@ -70,30 +81,23 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`bl
 ### Vert
 
 ```mach
+#[align(16)]
 pub rec Vert {
-    x: f32;
-    y: f32;
-    u: f32;
-    v: f32;
-    r: f32;
-    g: f32;
-    b: f32;
-    a: f32;
+    x:  f32;
+    y:  f32;
+    uv: Uv;
+    c:  blit.core.color.Rgba8;
 }
 ```
 
-one vertex: position in device pixels, atlas or image uv, premultiplied color
+a vertex, 16 bytes, which a backend reads as two f32, two unorm16 and four unorm8
 
 | Field | Type | |
 | :--- | :--- | :--- |
 | `x` | `f32` | x in device pixels |
 | `y` | `f32` | y in device pixels |
-| `u` | `f32` | texture u |
-| `v` | `f32` | texture v |
-| `r` | `f32` | red, premultiplied |
-| `g` | `f32` | green, premultiplied |
-| `b` | `f32` | blue, premultiplied |
-| `a` | `f32` | alpha |
+| `uv` | `Uv` | texture u in the low half and v in the high, 0 to 65535 over 0 to 1 |
+| `c` | `blit.core.color.Rgba8` | premultiplied rgba8, red in the low byte |
 
 ### Mesh
 
@@ -111,6 +115,35 @@ growable vertex and triangle index buffers
 | `verts` | `std.collections.vector.Vector[Vert]` | the vertices |
 | `idx` | `std.collections.vector.Vector[u32]` | triangle indices into verts, three per triangle |
 
+### Cursor
+
+```mach
+pub rec Cursor {
+    v:  *u32x4;
+    i:  *u32;
+    n:  u32;
+    ni: usize;
+}
+```
+
+a write position in reserved room, for a run of vertices and indices that
+keeps its place in registers and writes the mesh's lengths once, at commit
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `v` | `*u32x4` | where the next vertex goes |
+| `i` | `*u32` | where the next index goes |
+| `n` | `u32` | the index of the next vertex |
+| `ni` | `usize` | the number of indices once the next is written |
+
+### Uv
+
+```mach
+pub def Uv: u32
+```
+
+a texture coordinate as a vertex holds it, u in the low half and v in the high, unorm16
+
 ### Brush
 
 ```mach
@@ -121,8 +154,7 @@ pub rec Brush {
     oy: f32;
     gx: f32;
     gy: f32;
-    u:  f32;
-    v:  f32;
+    uv: Uv;
 }
 ```
 
@@ -140,8 +172,7 @@ zero gradient. every vertex samples (u, v).
 | `oy` | `f32` | gradient start y in screen pixels |
 | `gx` | `f32` | gradient axis x over its length squared |
 | `gy` | `f32` | gradient axis y over its length squared |
-| `u` | `f32` | texture u every vertex samples |
-| `v` | `f32` | texture v every vertex samples |
+| `uv` | `Uv` | the packed texture coordinate every vertex samples |
 
 ### Scratch
 
@@ -159,6 +190,7 @@ pub rec Scratch {
     act:   std.collections.vector.Vector[Cross];
     cuts:  std.collections.vector.Vector[f32];
     traps: std.collections.vector.Vector[Trap];
+    split: std.collections.vector.Vector[Split];
     bad:   u8;
 }
 ```
@@ -179,6 +211,7 @@ the buffers shapes are built and tessellated in, reused across shapes
 | `act` | `std.collections.vector.Vector[Cross]` | the edges the sweep's current band crosses, in order across it |
 | `cuts` | `std.collections.vector.Vector[f32]` | the heights inside the current band where its edges cross |
 | `traps` | `std.collections.vector.Vector[Trap]` | a fill's trapezoids |
+| `split` | `std.collections.vector.Vector[Split]` | heights where trapezoid corners sit along a ring segment |
 | `bad` | `u8` | 1 once a buffer could not grow since begin, else 0 |
 
 ## Functions
@@ -292,6 +325,7 @@ make room for nv more vertices and ni more indices
 ### put
 
 ```mach
+#[inline("always")]
 pub fun put(m: *Mesh, v: Vert) u32
 ```
 
@@ -306,6 +340,7 @@ append a vertex into reserved room
 ### tri
 
 ```mach
+#[inline("always")]
 pub fun tri(m: *Mesh, a: u32, b: u32, c: u32)
 ```
 
@@ -321,6 +356,7 @@ append a triangle into reserved room
 ### quad_tris
 
 ```mach
+#[inline("always")]
 pub fun quad_tris(m: *Mesh, a: u32, b: u32, c: u32, d: u32)
 ```
 
@@ -334,21 +370,135 @@ append a quad as two triangles into reserved room
 | `c` | third corner index |
 | `d` | fourth corner index |
 
+### cursor
+
+```mach
+#[inline("always")]
+pub fun cursor(m: *Mesh) Cursor
+```
+
+a cursor at the end of a mesh with room reserved
+
+| Parameter | |
+| :--- | :--- |
+| `m` | mesh with room reserved |
+| **returns** | the cursor |
+
+### emit
+
+```mach
+#[inline("always")]
+pub fun emit(c: *Cursor, x: f32, y: f32, uv: Uv, col: blit.core.color.Rgba8) u32
+```
+
+write a vertex at a cursor as one aligned 128-bit store
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the cursor |
+| `x` | x in device pixels |
+| `y` | y in device pixels |
+| `uv` | the packed texture coordinate |
+| `col` | the packed premultiplied color |
+| **returns** | the vertex's index |
+
+### emit_tri
+
+```mach
+#[inline("always")]
+pub fun emit_tri(c: *Cursor, a: u32, b: u32, d: u32)
+```
+
+write a triangle at a cursor
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the cursor |
+| `a` | first vertex index |
+| `b` | second vertex index |
+| `d` | third vertex index |
+
+### emit_quad
+
+```mach
+#[inline("always")]
+pub fun emit_quad(c: *Cursor, a: u32, b: u32, d: u32, e: u32)
+```
+
+write a quad as two triangles at a cursor
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the cursor |
+| `a` | first corner index |
+| `b` | second corner index |
+| `d` | third corner index |
+| `e` | fourth corner index |
+
+### emit_rect
+
+```mach
+#[inline("always")]
+pub fun emit_rect(c: *Cursor, x0: f32, y0: f32, x1: f32, y1: f32, tl: Uv, br: Uv, col: blit.core.color.Rgba8)
+```
+
+write an axis-aligned quad of one color between two packed corner uvs at a cursor
+
+| Parameter | |
+| :--- | :--- |
+| `c` | the cursor |
+| `x0` | left x |
+| `y0` | top y |
+| `x1` | right x |
+| `y1` | bottom y |
+| `tl` | the top-left uv |
+| `br` | the bottom-right uv |
+| `col` | packed premultiplied color |
+
+### commit
+
+```mach
+#[inline("always")]
+pub fun commit(m: *Mesh, c: *Cursor)
+```
+
+write a cursor's position back into its mesh
+
+| Parameter | |
+| :--- | :--- |
+| `m` | the mesh the cursor was made from |
+| `c` | the cursor |
+
+### uv
+
+```mach
+#[inline("always")]
+pub fun uv(u: f32, v: f32) Uv
+```
+
+a texture coordinate packed for a vertex
+
+| Parameter | |
+| :--- | :--- |
+| `u` | texture u, 0 to 1 |
+| `v` | texture v, 0 to 1 |
+| **returns** | u in the low half, v in the high |
+
 ### vert
 
 ```mach
-pub fun vert(x: f32, y: f32, u: f32, v: f32, c: blit.core.color.Color) Vert
+#[inline("always")]
+pub fun vert(x: f32, y: f32, uv: Uv, c: blit.core.color.Rgba8) Vert
 ```
 
-a vertex from a position, uv and premultiplied color
+a vertex from a position, a packed uv and a packed premultiplied color
 
 | Parameter | |
 | :--- | :--- |
 | `x` | x in device pixels |
 | `y` | y in device pixels |
-| `u` | texture u |
-| `v` | texture v |
-| `c` | premultiplied color |
+| `uv` | the packed texture coordinate |
+| `c` | the packed premultiplied color |
 | **returns** | the vertex |
 
 ### solid
@@ -410,6 +560,50 @@ corners and not feathered, for glyphs, images and pixel-aligned rects
 | `v1` | bottom v |
 | `b` | brush, whose own uv is ignored |
 | **returns** | ok, or the allocator's refusal with nothing written |
+
+### quad
+
+```mach
+#[inline("always")]
+pub fun quad(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, c: blit.core.color.Rgba8)
+```
+
+an axis-aligned quad of one color sampling (u0, v0)-(u1, v1), into reserved
+room, for glyphs, images and pixel-aligned rects
+
+| Parameter | |
+| :--- | :--- |
+| `dl` | draw list with room reserved for 4 vertices and 6 indices |
+| `x0` | left x |
+| `y0` | top y |
+| `x1` | right x |
+| `y1` | bottom y |
+| `u0` | left u |
+| `v0` | top v |
+| `u1` | right u |
+| `v1` | bottom v |
+| `c` | packed premultiplied color |
+
+### quad_uv
+
+```mach
+#[inline("always")]
+pub fun quad_uv(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, tl: Uv, br: Uv, c: blit.core.color.Rgba8)
+```
+
+an axis-aligned quad of one color between two packed corner uvs, into
+reserved room, for glyphs whose uvs were packed once when placed
+
+| Parameter | |
+| :--- | :--- |
+| `dl` | draw list with room reserved for 4 vertices and 6 indices |
+| `x0` | left x |
+| `y0` | top y |
+| `x1` | right x |
+| `y1` | bottom y |
+| `tl` | the top-left uv |
+| `br` | the bottom-right uv |
+| `c` | packed premultiplied color |
 
 ### init
 

@@ -10,9 +10,24 @@ Window.rect the first time and pinned, so it outlives frames the window is
 closed in and saves with blit.widgets.persist. its title bar always stays
 reachable on screen. the chevron or a double click on the title collapses
 it, a pinned window stays above every unpinned one and a locked one neither
-moves, resizes nor docks. a close button shows when the options carry an
-open flag, and clears it. draw the content only while the window is open,
-and call end either way.
+moves, resizes nor docks. draw the content only while the window is open,
+and call end either way. Win.header is the title bar's response after the
+window took its own drag and collapse, for a context menu, a double click
+or a tooltip of the app's.
+
+the title bar holds items: the collapse chevron at its left, then from its
+right edge leftward a close button when the options carry an open flag, a
+pin toggle bound to State.pinned when they ask for one, and the app's own
+items in the order given. every item, built in or not, is an Item: an icon
+or a short label, a tooltip, and either a button or a toggle of a flag. begin
+writes each app item's response back into it, so the app reads its click,
+or hangs a menu under it with menu.begin_under. items that do not fit beside
+one unit of title, kept to drag the window by, hide with all after them.
+
+a window fades by Window.fade, a per-frame amount, and by State.fade, one
+kept with its place, each 0 for opaque to 1 for unseen, so the zeroed
+options and state draw opaque. both multiply the opacity drawing already
+has, so a window inside an outer draw.set_alpha fades with it.
 
 the title bar is a drag source of KIND carrying the window's id, which a
 dock space takes to dock the window. a docked window keeps a Docked under
@@ -23,11 +38,14 @@ content code and ids as when it floats, and only while its tab is shown.
 
 Source: [`src/widgets/window.mach`](../../../src/widgets/window.mach)
 
-Uses types from [`blit.core.geom`](../core/geom.md), [`blit.core.layer`](../core/layer.md), [`blit.core.ui`](../core/ui.md).
+Uses types from [`blit.core.color`](../core/color.md), [`blit.core.geom`](../core/geom.md), [`blit.core.layer`](../core/layer.md), [`blit.core.ui`](../core/ui.md), [`blit.widgets.paint`](paint.md).
 
 | Type | | |
 | :--- | :--- | :--- |
 | [`Docked`](#docked) | `rec` | where a dock holds a window, kept under the window's id while it is docked |
+| [`Painter`](#painter) | `def` | draws a custom title bar icon into the mark r in the color c |
+| [`Icon`](#icon) | `tag` | what a title bar item shows |
+| [`Item`](#item) | `rec` | a title bar item: a button, or a toggle of a flag |
 | [`Window`](#window) | `rec` | a window's options |
 | [`Win`](#win) | `rec` | an open window |
 | [`State`](#state) | `rec` | what a floating window keeps under its id, plain data that saves and loads |
@@ -89,6 +107,58 @@ where a dock holds a window, kept under the window's id while it is docked
 | `min` | `blit.core.geom.Vec2` | the least size its leaf may take |
 | `label` | `[64]u8` | what its tab shows |
 
+### Painter
+
+```mach
+pub def Painter: fun(*blit.core.ui.Ui, blit.core.geom.Rect, blit.core.color.Color)
+```
+
+draws a custom title bar icon into the mark r in the color c
+
+### Icon
+
+```mach
+pub tag Icon: u8 {
+    label: str;
+    close;
+    pin;
+    chevron: blit.widgets.paint.Dir;
+    custom:  Painter;
+}
+```
+
+what a title bar item shows
+
+| Case | Payload | |
+| :--- | :--- | :--- |
+| `label` | `str` | a short text, nothing when nil |
+| `close` |  | a cross |
+| `pin` |  | a push pin |
+| `chevron` | `blit.widgets.paint.Dir` | an arrowhead pointing along the direction, as collapse and a menu opener show |
+| `custom` | `Painter` | the app's own drawing, nothing when nil |
+
+### Item
+
+```mach
+pub rec Item {
+    key:  str;
+    icon: Icon;
+    tip:  str;
+    on:   *bool;
+    rs:   blit.core.ui.Response;
+}
+```
+
+a title bar item: a button, or a toggle of a flag
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `key` | `str` | its id key, unique among the window's items, those starting with # kept for blit's |
+| `icon` | `Icon` | what it shows, a label as wide as its text and the rest a unit square |
+| `tip` | `str` | its tooltip, or nil for none |
+| `on` | `*bool` | the flag a click flips and that draws it lit, or nil for a button |
+| `rs` | `blit.core.ui.Response` | its response this frame, written by begin, changed when it flipped on, zero while hidden |
+
 ### Window
 
 ```mach
@@ -96,6 +166,10 @@ pub rec Window {
     rect:  blit.core.geom.Rect;
     open:  *bool;
     fixed: bool;
+    fade:  f32;
+    pin:   bool;
+    items: *Item;
+    count: usize;
 }
 ```
 
@@ -106,6 +180,10 @@ a window's options
 | `rect` | `blit.core.geom.Rect` | where it first opens |
 | `open` | `*bool` | a flag the close button clears, or nil for no close button |
 | `fixed` | `bool` | its edges do not resize it |
+| `fade` | `f32` | how far its chrome and content fade this frame, 0 opaque to 1 unseen |
+| `pin` | `bool` | its title bar shows a pin toggle bound to State.pinned |
+| `items` | `*Item` | the app's title bar items, right to left after the built-in ones, or nil |
+| `count` | `usize` | how many items there are |
 
 ### Win
 
@@ -119,6 +197,8 @@ pub rec Win {
     body:      blit.core.geom.Rect;
     layer:     blit.core.layer.Layer;
     fixed:     bool;
+    header:    blit.core.ui.Response;
+    outer:     f32;
 }
 ```
 
@@ -134,6 +214,8 @@ an open window
 | `body` | `blit.core.geom.Rect` | below its title bar |
 | `layer` | `blit.core.layer.Layer` | the layer it draws in |
 | `fixed` | `bool` | its edges do not resize it |
+| `header` | `blit.core.ui.Response` | the title bar's response, a drag past dnd.THRESHOLD never a click, zero while docked or closed |
+| `outer` | `f32` | the opacity drawing had before begin, restored by end |
 
 ### State
 
@@ -144,6 +226,7 @@ pub rec State {
     collapsed: bool;
     pinned:    bool;
     locked:    bool;
+    fade:      f32;
 }
 ```
 
@@ -156,6 +239,7 @@ what a floating window keeps under its id, plain data that saves and loads
 | `collapsed` | `bool` | only its title bar shows |
 | `pinned` | `bool` | it stays above every unpinned window |
 | `locked` | `bool` | it neither moves, resizes nor docks |
+| `fade` | `f32` | how far it fades, 0 opaque to 1 unseen, for an app to change at run time |
 
 ## Functions
 

@@ -26,6 +26,7 @@ use blit.widgets.window;
 # quit:    the quit item was chosen
 # about:   the about dialog is open
 # inspect: the inspector window is open
+# faded:   the inspector window is faded by its title bar item
 # presses: times the button was pressed
 # enabled: the check box
 # compact: the toggle
@@ -52,6 +53,7 @@ pub rec App {
     quit:    bool;
     about:   bool;
     inspect: bool;
+    faded:   bool;
     presses: u32;
     enabled: bool;
     compact: bool;
@@ -327,7 +329,14 @@ fun floating(u: *core.Ui, s: *App) {
     if (cw.open) { canvas(u, s); }
     window.end(u, cw);
 
-    val iw: window.Win = window.begin(u, "Inspector", window.Window{rect: core.Rect{x: 784.0, y: 400.0, w: 280.0, h: 140.0}, open: ?s.inspect});
+    # a pin and a fade toggle in the title bar
+    var items: [1]window.Item;
+    items[0] = window.Item{key: "fade", icon: window.Icon.label{"a"}, tip: "fade", on: ?s.faded};
+    var fade: f32 = 0.0;
+    if (s.faded) { fade = 0.5; }
+
+    val opts: window.Window = window.Window{rect: core.Rect{x: 784.0, y: 400.0, w: 280.0, h: 140.0}, open: ?s.inspect, fade: fade, pin: true, items: ?items[0], count: 1};
+    val iw:   window.Win    = window.begin(u, "Inspector", opts);
     if (iw.open) { inspector(u, s); }
     window.end(u, iw);
 }

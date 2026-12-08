@@ -2,39 +2,44 @@
 
 # blit.core.draw
 
-the draw list: shapes, glyphs and images as indexed triangles in commands
+the draw list: shapes, glyphs and images recorded as primitives in spans
 
-every call takes logical pixels and emits device pixels, scaled by the
-list's scale. a command is a range of indices sharing a texture, a clip rect
-and a layer key. finish orders commands by layer, so a floating surface
-paints above what was drawn before it whatever the call order. vertex colors
-are premultiplied, and solid shapes sample the white block of an atlas page
-so they batch with text.
+every call takes logical pixels, culls against the clip, scales to device
+pixels, fades by the list's opacity and records one primitive (see
+blit.core.prim) whose colors are premultiplied. variable data goes to side
+buffers the list owns: points, quads and the contours of flattened paths.
+primitives sharing a layer key and a clip form a span. finish orders spans by
+layer, keeping call order within one, so a floating surface paints above what
+was drawn before it whatever the call order. blit.core.expand turns a
+finished list into triangles, and a host may draw the primitives itself.
 
 Source: [`src/core/draw.mach`](../../../src/core/draw.mach)
 
-Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`blit.core.path`](path.md), [`blit.core.tess`](tess.md).
+Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`blit.core.path`](path.md), [`blit.core.prim`](prim.md), [`blit.core.tess`](tess.md).
 
 | Type | | |
 | :--- | :--- | :--- |
-| [`Tex`](#tex) | `tag` | what a command samples: an atlas page the host uploads, or a host texture |
-| [`Cmd`](#cmd) | `rec` | a run of triangles sharing one texture, clip and layer |
-| [`List`](#list) | `rec` | a frame's triangles and the commands that draw them |
+| [`List`](#list) | `rec` | a frame's primitives, the side buffers they read and the spans they form |
+| [`Run`](#run) | `rec` | a run of atlas quads in one color, as the glyphs of a line, set up once |
 
 | Functions | |
 | :--- | :--- |
 | [`init`](#init) | set up an empty list |
 | [`free`](#free) | release a list's buffers, carrying on past a refusal |
 | [`begin`](#begin) | empty the list for a frame over a logical screen at a device scale |
-| [`finish`](#finish) | close the last command and order every command by layer, keeping call order within one |
-| [`verts`](#verts) | the vertices of the frame, for upload |
-| [`vert_count`](#vert_count) | the number of vertices in the frame |
-| [`indices`](#indices) | the triangle indices of the frame, for upload |
-| [`index_count`](#index_count) | the number of indices in the frame |
-| [`cmds`](#cmds) | the commands of the frame, in draw order once finished |
-| [`cmd_count`](#cmd_count) | the number of commands in the frame |
-| [`set_layer`](#set_layer) | the layer key commands drawn from here on carry |
-| [`layer`](#layer) | the layer key commands drawn now carry |
+| [`finish`](#finish) | close the last span and order every span by layer, keeping call order within one |
+| [`spans`](#spans) | the spans of the frame, in draw order once finished |
+| [`span_count`](#span_count) | the number of spans in the frame |
+| [`prims`](#prims) | the primitives of the frame in call order, which spans index |
+| [`prim_count`](#prim_count) | the number of primitives in the frame |
+| [`points`](#points) | the points that point and path primitives index, in device pixels |
+| [`point_count`](#point_count) | the number of points in the frame |
+| [`quads`](#quads) | the quads that quads primitives index, in device pixels |
+| [`quad_count`](#quad_count) | the number of quads in the frame |
+| [`contours`](#contours) | the contours that path primitives index |
+| [`contour_count`](#contour_count) | the number of contours in the frame |
+| [`set_layer`](#set_layer) | the layer key spans drawn from here on carry |
+| [`layer`](#layer) | the layer key spans drawn now carry |
 | [`set_alpha`](#set_alpha) | set the opacity every later call is multiplied by |
 | [`clip`](#clip) | the current clip rect in logical pixels |
 | [`push_clip`](#push_clip) | clip later calls to r within the current clip |
@@ -42,6 +47,8 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`bl
 | [`set_clip`](#set_clip) | replace the clip outright, as a floating layer does to escape its parent's |
 | [`rect`](#rect) | a solid axis-aligned rect, unfeathered |
 | [`texel`](#texel) | a rect of an atlas page in device pixels, as glyphs are drawn |
+| [`run`](#run-1) | start a run of up to n atlas quads inside box |
+| [`run_quad`](#run_quad) | one quad of a run sampling an atlas page, in device pixels |
 | [`image`](#image) | a host texture drawn into r, sampling uv (0..1), tinted by c |
 | [`round`](#round) | a filled rect with rounded corners, antialiased |
 | [`gradient`](#gradient) | a rounded rect shaded from c0 at logical point a to c1 at logical point b |
@@ -50,6 +57,8 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`bl
 | [`triangle`](#triangle) | a filled triangle |
 | [`line`](#line) | a straight line w wide |
 | [`polyline`](#polyline) | a line through n points, joined at each |
+| [`area`](#area) | the area between a polyline whose x never decreases and a horizontal line |
+| [`trace`](#trace) | a thin line through n points |
 | [`polygon`](#polygon) | a convex polygon through n points |
 | [`circle`](#circle) | a filled circle |
 | [`ring`](#ring) | the outline of a circle, w wide and inside its radius |
@@ -61,79 +70,71 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.geom`](geom.md), [`bl
 
 ## Types
 
-### Tex
-
-```mach
-pub tag Tex: u8 {
-    atlas: u32;
-    image: u64;
-}
-```
-
-what a command samples: an atlas page the host uploads, or a host texture
-
-| Case | Payload | |
-| :--- | :--- | :--- |
-| `atlas` | `u32` | an atlas page index |
-| `image` | `u64` | a host texture handle |
-
-### Cmd
-
-```mach
-pub rec Cmd {
-    tex:   Tex;
-    clip:  blit.core.geom.Rect;
-    start: u32;
-    count: u32;
-    layer: u64;
-}
-```
-
-a run of triangles sharing one texture, clip and layer
-
-| Field | Type | |
-| :--- | :--- | :--- |
-| `tex` | `Tex` | what the run samples |
-| `clip` | `blit.core.geom.Rect` | the clip rect, in device pixels once closed |
-| `start` | `u32` | the first index of the run |
-| `count` | `u32` | the number of indices in the run |
-| `layer` | `u64` | the layer key finish orders by |
-
 ### List
 
 ```mach
 pub rec List {
-    mesh:   blit.core.tess.Mesh;
-    cmds:   std.collections.vector.Vector[Cmd];
-    spare:  std.collections.vector.Vector[Cmd];
-    clips:  std.collections.vector.Vector[blit.core.geom.Rect];
-    sc:     blit.core.tess.Scratch;
-    cur:    Cmd;
-    page:   u32;
-    start:  usize;
-    scale:  f32;
-    alpha:  f32;
-    screen: blit.core.geom.Rect;
-    oom:    bool;
+    prims:    std.collections.vector.Vector[blit.core.prim.Prim];
+    points:   std.collections.vector.Vector[blit.core.geom.Vec2];
+    quads:    std.collections.vector.Vector[blit.core.prim.Quad];
+    contours: std.collections.vector.Vector[blit.core.prim.Contour];
+    spans:    std.collections.vector.Vector[blit.core.prim.Span];
+    spare:    std.collections.vector.Vector[blit.core.prim.Span];
+    clips:    std.collections.vector.Vector[blit.core.geom.Rect];
+    sc:       blit.core.tess.Scratch;
+    clip:     blit.core.geom.Rect;
+    key:      u64;
+    first:    usize;
+    scale:    f32;
+    alpha:    f32;
+    screen:   blit.core.geom.Rect;
+    oom:      bool;
 }
 ```
 
-a frame's triangles and the commands that draw them
+a frame's primitives, the side buffers they read and the spans they form
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `mesh` | `blit.core.tess.Mesh` | the vertices and indices of the frame |
-| `cmds` | `std.collections.vector.Vector[Cmd]` | the closed commands of the frame |
-| `spare` | `std.collections.vector.Vector[Cmd]` | scratch for the stable sort in finish |
+| `prims` | `std.collections.vector.Vector[blit.core.prim.Prim]` | the primitives, in call order |
+| `points` | `std.collections.vector.Vector[blit.core.geom.Vec2]` | the points of polylines, traces, areas, polygons and paths |
+| `quads` | `std.collections.vector.Vector[blit.core.prim.Quad]` | the quads of glyph runs and texels |
+| `contours` | `std.collections.vector.Vector[blit.core.prim.Contour]` | the contours of flattened paths, ranges of points |
+| `spans` | `std.collections.vector.Vector[blit.core.prim.Span]` | the closed spans, in layer order once finished |
+| `spare` | `std.collections.vector.Vector[blit.core.prim.Span]` | scratch for the stable sort in finish |
 | `clips` | `std.collections.vector.Vector[blit.core.geom.Rect]` | the saved clips push_clip restores |
-| `sc` | `blit.core.tess.Scratch` | the tessellator's contour scratch |
-| `cur` | `Cmd` | the open command |
-| `page` | `u32` | the atlas page solid shapes sample |
-| `start` | `usize` | the first index of the open command |
+| `sc` | `blit.core.tess.Scratch` | the scratch paths are flattened in |
+| `clip` | `blit.core.geom.Rect` | the clip later calls cull against, in logical pixels |
+| `key` | `u64` | the layer key later spans carry |
+| `first` | `usize` | the first primitive of the open span |
 | `scale` | `f32` | device pixels per logical pixel |
 | `alpha` | `f32` | the opacity every call is multiplied by |
 | `screen` | `blit.core.geom.Rect` | the logical screen of the frame |
 | `oom` | `bool` | set once an allocation failed this frame |
+
+### Run
+
+```mach
+pub rec Run {
+    ic:   blit.core.color.Rgba8;
+    inv:  f32;
+    clip: bool;
+    ok:   bool;
+    page: u32;
+    at:   usize;
+}
+```
+
+a run of atlas quads in one color, as the glyphs of a line, set up once
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `ic` | `blit.core.color.Rgba8` | the premultiplied color, packed |
+| `inv` | `f32` | logical pixels per device pixel |
+| `clip` | `bool` | some quad may fall outside the clip, so each is tested |
+| `ok` | `bool` | room was reserved and the run is visible |
+| `page` | `u32` | the atlas page of the run's open quads primitive |
+| `at` | `usize` | one past the open quads primitive in the list, 0 while none is open |
 
 ## Functions
 
@@ -184,90 +185,142 @@ empty the list for a frame over a logical screen at a device scale
 pub fun finish(l: *List)
 ```
 
-close the last command and order every command by layer, keeping call order
-within one
+close the last span and order every span by layer, keeping call order within
+one
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the list |
 
-### verts
+### spans
 
 ```mach
-pub fun verts(l: *List) *blit.core.tess.Vert
+pub fun spans(l: *List) *blit.core.prim.Span
 ```
 
-the vertices of the frame, for upload
+the spans of the frame, in draw order once finished
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the list |
-| **returns** | the first vertex |
+| **returns** | the first span |
 
-### vert_count
+### span_count
 
 ```mach
-pub fun vert_count(l: *List) usize
+pub fun span_count(l: *List) usize
 ```
 
-the number of vertices in the frame
+the number of spans in the frame
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the list |
-| **returns** | the vertex count |
+| **returns** | the span count |
 
-### indices
+### prims
 
 ```mach
-pub fun indices(l: *List) *u32
+pub fun prims(l: *List) *blit.core.prim.Prim
 ```
 
-the triangle indices of the frame, for upload
+the primitives of the frame in call order, which spans index
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the list |
-| **returns** | the first index |
+| **returns** | the first primitive |
 
-### index_count
+### prim_count
 
 ```mach
-pub fun index_count(l: *List) usize
+pub fun prim_count(l: *List) usize
 ```
 
-the number of indices in the frame
+the number of primitives in the frame
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the list |
-| **returns** | the index count |
+| **returns** | the primitive count |
 
-### cmds
+### points
 
 ```mach
-pub fun cmds(l: *List) *Cmd
+pub fun points(l: *List) *blit.core.geom.Vec2
 ```
 
-the commands of the frame, in draw order once finished
+the points that point and path primitives index, in device pixels
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the list |
-| **returns** | the first command |
+| **returns** | the first point |
 
-### cmd_count
+### point_count
 
 ```mach
-pub fun cmd_count(l: *List) usize
+pub fun point_count(l: *List) usize
 ```
 
-the number of commands in the frame
+the number of points in the frame
 
 | Parameter | |
 | :--- | :--- |
 | `l` | the list |
-| **returns** | the command count |
+| **returns** | the point count |
+
+### quads
+
+```mach
+pub fun quads(l: *List) *blit.core.prim.Quad
+```
+
+the quads that quads primitives index, in device pixels
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| **returns** | the first quad |
+
+### quad_count
+
+```mach
+pub fun quad_count(l: *List) usize
+```
+
+the number of quads in the frame
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| **returns** | the quad count |
+
+### contours
+
+```mach
+pub fun contours(l: *List) *blit.core.prim.Contour
+```
+
+the contours that path primitives index
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| **returns** | the first contour |
+
+### contour_count
+
+```mach
+pub fun contour_count(l: *List) usize
+```
+
+the number of contours in the frame
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| **returns** | the contour count |
 
 ### set_layer
 
@@ -275,7 +328,7 @@ the number of commands in the frame
 pub fun set_layer(l: *List, key: u64)
 ```
 
-the layer key commands drawn from here on carry
+the layer key spans drawn from here on carry
 
 | Parameter | |
 | :--- | :--- |
@@ -288,7 +341,7 @@ the layer key commands drawn from here on carry
 pub fun layer(l: *List) u64
 ```
 
-the layer key commands drawn now carry
+the layer key spans drawn now carry
 
 | Parameter | |
 | :--- | :--- |
@@ -395,6 +448,47 @@ a rect of an atlas page in device pixels, as glyphs are drawn
 | `u1` | right u |
 | `v1` | bottom v |
 | `c` | the tint |
+
+### run
+
+```mach
+pub fun run(l: *List, n: usize, box: blit.core.geom.Rect, c: blit.core.color.Color) Run
+```
+
+start a run of up to n atlas quads inside box
+
+the room for every quad and the color are settled here, and a box wholly
+inside the clip spares each quad its own test. the run records one quads
+primitive per atlas page its quads sample.
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| `n` | the most quads the run holds |
+| `box` | a rect holding every quad, in logical pixels |
+| `c` | the color |
+| **returns** | the run, not ok when nothing of it shows or room was refused |
+
+### run_quad
+
+```mach
+#[inline("always")]
+pub fun run_quad(l: *List, r: *Run, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, tl: blit.core.tess.Uv, br: blit.core.tess.Uv)
+```
+
+one quad of a run sampling an atlas page, in device pixels
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| `r` | the run, ok |
+| `page` | the atlas page |
+| `x0` | left |
+| `y0` | top |
+| `x1` | right |
+| `y1` | bottom |
+| `tl` | the top-left uv, packed |
+| `br` | the bottom-right uv, packed |
 
 ### image
 
@@ -523,6 +617,48 @@ a line through n points, joined at each
 | `pts` | the points, in logical pixels |
 | `n` | the number of points |
 | `closed` | true to join the last point back to the first |
+| `w` | the width, in logical pixels |
+| `c` | the color |
+
+### area
+
+```mach
+pub fun area(l: *List, pts: *blit.core.geom.Vec2, n: usize, base: f32, c: blit.core.color.Color)
+```
+
+the area between a polyline whose x never decreases and a horizontal line
+
+two vertices a point, one on the polyline and one on the line below it, and a
+segment crossing the line splits there, so it costs n whatever the shape. its
+sloped edge is unfeathered, for a polyline stroked over it as a plot does, and
+the line lands on whole device pixels.
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| `pts` | the points, left to right, in logical pixels |
+| `n` | the number of points |
+| `base` | the line's y, in logical pixels |
+| `c` | the color |
+
+### trace
+
+```mach
+pub fun trace(l: *List, pts: *blit.core.geom.Vec2, n: usize, w: f32, c: blit.core.color.Color)
+```
+
+a thin line through n points
+
+each segment is its own quad across the line: a core w wide with a pixel of
+fade either side. it costs n whatever the shape and keeps its width on every
+slope. the joins are left open, a notch at a sharp turn that a line a few
+pixels wide barely shows, where a miter would run past the point it turns at.
+
+| Parameter | |
+| :--- | :--- |
+| `l` | the list |
+| `pts` | the points, in logical pixels |
+| `n` | the number of points |
 | `w` | the width, in logical pixels |
 | `c` | the color |
 

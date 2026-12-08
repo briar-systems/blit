@@ -211,6 +211,52 @@ pub fun offset(r: Rect, d: Vec2) Rect {
     ret Rect{x: r.x + d.x, y: r.y + d.y, w: r.w, h: r.h};
 }
 
+# corner radii made non-negative and scaled down together until they fit r
+# ---
+# r:   the rect
+# q:   the asked radii
+# ret: the radii that fit
+pub fun fit(r: Rect, q: Radii) Radii {
+    var o: Radii;
+    o.tl = max(q.tl, 0.0);
+    o.tr = max(q.tr, 0.0);
+    o.br = max(q.br, 0.0);
+    o.bl = max(q.bl, 0.0);
+
+    # the tightest side sets the scale
+    var f: f32 = 1.0;
+    if (o.tl + o.tr > r.w * f) { f = r.w / (o.tl + o.tr); }
+    if (o.bl + o.br > r.w * f) { f = r.w / (o.bl + o.br); }
+    if (o.tl + o.bl > r.h * f) { f = r.h / (o.tl + o.bl); }
+    if (o.tr + o.br > r.h * f) { f = r.h / (o.tr + o.br); }
+
+    if (f < 1.0) {
+        o.tl = o.tl * f;
+        o.tr = o.tr * f;
+        o.br = o.br * f;
+        o.bl = o.bl * f;
+    }
+
+    ret o;
+}
+
+# whether no corner is rounded
+# ---
+# q:   the radii
+# ret: true when every radius is 0 or less
+pub fun sharp(q: Radii) bool {
+    ret q.tl <= 0.0 && q.tr <= 0.0 && q.br <= 0.0 && q.bl <= 0.0;
+}
+
+# radii scaled by k
+# ---
+# q:   the radii
+# k:   the scale
+# ret: every radius times k
+pub fun scale_radii(q: Radii, k: f32) Radii {
+    ret Radii{tl: q.tl * k, tr: q.tr * k, br: q.br * k, bl: q.bl * k};
+}
+
 # cut a strip of width w off the left of r, shrinking r
 # ---
 # r:   the rect to cut from
@@ -296,6 +342,7 @@ pub fun keep_inside(r: Rect, bounds: Rect) Rect {
 # a:   one number
 # b:   the other
 # ret: the smaller
+#[inline("always")]
 pub fun min(a: f32, b: f32) f32 {
     if (a < b) { ret a; }
     ret b;
@@ -306,6 +353,7 @@ pub fun min(a: f32, b: f32) f32 {
 # a:   one number
 # b:   the other
 # ret: the larger
+#[inline("always")]
 pub fun max(a: f32, b: f32) f32 {
     if (a > b) { ret a; }
     ret b;
@@ -317,6 +365,7 @@ pub fun max(a: f32, b: f32) f32 {
 # lo:  the lowest it may be
 # hi:  the highest it may be
 # ret: v clamped to [lo, hi]
+#[inline("always")]
 pub fun clamp(v: f32, lo: f32, hi: f32) f32 {
     if (v < lo) { ret lo; }
     if (v > hi) { ret hi; }
@@ -336,6 +385,7 @@ pub fun abs(v: f32) f32 {
 # ---
 # v:   the number
 # ret: v rounded down
+#[inline("always")]
 pub fun floor(v: f32) f32 {
     val i: f32 = v::i64::f32;
 
@@ -347,6 +397,7 @@ pub fun floor(v: f32) f32 {
 # ---
 # v:   the number
 # ret: v rounded up
+#[inline("always")]
 pub fun ceil(v: f32) f32 {
     ret 0.0 - floor(0.0 - v);
 }
@@ -355,6 +406,7 @@ pub fun ceil(v: f32) f32 {
 # ---
 # v:   the number
 # ret: v rounded
+#[inline("always")]
 pub fun round(v: f32) f32 {
     ret floor(v + 0.5);
 }

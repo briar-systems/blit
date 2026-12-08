@@ -37,6 +37,7 @@ Uses types from [`blit.core.color`](../core/color.md), [`blit.core.geom`](../cor
 | [`chevron`](#chevron) | a solid arrowhead of size s centred on p pointing along d |
 | [`check`](#check) | a check mark filling r |
 | [`cross`](#cross) | an x filling r, the mark of a close button |
+| [`pin`](#pin) | a push pin filling r, the mark of a pin toggle |
 | [`rule`](#rule) | a one-pixel rule across r's middle, horizontal when r is wider than tall |
 | [`ink`](#ink) | the text color of a label on a control, on primary when chosen |
 
@@ -343,6 +344,20 @@ pub fun cross(u: *blit.core.ui.Ui, r: blit.core.geom.Rect, c: blit.core.color.Co
 ```
 
 an x filling r, the mark of a close button
+
+| Parameter | |
+| :--- | :--- |
+| `u` | the ui to draw into |
+| `r` | the rect to fill |
+| `c` | the color |
+
+### pin
+
+```mach
+pub fun pin(u: *blit.core.ui.Ui, r: blit.core.geom.Rect, c: blit.core.color.Color)
+```
+
+a push pin filling r, the mark of a pin toggle
 
 | Parameter | |
 | :--- | :--- |

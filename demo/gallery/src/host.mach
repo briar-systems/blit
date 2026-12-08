@@ -291,7 +291,7 @@ pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
     gl.link_program(h.prog);
     h.screen = gl.get_uniform_location(h.prog, "screen");
 
-    # buffers and the vertex layout: position, uv, color
+    # buffers and the vertex layout: f32 position, unorm16 uv, unorm8 color
     gl.gen_vertex_arrays(1, ?h.vao);
     gl.gen_buffers(1, ?h.vbo);
     gl.gen_buffers(1, ?h.ibo);
@@ -301,8 +301,8 @@ pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
 
     val stride: i32 = $size_of(core.tess.Vert);
     gl.vertex_attrib_pointer(0, 2, gl.FLOAT, false, stride, 0::ptr);
-    gl.vertex_attrib_pointer(1, 2, gl.FLOAT, false, stride, 8::ptr);
-    gl.vertex_attrib_pointer(2, 4, gl.FLOAT, false, stride, 16::ptr);
+    gl.vertex_attrib_pointer(1, 2, gl.UNSIGNED_SHORT, true, stride, 8::ptr);
+    gl.vertex_attrib_pointer(2, 4, gl.UNSIGNED_BYTE, true, stride, 12::ptr);
     gl.enable_vertex_attrib_array(0);
     gl.enable_vertex_attrib_array(1);
     gl.enable_vertex_attrib_array(2);
@@ -533,21 +533,22 @@ pub fun render(h: *Host, u: *core.Ui, w: f32, ht: f32) {
     gl.use_program(h.prog);
     gl.uniform2f(h.screen, w, ht);
 
-    # the frame's mesh
-    val vbytes: i64 = (core.draw.vert_count(?u.dl) * $size_of(core.tess.Vert))::i64;
-    val ibytes: i64 = (core.draw.index_count(?u.dl) * 4)::i64;
+    # the frame's triangles, expanded from its primitives
+    val ex:     *core.expand.Expander = core.triangles(u);
+    val vbytes: i64                   = (core.expand.vert_count(ex) * $size_of(core.tess.Vert))::i64;
+    val ibytes: i64                   = (core.expand.index_count(ex) * 4)::i64;
     gl.bind_vertex_array(h.vao);
     gl.bind_buffer(gl.ARRAY_BUFFER, h.vbo);
-    gl.buffer_data(gl.ARRAY_BUFFER, vbytes, core.draw.verts(?u.dl)::ptr, gl.STREAM_DRAW);
+    gl.buffer_data(gl.ARRAY_BUFFER, vbytes, core.expand.verts(ex)::ptr, gl.STREAM_DRAW);
     gl.bind_buffer(gl.ELEMENT_ARRAY_BUFFER, h.ibo);
-    gl.buffer_data(gl.ELEMENT_ARRAY_BUFFER, ibytes, core.draw.indices(?u.dl)::ptr, gl.STREAM_DRAW);
+    gl.buffer_data(gl.ELEMENT_ARRAY_BUFFER, ibytes, core.expand.indices(ex)::ptr, gl.STREAM_DRAW);
     gl.active_texture(gl.TEXTURE0);
 
     # each command with its texture and clip, the clip flipped to gl's bottom left origin
-    val cmds: *core.draw.Cmd = core.draw.cmds(?u.dl);
-    var i:    usize          = 0;
-    for (i < core.draw.cmd_count(?u.dl)) {
-        val c: core.draw.Cmd = cmds[i];
+    val cmds: *core.expand.Cmd = core.expand.cmds(ex);
+    var i:    usize            = 0;
+    for (i < core.expand.cmd_count(ex)) {
+        val c: core.expand.Cmd = cmds[i];
         if (sel c.tex.atlas) {
             if (c.tex.atlas::usize < h.npages) { gl.bind_texture(gl.TEXTURE_2D, h.pages[c.tex.atlas]); }
         }

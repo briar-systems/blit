@@ -13,7 +13,7 @@ order and input order never disagree. everything here is in logical pixels.
 
 Source: [`src/core/ui.mach`](../../../src/core/ui.mach)
 
-Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`blit.core.geom`](geom.md), [`blit.core.io`](io.md), [`blit.core.state`](state.md), [`blit.core.text`](text.md), [`blit.core.theme`](theme.md).
+Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`blit.core.expand`](expand.md), [`blit.core.geom`](geom.md), [`blit.core.io`](io.md), [`blit.core.state`](state.md), [`blit.core.text`](text.md), [`blit.core.theme`](theme.md).
 
 | Type | | |
 | :--- | :--- | :--- |
@@ -34,6 +34,7 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`bl
 | [`set_scale`](#set_scale) | set the interface scale |
 | [`begin`](#begin) | start a frame |
 | [`end`](#end) | finish the frame |
+| [`triangles`](#triangles) | the frame's triangles, expanded from the finished draw list on the first ask |
 | [`frame_of`](#frame_of) | a fresh layout frame over a box |
 | [`layer_key`](#layer_key) | the layer key claims and draws carry now |
 | [`interact`](#interact) | claim a rect for an id and report what the pointer and keyboard did to it |
@@ -62,6 +63,7 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`bl
 | [`redraw`](#redraw) | ask for another frame right away, as an animation does |
 | [`wake_at`](#wake_at) | ask for a frame at time t even with no input |
 | [`set_copy`](#set_copy) | hand the host n bytes of text for the clipboard |
+| [`points`](#points) | room for n points a widget fills and draws from before it returns |
 | [`request_paste`](#request_paste) | ask the host for the clipboard, delivered in the next frame's input |
 | [`set_caret`](#set_caret) | mark text input active with the caret at r, for the host's input method |
 | [`line_height`](#line_height) | the height of a line of body text |
@@ -287,6 +289,7 @@ pub rec Ui {
     in:       blit.core.io.Input;
     out:      blit.core.io.Output;
     dl:       blit.core.draw.List;
+    ex:       blit.core.expand.Expander;
     text:     blit.core.text.Text;
     theme:    blit.core.theme.Theme;
     store:    blit.core.state.Store;
@@ -300,6 +303,7 @@ pub rec Ui {
     stops:    std.collections.vector.Vector[u64];
     before:   std.collections.vector.Vector[u64];
     copy:     std.collections.vector.Vector[u8];
+    points:   std.collections.vector.Vector[blit.core.geom.Vec2];
     screen:   blit.core.geom.Rect;
     scale:    f32;
     frame:    u64;
@@ -325,6 +329,7 @@ pub rec Ui {
     open:     u8;
     aligned:  u64;
     typing:   bool;
+    built:    bool;
 }
 ```
 
@@ -336,6 +341,7 @@ one ui: its input, output, drawing, state and the stacks a frame opens
 | `in` | `blit.core.io.Input` | this frame's input |
 | `out` | `blit.core.io.Output` | what this frame asks of the host |
 | `dl` | `blit.core.draw.List` | the draw list |
+| `ex` | `blit.core.expand.Expander` | the triangles dl expands into, built on demand |
 | `text` | `blit.core.text.Text` | fonts and the glyph cache |
 | `theme` | `blit.core.theme.Theme` | the theme drawn with now |
 | `store` | `blit.core.state.Store` | state kept by id |
@@ -374,6 +380,7 @@ one ui: its input, output, drawing, state and the stacks a frame opens
 | `open` | `u8` | the OPEN_ bits the last frame left |
 | `aligned` | `u64` | aligned frames opened this frame |
 | `typing` | `bool` | text input was active the frame before |
+| `built` | `bool` | ex holds this frame's finished list |
 
 ## Functions
 
@@ -444,6 +451,22 @@ finish the frame
 | :--- | :--- |
 | `ui` | the ui |
 | **returns** | what the frame asks of the host |
+
+### triangles
+
+```mach
+pub fun triangles(ui: *Ui) *blit.core.expand.Expander
+```
+
+the frame's triangles, expanded from the finished draw list on the first ask
+
+for a host that draws the stock triangles, after end. a host drawing the
+list's primitives itself never calls it and never pays for the expansion.
+
+| Parameter | |
+| :--- | :--- |
+| `ui` | the ui |
+| **returns** | the expander holding this frame's vertices, indices and commands |
 
 ### frame_of
 
@@ -823,6 +846,23 @@ hand the host n bytes of text for the clipboard
 | `ui` | the ui |
 | `s` | the text |
 | `n` | how many bytes of it |
+
+### points
+
+```mach
+pub fun points(ui: *Ui, n: usize) *blit.core.geom.Vec2
+```
+
+room for n points a widget fills and draws from before it returns
+
+the room is the ui's own and grows to the most asked for, so a widget drawing
+a series every frame allocates nothing once it has. the next call reuses it.
+
+| Parameter | |
+| :--- | :--- |
+| `ui` | the ui |
+| `n` | how many points |
+| **returns** | the room, or nil when the allocator refused it |
 
 ### request_paste
 

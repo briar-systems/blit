@@ -294,6 +294,23 @@ pub fun cross(u: *ui.Ui, r: geom.Rect, c: color.Color) {
     draw.line(?u.dl, geom.Vec2{x: r.x + r.w, y: r.y}, geom.Vec2{x: r.x, y: r.y + r.h}, w, c);
 }
 
+# a push pin filling r, the mark of a pin toggle
+# ---
+# u: the ui to draw into
+# r: the rect to fill
+# c: the color
+pub fun pin(u: *ui.Ui, r: geom.Rect, c: color.Color) {
+    val line: f32       = geom.max(geom.round(r.w / 8.0), 1.0);
+    val head: geom.Rect = geom.Rect{x: geom.round(r.x + r.w * 0.25), y: r.y, w: geom.round(r.w * 0.5), h: geom.round(r.h * 0.4)};
+    val bar:  geom.Rect = geom.Rect{x: geom.round(r.x + r.w * 0.1), y: head.y + head.h, w: geom.round(r.w * 0.8), h: line};
+    val sx:   f32       = geom.round(r.x + (r.w - line) * 0.5);
+    val stem: geom.Rect = geom.Rect{x: sx, y: bar.y + bar.h, w: line, h: geom.max(r.y + r.h - bar.y - bar.h, 0.0)};
+
+    draw.rect(?u.dl, head, c);
+    draw.rect(?u.dl, bar, c);
+    draw.rect(?u.dl, stem, c);
+}
+
 # a one-pixel rule across r's middle, horizontal when r is wider than tall
 # ---
 # u: the ui to draw into
