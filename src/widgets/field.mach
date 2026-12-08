@@ -24,6 +24,8 @@ use blit.core.text;
 use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
 use std.memory;
 
 # utf-8 text in caller-owned bytes, kept NUL-terminated within cap
@@ -86,6 +88,7 @@ fun put16(p: *u8, v: usize) {
 }
 
 fun push_undo(h: *History, b: *Buffer, caret: usize) {
+    val pool: *u8   = ?h.pool[0];
     val size: usize = b.len + 6;
     if (size > HISTORY) {
         h.undo = 0;
@@ -97,18 +100,19 @@ fun push_undo(h: *History, b: *Buffer, caret: usize) {
             h.redo = 0;
             brk;
         }
-        val first: usize = get16(?h.pool[0]) + 6;
-        memory.move[u8](?h.pool[0], ?h.pool[first], h.undo - first);
+        val first: usize = get16(?pool[0]) + 6;
+        memory.move[u8](?pool[0], ?pool[first], h.undo - first);
         h.undo = h.undo - first;
     }
-    put16(?h.pool[h.undo], b.len);
-    memory.copy[u8](?h.pool[h.undo + 2], b.data, b.len);
-    put16(?h.pool[h.undo + 2 + b.len], b.len);
-    put16(?h.pool[h.undo + 4 + b.len], caret);
+    put16(?pool[h.undo], b.len);
+    memory.copy[u8](?pool[h.undo + 2], b.data, b.len);
+    put16(?pool[h.undo + 2 + b.len], b.len);
+    put16(?pool[h.undo + 4 + b.len], caret);
     h.undo = h.undo + size;
 }
 
 fun push_redo(h: *History, b: *Buffer, caret: usize) {
+    val pool: *u8   = ?h.pool[0];
     val size: usize = b.len + 4;
     if (h.undo + size > HISTORY - h.redo) {
         h.redo = 0;
@@ -116,9 +120,9 @@ fun push_redo(h: *History, b: *Buffer, caret: usize) {
     }
     h.redo = h.redo + size;
     val at: usize = HISTORY - h.redo;
-    put16(?h.pool[at], b.len);
-    put16(?h.pool[at + 2], caret);
-    memory.copy[u8](?h.pool[at + 4], b.data, b.len);
+    put16(?pool[at], b.len);
+    put16(?pool[at + 2], caret);
+    memory.copy[u8](?pool[at + 4], b.data, b.len);
 }
 
 fun restore(b: *Buffer, e: *Edit, s: *u8, n: usize, caret: usize) {
@@ -146,11 +150,12 @@ pub fun record(h: *History, b: *Buffer, e: *Edit, typing: bool) {
 # step back to the text before the last edit, returning whether there was one
 pub fun undo(h: *History, b: *Buffer, e: *Edit) bool {
     if (h == nil || h.undo == 0) { ret false; }
-    val n:    usize = get16(?h.pool[h.undo - 4]);
-    val c:    usize = get16(?h.pool[h.undo - 2]);
+    val pool: *u8   = ?h.pool[0];
+    val n:    usize = get16(?pool[h.undo - 4]);
+    val c:    usize = get16(?pool[h.undo - 2]);
     val at:   usize = h.undo - 6 - n;
     var keep: [960]u8;
-    memory.copy[u8](?keep[0], ?h.pool[at + 2], n);
+    memory.copy[u8](?keep[0], ?pool[at + 2], n);
     h.undo = at;
     push_redo(h, b, e.caret);
     restore(b, e, ?keep[0], n, c);
@@ -161,12 +166,13 @@ pub fun undo(h: *History, b: *Buffer, e: *Edit) bool {
 # step forward again after undo, returning whether there was a step
 pub fun redo(h: *History, b: *Buffer, e: *Edit) bool {
     if (h == nil || h.redo == 0) { ret false; }
-    val at: usize = HISTORY - h.redo;
-    val n:  usize = get16(?h.pool[at]);
-    val c:  usize = get16(?h.pool[at + 2]);
+    val pool: *u8   = ?h.pool[0];
+    val at:   usize = HISTORY - h.redo;
+    val n:    usize = get16(?pool[at]);
+    val c:    usize = get16(?pool[at + 2]);
     h.redo = h.redo - (n + 4);
     var keep: [960]u8;
-    memory.copy[u8](?keep[0], ?h.pool[at + 4], n);
+    memory.copy[u8](?keep[0], ?pool[at + 4], n);
     push_undo(h, b, e.caret);
     restore(b, e, ?keep[0], n, c);
     h.typing = false;
@@ -596,4 +602,53 @@ test history__undo_and_redo_restore_texts_and_typing_joins {
     if (redo(?h, ?b, ?e))                                   { ret 7; }
     record(?h, ?b, ?e, false);
     if (h.redo != 0) { ret 8; }
+}
+
+#[testing]
+fun frame(u: *ui.Ui, t: f64, s: probe.Step, b: *Buffer) ui.Response {
+    probe.begin(u, t, s);
+    val rs: ui.Response = field(u, "name", b, nil);
+    ui.end(u);
+    ret rs;
+}
+
+test field__word_deletes_undo_back_to_empty {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var bytes: [32]u8;
+    bytes[0] = 0;
+    var b:  Buffer      = buffer(?bytes[0], 32);
+    val r0: ui.Response = frame(?u, 0.0, probe.at(1.0, 1.0), ?b);
+    val x:  f32         = r0.rect.x + 7.0;
+    val y:  f32         = r0.rect.y + 9.0;
+    frame(?u, 0.1, probe.at(x, y), ?b);
+    frame(?u, 0.2, probe.press(x, y), ?b);
+    frame(?u, 0.3, probe.release(x, y), ?b);
+    frame(?u, 0.4, probe.Step{x: x, y: y, text: "hello world"}, ?b);
+    if (b.len != 11) { ret 2; }
+    var keys: [1]io.Key;
+    keys[0] = io.Key{code: io.KEY_BACKSPACE, mods: io.MOD_CTRL};
+    frame(?u, 0.5, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1, mods: io.MOD_CTRL}, ?b);
+    if (b.len != 6) { ret 3; }
+    keys[0] = io.Key{code: 'Z', mods: io.MOD_CTRL};
+    frame(?u, 0.6, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1, mods: io.MOD_CTRL}, ?b);
+    if (b.len != 11) { ret 4; }
+    var i: u64 = 0;
+    for (i < 8) {
+        keys[0] = io.Key{code: io.KEY_BACKSPACE, mods: io.MOD_CTRL};
+        frame(?u, 0.7 + i::f64 * 0.01, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1, mods: io.MOD_CTRL}, ?b);
+        i = i + 1;
+    }
+    if (b.len != 0) { ret 5; }
+    i = 0;
+    for (i < 12) {
+        keys[0] = io.Key{code: 'Z', mods: io.MOD_CTRL};
+        frame(?u, 0.8 + i::f64 * 0.01, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1, mods: io.MOD_CTRL}, ?b);
+        i = i + 1;
+    }
+    if (b.len != 0) { ret 6; }
+    keys[0] = io.Key{code: 'Y', mods: io.MOD_CTRL};
+    frame(?u, 0.95, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1, mods: io.MOD_CTRL}, ?b);
+    if (b.len != 11) { ret 7; }
 }
