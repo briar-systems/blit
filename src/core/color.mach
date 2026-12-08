@@ -22,6 +22,7 @@ pub rec Color {
 # b:   blue, 0 to 1
 # a:   alpha, 0 to 1
 # ret: the color
+#[inline("always")]
 pub fun rgba(r: f32, g: f32, b: f32, a: f32) Color {
     ret Color{r: r, g: g, b: b, a: a};
 }
@@ -69,6 +70,7 @@ pub fun mix(a: Color, b: Color, t: f32) Color {
 # c:   the color
 # k:   the alpha scale
 # ret: c with alpha c.a * k
+#[inline("always")]
 pub fun fade(c: Color, k: f32) Color {
     ret Color{r: c.r, g: c.g, b: c.b, a: c.a * k};
 }
@@ -86,6 +88,7 @@ pub fun with_alpha(c: Color, a: f32) Color {
 # ---
 # c:   the straight-alpha color
 # ret: the premultiplied color
+#[inline("always")]
 pub fun premultiply(c: Color) Color {
     ret Color{r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a};
 }

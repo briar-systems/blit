@@ -238,6 +238,7 @@ pub rec Ui {
     stops:    vec.Vector[u64];
     before:   vec.Vector[u64];
     copy:     vec.Vector[u8];
+    points:   vec.Vector[geom.Vec2];
     screen:   geom.Rect;
     scale:    f32;
     frame:    u64;
@@ -292,6 +293,7 @@ pub fun init(ui: *Ui, a: *allo.Allocator) err[allo.Error] {
     ui.stops  = vec.init[u64](a);
     ui.before = vec.init[u64](a);
     ui.copy   = vec.init[u8](a);
+    ui.points = vec.init[geom.Vec2](a);
 
     ret err[allo.Error].ok{};
 }
@@ -323,6 +325,7 @@ pub fun free(ui: *Ui) err[allo.Error] {
     keep(?first, vec.dnit[u64](?ui.stops));
     keep(?first, vec.dnit[u64](?ui.before));
     keep(?first, vec.dnit[u8](?ui.copy));
+    keep(?first, vec.dnit[geom.Vec2](?ui.points));
 
     ret first;
 }
@@ -912,6 +915,21 @@ pub fun set_copy(ui: *Ui, s: str, n: usize) {
     ui.copy.data[n] = 0;
     ui.copy.len     = n + 1;
     ui.out.copy     = ui.copy.data;
+}
+
+# room for n points a widget fills and draws from before it returns
+#
+# the room is the ui's own and grows to the most asked for, so a widget drawing
+# a series every frame allocates nothing once it has. the next call reuses it.
+# ---
+# ui:  the ui
+# n:   how many points
+# ret: the room, or nil when the allocator refused it
+pub fun points(ui: *Ui, n: usize) *geom.Vec2 {
+    val r: res[usize, allo.Error] = vec.ensure[geom.Vec2](?ui.points, n);
+    if (sel r.err) { ret nil; }
+
+    ret ui.points.data;
 }
 
 # ask the host for the clipboard, delivered in the next frame's input

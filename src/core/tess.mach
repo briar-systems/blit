@@ -158,6 +158,7 @@ pub fun reserve(m: *Mesh, nv: usize, ni: usize) err[allo.Error] {
 # m:   mesh with room reserved
 # v:   the vertex
 # ret: its index
+#[inline("always")]
 pub fun put(m: *Mesh, v: Vert) u32 {
     val i: usize = m.verts.len;
     m.verts.data[i] = v;
@@ -172,6 +173,7 @@ pub fun put(m: *Mesh, v: Vert) u32 {
 # a: first vertex index
 # b: second vertex index
 # c: third vertex index
+#[inline("always")]
 pub fun tri(m: *Mesh, a: u32, b: u32, c: u32) {
     val i: usize = m.idx.len;
     m.idx.data[i]     = a;
@@ -187,6 +189,7 @@ pub fun tri(m: *Mesh, a: u32, b: u32, c: u32) {
 # b: second corner index
 # c: third corner index
 # d: fourth corner index
+#[inline("always")]
 pub fun quad_tris(m: *Mesh, a: u32, b: u32, c: u32, d: u32) {
     tri(m, a, b, c);
     tri(m, a, c, d);
@@ -200,6 +203,7 @@ pub fun quad_tris(m: *Mesh, a: u32, b: u32, c: u32, d: u32) {
 # v:   texture v
 # c:   premultiplied color
 # ret: the vertex
+#[inline("always")]
 pub fun vert(x: f32, y: f32, u: f32, v: f32, c: color.Color) Vert {
     ret Vert{x: x, y: y, u: u, v: v, r: c.r, g: c.g, b: c.b, a: c.a};
 }
@@ -334,6 +338,28 @@ pub fun rect(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1
     quad_tris(dl, tl, tr, br, bl);
 
     ret err[allo.Error].ok{};
+}
+
+# an axis-aligned quad of one color sampling (u0, v0)-(u1, v1), into reserved
+# room, for glyphs, images and pixel-aligned rects
+# ---
+# dl: draw list with room reserved for 4 vertices and 6 indices
+# x0: left x
+# y0: top y
+# x1: right x
+# y1: bottom y
+# u0: left u
+# v0: top v
+# u1: right u
+# v1: bottom v
+# c:  premultiplied color
+#[inline("always")]
+pub fun quad(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, c: color.Color) {
+    val tl: u32 = put(dl, vert(x0, y0, u0, v0, c));
+    put(dl, vert(x1, y0, u1, v0, c));
+    put(dl, vert(x1, y1, u1, v1, c));
+    put(dl, vert(x0, y1, u0, v1, c));
+    quad_tris(dl, tl, tl + 1, tl + 2, tl + 3);
 }
 
 # one cross-section of a stroke ribbon: its centre and the unit-scaled
