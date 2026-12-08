@@ -20,7 +20,14 @@ use blit.core.ui;
 use allo: std.allocator;
 use vec:  std.collections.vector;
 
-# the tier a layer sits in. a pinned window is a window above every unpinned one
+# the tier a layer sits in
+# ---
+# base:    the frame's own surface
+# window:  a floating window
+# pinned:  a window above every unpinned one
+# popup:   menus, selects and other popups
+# modal:   a dialog that blocks what is beneath
+# tooltip: above everything
 pub tag Order: u8 {
     base;
     window;
@@ -47,6 +54,11 @@ pub rec Layer {
     fresh:   bool;
 }
 
+# what a layer keeps across frames
+# ---
+# key:   the layer key it last carried
+# z:     its window z, 0 until first raised
+# frame: the frame it was last shown
 rec Kept {
     key:   u64;
     z:     u64;
@@ -57,6 +69,10 @@ rec Kept {
 val PIN_BIT:  u64 = 0x80000000;
 val PIN_MASK: u64 = 0x7FFFFFFF;
 
+# the tier rank of an order, pinned sharing the window rank
+# ---
+# o:   the order
+# ret: its rank, 0 for base up to 4 for tooltip
 fun rank(o: Order) u64 {
     if (sel o.base)   { ret 0; }
     if (sel o.window) { ret 1; }
@@ -67,7 +83,14 @@ fun rank(o: Order) u64 {
 }
 
 # open a layer over r until end
+# ---
+# u:   the ui
+# id:  the layer's id
+# o:   the tier it sits in
+# r:   the rect it claims
+# ret: the open layer, for end
 pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
+    # never below the layer it opens in
     var tier: u64 = rank(o);
     var z:    u64 = 0;
     if (u.layers.len > 0) {
@@ -75,9 +98,13 @@ pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
         if (p.tier > tier) { tier = p.tier; }
         z = p.z;
     }
-    val k:     *Kept = ui.get[Kept](u, id);
-    val fresh: bool  = k.frame + 1 != u.frame || u.frame == 0;
-    val down:  bool  = (u.in.pressed & (io.BUTTON_LEFT | io.BUTTON_RIGHT | io.BUTTON_MIDDLE)) != 0;
+
+    val k:       *Kept = ui.get[Kept](u, id);
+    val fresh:   bool  = k.frame + 1 != u.frame || u.frame == 0;
+    val buttons: u8    = io.BUTTON_LEFT | io.BUTTON_RIGHT | io.BUTTON_MIDDLE;
+    val down:    bool  = (u.in.pressed & buttons) != 0;
+
+    # windows raise on a press inside
     if (sel o.window || sel o.pinned) {
         if (k.z == 0 || (down && u.over == k.key && u.over != 0)) {
             u.z_top = u.z_top + 1;
@@ -86,9 +113,12 @@ pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
         z = k.z & PIN_MASK;
         if (sel o.pinned) { z = z | PIN_BIT; }
     }
+
+    # tier, then z, then open order
     u.seq = u.seq + 1;
     val key: u64 = (tier << 56) | ((z & 0xFFFFFFFF) << 24) | (u.seq::u64 & 0xFFFFFF);
-    var l:   Layer;
+
+    var l: Layer;
     l.id      = id;
     l.key     = key;
     l.rect    = r;
@@ -96,18 +126,32 @@ pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
     l.outside = !fresh && down && u.over < k.key;
     k.key     = key;
     k.frame   = u.frame;
-    val e: res[usize, allo.Error] = vec.push[ui.Open](?u.layers, ui.Open{
-        id: id, key: key, tier: tier, z: z, clip: draw.clip(?u.dl), layer: draw.layer(?u.dl), frame: u.frames.len
-    });
+
+    val open: ui.Open = ui.Open{
+        id:    id,
+        key:   key,
+        tier:  tier,
+        z:     z,
+        clip:  draw.clip(?u.dl),
+        layer: draw.layer(?u.dl),
+        frame: u.frames.len
+    };
+    val e: res[usize, allo.Error] = vec.push[ui.Open](?u.layers, open);
     if (sel e.err) { u.store.oom = true; }
+
     draw.set_layer(?u.dl, key);
     draw.set_clip(?u.dl, u.screen);
+
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
     l.hovered = rs.hovered;
+
     ret l;
 }
 
 # bring a window layer to the front of the window tier from its next begin
+# ---
+# u:  the ui
+# id: the window layer's id
 pub fun raise(u: *ui.Ui, id: u64) {
     val k: *Kept = ui.get[Kept](u, id);
     u.z_top = u.z_top + 1;
@@ -115,8 +159,12 @@ pub fun raise(u: *ui.Ui, id: u64) {
 }
 
 # close the layer, restoring the clip, layer and layout frames it opened over
+# ---
+# u: the ui
+# l: the layer begin opened
 pub fun end(u: *ui.Ui, l: Layer) {
     if (u.layers.len == 0) { ret; }
+
     u.layers.len = u.layers.len - 1;
     val o: ui.Open = u.layers.data[u.layers.len];
     draw.set_layer(?u.dl, o.layer);
@@ -125,6 +173,9 @@ pub fun end(u: *ui.Ui, l: Layer) {
 }
 
 # whether a layer is open, so the current draws float
+# ---
+# u:   the ui
+# ret: a layer is open
 pub fun floating(u: *ui.Ui) bool {
     ret u.layers.len > 0;
 }

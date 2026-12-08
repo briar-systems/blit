@@ -11,16 +11,18 @@ use std.types.string.str;
 
 use blit.core.geom;
 
+# mouse button bits, for Input.down, pressed and released
 pub val BUTTON_LEFT:   u8 = 1;
 pub val BUTTON_RIGHT:  u8 = 2;
 pub val BUTTON_MIDDLE: u8 = 4;
 
+# modifier bits, for Input.mods and Key.mods
 pub val MOD_SHIFT: u8 = 1;
 pub val MOD_CTRL:  u8 = 2;
 pub val MOD_ALT:   u8 = 4;
 pub val MOD_SUPER: u8 = 8;
 
-# letters and digits are their ascii codes ('A'..'Z', '0'..'9'), the rest follow
+# key codes. letters and digits are their ascii codes ('A'..'Z', '0'..'9'), the rest follow
 pub val KEY_SPACE:     u32 = ' ';
 pub val KEY_TAB:       u32 = 0x100;
 pub val KEY_ENTER:     u32 = 0x101;
@@ -37,6 +39,9 @@ pub val KEY_PAGE_UP:   u32 = 0x10B;
 pub val KEY_PAGE_DOWN: u32 = 0x10C;
 
 # one key press or repeat this frame
+# ---
+# code: the key, a KEY_ code or an ascii letter or digit
+# mods: modifiers held, MOD_ bits
 pub rec Key {
     code: u32;
     mods: u8;
@@ -76,6 +81,15 @@ pub rec Input {
 }
 
 # the pointer shape the host should show
+# ---
+# arrow:       the default pointer
+# text:        an i-beam over editable text
+# hand:        a link or other pointing target
+# move:        a drag that moves
+# resize_h:    a horizontal resize
+# resize_v:    a vertical resize
+# resize_nwse: a resize along the top left to bottom right diagonal
+# resize_nesw: a resize along the top right to bottom left diagonal
 pub tag Cursor: u8 {
     arrow;
     text;
@@ -108,7 +122,8 @@ pub rec Output {
     open:   u8;
 }
 
-# a stack a frame left unbalanced: a layout frame, an id scope, a floating layer, a theme, a disabled run or a clip
+# Output.open bits, one per stack a frame can leave unbalanced: a layout
+# frame, an id scope, a floating layer, a theme, a disabled run or a clip
 pub val OPEN_FRAME:    u8 = 1;
 pub val OPEN_ID:       u8 = 2;
 pub val OPEN_LAYER:    u8 = 4;
@@ -116,14 +131,29 @@ pub val OPEN_THEME:    u8 = 8;
 pub val OPEN_DISABLED: u8 = 16;
 pub val OPEN_CLIP:     u8 = 32;
 
+# whether any of the buttons b is held now
+# ---
+# in:  the frame's input
+# b:   BUTTON_ bits to test
+# ret: one of them is held
 pub fun held(in: *Input, b: u8) bool {
     ret (in.down & b) != 0;
 }
 
+# whether any of the buttons b went down since the last frame
+# ---
+# in:  the frame's input
+# b:   BUTTON_ bits to test
+# ret: one of them was pressed
 pub fun pressed(in: *Input, b: u8) bool {
     ret (in.pressed & b) != 0;
 }
 
+# whether any of the buttons b came up since the last frame
+# ---
+# in:  the frame's input
+# b:   BUTTON_ bits to test
+# ret: one of them was released
 pub fun released(in: *Input, b: u8) bool {
     ret (in.released & b) != 0;
 }

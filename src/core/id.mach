@@ -9,6 +9,10 @@ use fnv: std.crypto.hash.fnv1a;
 # the scope every frame starts in
 pub val ROOT: u64 = fnv.FNV_OFFSET;
 
+# mix a running hash into its final id
+# ---
+# h:   the running hash
+# ret: the mixed id, never zero
 fun finish(h: u64) u64 {
     var x: u64 = h;
     x = x ^ (x >> 33);
@@ -16,11 +20,19 @@ fun finish(h: u64) u64 {
     x = x ^ (x >> 33);
     x = x * 0xc4ceb9fe1a85ec53;
     x = x ^ (x >> 33);
+
+    # zero is no id
     if (x == 0) { ret 1; }
+
     ret x;
 }
 
 # the id of the first n bytes of a key under a parent
+# ---
+# parent: the scope id
+# s:      the key bytes
+# n:      how many bytes of s to hash
+# ret:    the id
 pub fun of_n(parent: u64, s: str, n: usize) u64 {
     var x: u64   = parent;
     var i: usize = 0;
@@ -28,16 +40,26 @@ pub fun of_n(parent: u64, s: str, n: usize) u64 {
         x = fnv.step_u8(x, s[i]);
         i = i + 1;
     }
+
     ret finish(x);
 }
 
 # the id of a string key under a parent
+# ---
+# parent: the scope id
+# s:      the key, nil for the parent's own id
+# ret:    the id
 pub fun of(parent: u64, s: str) u64 {
     if (s == nil) { ret finish(parent); }
+
     ret of_n(parent, s, str_len(s));
 }
 
 # the id of an integer key under a parent, for rows and other repeated items
+# ---
+# parent: the scope id
+# n:      the key
+# ret:    the id
 pub fun of_int(parent: u64, n: u64) u64 {
     var x: u64 = parent;
     var k: u64 = 0;
@@ -45,13 +67,16 @@ pub fun of_int(parent: u64, n: u64) u64 {
         x = fnv.step_u8(x, ((n >> (k * 8)) & 0xFF)::u8);
         k = k + 1;
     }
+
     ret finish(x);
 }
 
+# keys and scopes give distinct ids
 test of__scopes_and_keys_differ {
     val a: u64 = of(ROOT, "ok");
     val b: u64 = of(ROOT, "cancel");
     val c: u64 = of(a, "ok");
+
     if (a == b || a == c || a == 0)   { ret 1; }
     if (of(ROOT, "ok") != a)          { ret 2; }
     if (of_int(a, 1) == of_int(a, 2)) { ret 3; }

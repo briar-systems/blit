@@ -18,12 +18,25 @@ use allo: std.allocator;
 use std.allocator.page;
 use std.memory;
 
+# frames an unreached entry lives before a sweep drops it
 pub val MAX_AGE: u64 = 120;
 
+# bytes in the block handed back when the allocator refuses
 val SCRATCH: usize = 1024;
 
+# slots in the table when it first grows
 val INIT_SLOTS: usize = 64;
 
+# one kept block in the open addressed table
+# ---
+# id:     the id that keeps it
+# kind:   the type id of what it holds
+# data:   the block
+# size:   its size in bytes
+# align:  its alignment
+# seen:   the frame it was last reached
+# pinned: kept even while unreached
+# used:   the slot holds an entry
 rec Entry {
     id:     u64;
     kind:   u64;
@@ -35,10 +48,23 @@ rec Entry {
     used:   bool;
 }
 
+# the fallback block for a refused allocation
+# ---
+# bytes: the block, SCRATCH bytes
 rec Scratch {
     bytes: [1024]u8;
 }
 
+# every kept block, by id and type
+# ---
+# a:       the allocator blocks and the table come from
+# slots:   the table, cap slots, a power of two
+# cap:     how many slots
+# len:     how many slots are used
+# frame:   the current frame
+# max_age: frames an unreached entry lives
+# oom:     an allocation was refused
+# scratch: the fallback block
 pub rec Store {
     a:       *allo.Allocator;
     slots:   *Entry;
@@ -50,6 +76,10 @@ pub rec Store {
     scratch: Scratch;
 }
 
+# set up an empty store
+# ---
+# s: the store
+# a: the allocator to keep blocks in
 pub fun init(s: *Store, a: *allo.Allocator) {
     s.a       = a;
     s.slots   = nil;
@@ -60,71 +90,113 @@ pub fun init(s: *Store, a: *allo.Allocator) {
     s.oom     = false;
 }
 
+# release every kept block and the table
+# ---
+# s:   the store
+# ret: the first error the allocator gave, if any
 pub fun free(s: *Store) err[allo.Error] {
     var first: err[allo.Error] = err[allo.Error].ok{};
     var i:     usize           = 0;
     for (i < s.cap) {
-        if (s.slots[i].used) {
-            val e: err[allo.Error] = allo.deallocate_raw(s.a, s.slots[i].data, s.slots[i].size, s.slots[i].align);
+        val en: *Entry = ?s.slots[i];
+        if (en.used) {
+            val e: err[allo.Error] = allo.deallocate_raw(s.a, en.data, en.size, en.align);
             if (sel e.err && sel first.ok) { first = e; }
         }
         i = i + 1;
     }
+
     if (s.slots != nil) {
         val e: err[allo.Error] = allo.deallocate[Entry](s.a, s.slots, s.cap);
         if (sel e.err && sel first.ok) { first = e; }
     }
+
     s.slots = nil;
     s.cap   = 0;
     s.len   = 0;
+
     ret first;
 }
 
+# the home slot of an id and kind
+# ---
+# id:   the id
+# kind: the type id
+# mask: cap - 1
+# ret:  the slot probing starts at
 fun home(id: u64, kind: u64, mask: usize) usize {
     var h: u64 = id ^ (kind * 0x9E3779B97F4A7C15);
     h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9;
     h = (h ^ (h >> 27)) * 0x94D049BB133111EB;
     h = h ^ (h >> 31);
+
     ret h::usize & mask;
 }
 
+# the slot holding an id and kind
+# ---
+# s:    the store
+# id:   the id
+# kind: the type id
+# ret:  the slot, or cap or more when missing
 fun find(s: *Store, id: u64, kind: u64) usize {
     if (s.cap == 0) { ret 0; }
+
     val mask: usize = s.cap - 1;
     var i:    usize = home(id, kind, mask);
     for (s.slots[i].used) {
         if (s.slots[i].id == id && s.slots[i].kind == kind) { ret i; }
         i = (i + 1) & mask;
     }
+
     ret s.cap;
 }
 
+# put an entry in the first free slot from its home
+# ---
+# slots: the table
+# cap:   its slot count
+# e:     the entry
 fun place(slots: *Entry, cap: usize, e: Entry) {
     val mask: usize = cap - 1;
     var i:    usize = home(e.id, e.kind, mask);
     for (slots[i].used) { i = (i + 1) & mask; }
+
     slots[i] = e;
 }
 
+# double the table, rehashing every entry
+# ---
+# s:   the store
+# ret: the allocator's error, if any
 fun grow(s: *Store) err[allo.Error] {
     var n: usize = s.cap * 2;
     if (n == 0) { n = INIT_SLOTS; }
+
     val r: res[*Entry, allo.Error] = allo.allocate[Entry](s.a, n);
     if (sel r.err) { ret err[allo.Error].err{r.err}; }
     memory.zero[Entry](r.ok, n);
+
     var i: usize = 0;
     for (i < s.cap) {
         if (s.slots[i].used) { place(r.ok, n, s.slots[i]); }
         i = i + 1;
     }
+
     val old: *Entry = s.slots;
     val was: usize  = s.cap;
     s.slots = r.ok;
     s.cap   = n;
+
     if (old != nil) { ret allo.deallocate[Entry](s.a, old, was); }
+
     ret err[allo.Error].ok{};
 }
 
+# empty a slot, shifting back the probe run after it
+# ---
+# s: the store
+# i: the slot
 fun remove(s: *Store, i: usize) {
     val mask: usize = s.cap - 1;
     var hole: usize = i;
@@ -137,85 +209,154 @@ fun remove(s: *Store, i: usize) {
         }
         j = (j + 1) & mask;
     }
+
     var empty: Entry;
     s.slots[hole] = empty;
     s.len         = s.len - 1;
 }
 
+# the block an id keeps for kind, made zeroed when missing
+# ---
+# s:     the store
+# id:    the id
+# kind:  the type id
+# size:  the block's size in bytes
+# align: its alignment
+# ret:   the block, or nil when the allocator refuses
 fun slot(s: *Store, id: u64, kind: u64, size: usize, align: usize) ptr {
     val at: usize = find(s, id, kind);
     if (at < s.cap) {
         s.slots[at].seen = s.frame;
         ret s.slots[at].data;
     }
+
+    # keep the load at half or less
     if ((s.len + 1) * 2 > s.cap) {
         val g: err[allo.Error] = grow(s);
         if (sel g.err) { ret nil; }
     }
+
     var n: usize = size;
     if (n == 0) { n = 1; }
     val r: res[ptr, allo.Error] = allo.allocate_raw(s.a, n, align);
     if (sel r.err) { ret nil; }
     memory.raw_zero(r.ok, n);
-    place(s.slots, s.cap, Entry{id: id, kind: kind, data: r.ok, size: n, align: align, seen: s.frame, pinned: false, used: true});
+
+    val e: Entry = Entry{
+        id:     id,
+        kind:   kind,
+        data:   r.ok,
+        size:   n,
+        align:  align,
+        seen:   s.frame,
+        pinned: false,
+        used:   true
+    };
+    place(s.slots, s.cap, e);
     s.len = s.len + 1;
+
     ret r.ok;
 }
 
 # the T an id keeps, zeroed the first time it is asked for
+# ---
+# [T]: the type kept
+# s:   the store
+# id:  the id
+# ret: the kept T, or the zeroed scratch block when the allocator refuses
 pub fun get[T](s: *Store, id: u64) *T {
     $if ($size_of(T) > 1024) {
         $error("state larger than the store's scratch block");
     }
+
     val p: ptr = slot(s, id, $type_id(T), $size_of(T), $align_of(T));
     if (p == nil) {
         s.oom = true;
         memory.raw_zero(?s.scratch.bytes[0], SCRATCH);
         ret (?s.scratch.bytes[0])::*T;
     }
+
     ret p::*T;
 }
 
 # the T an id keeps, or nil when it keeps none, without creating one
+# ---
+# [T]: the type kept
+# s:   the store
+# id:  the id
+# ret: the kept T, or nil
 pub fun find_of[T](s: *Store, id: u64) *T {
     val at: usize = find(s, id, $type_id(T));
     if (at >= s.cap) { ret nil; }
+
     ret s.slots[at].data::*T;
 }
 
 # forget the T an id keeps
+# ---
+# [T]: the type kept
+# s:   the store
+# id:  the id
 pub fun drop[T](s: *Store, id: u64) {
     val at: usize = find(s, id, $type_id(T));
     if (at >= s.cap) { ret; }
+
     allo.deallocate_raw(s.a, s.slots[at].data, s.slots[at].size, s.slots[at].align);
     remove(s, at);
 }
 
-# the next T kept after cursor, which starts at 0, or nil past the last
+# the next T kept after cursor, or nil past the last
 #
 # entries must not be added or dropped while walking.
+# ---
+# [T]:    the type kept
+# s:      the store
+# cursor: the walk's position, 0 to start
+# ret:    the next kept T, or nil
 pub fun next[T](s: *Store, cursor: *usize) *T {
     for (@cursor < s.cap) {
         val i: usize = @cursor;
         @cursor = i + 1;
-        if (s.slots[i].used && s.slots[i].kind == $type_id(T)) { ret s.slots[i].data::*T; }
+        if (s.slots[i].used && s.slots[i].kind == $type_id(T)) {
+            ret s.slots[i].data::*T;
+        }
     }
+
     ret nil;
 }
 
 # keep the T an id keeps even while no frame reaches it
+# ---
+# [T]: the type kept
+# s:   the store
+# id:  the id
+# on:  pin or unpin
 pub fun pin[T](s: *Store, id: u64, on: bool) {
     pin_raw(s, id, $type_id(T), on);
 }
 
-# the block of size bytes an id keeps for kind, a type id, made zeroed when missing, or nil when the allocator refuses
+# the block an id keeps for kind, made zeroed when missing
 #
-# get[T] is the typed form. this one serves code that handles kinds as data, as saving does.
+# get[T] is the typed form. this one serves code that handles kinds as data,
+# as saving does.
+# ---
+# s:     the store
+# id:    the id
+# kind:  the type id
+# size:  the block's size in bytes
+# align: its alignment
+# ret:   the block, or nil when the allocator refuses
 pub fun raw(s: *Store, id: u64, kind: u64, size: usize, align: usize) ptr {
     ret slot(s, id, kind, size, align);
 }
 
-# the next block of kind kept after cursor with its id in id, or nil past the last
+# the next block of kind kept after cursor, or nil past the last
+# ---
+# s:      the store
+# kind:   the type id
+# cursor: the walk's position, 0 to start
+# id:     set to the id that keeps the block
+# ret:    the next block, or nil
 pub fun next_raw(s: *Store, kind: u64, cursor: *usize, id: *u64) ptr {
     for (@cursor < s.cap) {
         val i: usize = @cursor;
@@ -225,15 +366,24 @@ pub fun next_raw(s: *Store, kind: u64, cursor: *usize, id: *u64) ptr {
             ret s.slots[i].data;
         }
     }
+
     ret nil;
 }
 
+# keep the block an id keeps for kind even while no frame reaches it
+# ---
+# s:    the store
+# id:   the id
+# kind: the type id
+# on:   pin or unpin
 pub fun pin_raw(s: *Store, id: u64, kind: u64, on: bool) {
     val at: usize = find(s, id, kind);
     if (at < s.cap) { s.slots[at].pinned = on; }
 }
 
 # drop entries left unreached for max_age frames and start the next frame
+# ---
+# s: the store
 pub fun sweep(s: *Store) {
     var i: usize = 0;
     for (i < s.cap) {
@@ -245,31 +395,41 @@ pub fun sweep(s: *Store) {
         }
         i = i + 1;
     }
+
     s.frame = s.frame + 1;
 }
 
+# a test value to keep
+# ---
+# n: a count
 rec Count {
     n: u64;
 }
 
+# entries start zeroed, keep their values and drop when unreached
 test get__zeroed_kept_and_swept {
     var a:    allo.Allocator;
     val made: err[allo.Error] = page.make(?a);
     if (sel made.err) { ret 1; }
+
     var s: Store;
     init(?s, ?a);
     s.max_age = 2;
+
     val c: *Count = get[Count](?s, 7);
     if (c.n != 0) { ret 2; }
     c.n = 5;
     if (get[Count](?s, 7).n != 5)   { ret 3; }
     if (get[u64](?s, 7) == c::*u64) { ret 4; }
+
     sweep(?s);
     sweep(?s);
     sweep(?s);
     if (find_of[Count](?s, 7) != nil) { ret 5; }
+
     val d: *Count = get[Count](?s, 9);
     d.n = 1;
+
     var it:   usize  = 0;
     var seen: u64    = 0;
     var c2:   *Count = next[Count](?s, ?it);
@@ -278,6 +438,7 @@ test get__zeroed_kept_and_swept {
         c2   = next[Count](?s, ?it);
     }
     if (seen != 1) { ret 6; }
+
     pin[u64](?s, 7, true);
     val fe: err[allo.Error] = free(?s);
     if (sel fe.err) { ret 1; }

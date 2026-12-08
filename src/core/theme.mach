@@ -94,12 +94,19 @@ pub val DEFAULT: Theme = Theme{
     item:       0.65
 };
 
+# the dark theme, the default
+# ---
+# ret: the theme
 pub fun dark() Theme {
     ret DEFAULT;
 }
 
+# a light theme, the default with light surfaces and dark text
+# ---
+# ret: the theme
 pub fun light() Theme {
     var t: Theme = DEFAULT;
+
     t.background = color.Color{r: 0.940, g: 0.940, b: 0.940, a: 1.0};
     t.surface    = color.Color{r: 0.980, g: 0.980, b: 0.980, a: 1.0};
     t.raised     = color.Color{r: 0.860, g: 0.860, b: 0.870, a: 1.0};
@@ -107,38 +114,63 @@ pub fun light() Theme {
     t.text       = color.Color{r: 0.000, g: 0.000, b: 0.000, a: 1.0};
     t.muted      = color.Color{r: 0.600, g: 0.600, b: 0.600, a: 1.0};
     t.border     = color.Color{r: 0.700, g: 0.700, b: 0.700, a: 1.0};
+
     ret t;
 }
 
 # a role shaded for the pointer over it, a tenth of the way to text
+# ---
+# t:   the theme
+# c:   the role's color
+# ret: the hover shade
 pub fun hover(t: *Theme, c: color.Color) color.Color {
     ret color.mix(c, t.text, 0.1);
 }
 
 # a role shaded for a press held on it, a fifth of the way to text
+# ---
+# t:   the theme
+# c:   the role's color
+# ret: the press shade
 pub fun press(t: *Theme, c: color.Color) color.Color {
     ret color.mix(c, t.text, 0.2);
 }
 
 # the highlight behind selected text, a neutral shade so the text stays readable
+# ---
+# t:   the theme
+# ret: the selection color
 pub fun selection(t: *Theme) color.Color {
     ret color.mix(t.raised, t.text, 0.3);
 }
 
 # a role shaded by interaction state, the shade every control fill takes
+# ---
+# t:    the theme
+# c:    the role's color
+# hot:  the pointer is over the control
+# held: a press is held on it
+# ret:  the shade for that state
 pub fun shade(t: *Theme, c: color.Color, hot: bool, held: bool) color.Color {
     if (held) { ret press(t, c); }
     if (hot)  { ret hover(t, c); }
+
     ret c;
 }
 
 # the series color for index i of a chart, cycling the accents
+# ---
+# t:   the theme
+# i:   the series index
+# ret: its color
 pub fun series(t: *Theme, i: usize) color.Color {
     val k: usize = i % 6;
+
     if (k == 0) { ret t.primary; }
     if (k == 1) { ret t.secondary; }
     if (k == 2) { ret t.tertiary; }
     if (k == 3) { ret t.warning; }
     if (k == 4) { ret t.danger; }
+
     ret t.success;
 }
