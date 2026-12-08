@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - A window's header response (#232): `Win.header` is the title bar's `Response` after the window took its own drag and collapse, so an app sees a right click, a double click or a hover on the title bar, for a context menu or a tooltip of its own. A press that moves past `dnd.THRESHOLD` is a drag and reports no click on its release.
+- Window opacity (#233): `Window.fade` fades a window's chrome and content for a frame and `State.fade` keeps a fade the app may change at run time. Each runs from 0 for opaque to 1 for unseen, so the zeroed `Window` draws opaque, and the two multiply each other and any outer `draw.set_alpha`.
 
 ## [0.15.0] - 2026-12-08
 
