@@ -56,10 +56,10 @@ fun step(u: *ui.Ui, b: *field.Buffer, w: f32, wk: *Walk, out: *Line) bool {
     @out = Line{start: wk.i, end: end, after: after};
     if (after >= b.len) {
         if (end < b.len && b.data[b.len - 1] == '\n') { wk.extra = true; }
-        or { wk.done = true; }
+        or                                            { wk.done = true; }
     }
     or (after <= wk.i) { wk.done = true; }
-    or { wk.i = after; }
+    or                 { wk.i = after; }
     ret true;
 }
 
@@ -101,7 +101,7 @@ fun count(u: *ui.Ui, b: *field.Buffer, w: f32) usize {
 
 fun x_of(u: *ui.Ui, b: *field.Buffer, l: Line, pos: usize) f32 {
     var p: usize = pos;
-    if (p > l.end) { p = l.end; }
+    if (p > l.end)   { p = l.end; }
     if (p < l.start) { p = l.start; }
     ret text.width_n(?u.text, u.theme.font, u.scale, ?b.data[l.start], p - l.start);
 }
@@ -126,7 +126,7 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
     val view: geom.Rect   = geom.Rect{x: r.x + pad, y: r.y + pad, w: geom.max(r.w - pad * 2.0 - bw, 1.0), h: geom.max(r.h - pad * 2.0, 1.0)};
     val lh:   f32         = ui.line_height(u);
     val w:    f32         = view.w;
-    if (e.caret > b.len) { e.caret = b.len; }
+    if (e.caret > b.len)  { e.caret = b.len; }
     if (e.anchor > b.len) { e.anchor = b.len; }
     rs.clicked = false;
     if (rs.hovered) { ui.set_cursor(u, io.Cursor.text{}); }
@@ -156,10 +156,10 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
                 kept.held = true;
             }
             if (up && idx > 0) { place(u, e, pos_at(u, b, nth(u, b, w, idx - 1), kept.goal)); }
-            or (up) { place(u, e, 0); }
+            or (up)            { place(u, e, 0); }
             if (down) {
                 if (idx + 1 < count(u, b, w)) { place(u, e, pos_at(u, b, nth(u, b, w, idx + 1), kept.goal)); }
-                or { place(u, e, b.len); }
+                or                            { place(u, e, b.len); }
             }
         }
         or { kept.held = false; }
@@ -167,25 +167,25 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
             var idx: usize = 0;
             val l:   Line  = locate(u, b, w, e.caret, ?idx);
             if (ui.key(u, io.KEY_HOME)) { place(u, e, l.start); }
-            or { place(u, e, l.end); }
+            or                          { place(u, e, l.end); }
         }
         rs.changed = field.keys(u, b, e, true);
     }
-    var ci: usize = 0;
-    val cl: Line  = locate(u, b, w, e.caret, ?ci);
-    val cy: f32   = ci::f32 * lh;
-    val content: f32 = count(u, b, w)::f32 * lh;
-    val most:    f32 = geom.max(content - view.h, 0.0);
+    var ci:      usize = 0;
+    val cl:      Line  = locate(u, b, w, e.caret, ?ci);
+    val cy:      f32   = ci::f32 * lh;
+    val content: f32   = count(u, b, w)::f32 * lh;
+    val most:    f32   = geom.max(content - view.h, 0.0);
     if (rs.focused) {
-        if (cy < e.scroll.y) { e.scroll.y = cy; }
+        if (cy < e.scroll.y)               { e.scroll.y = cy; }
         if (cy + lh > e.scroll.y + view.h) { e.scroll.y = cy + lh - view.h; }
     }
     val wheel: geom.Vec2 = ui.take_wheel(u, r);
     e.scroll.y = e.scroll.y + wheel.y * lh * 3.0;
-    val bar: geom.Rect   = geom.Rect{x: r.x + r.w - bw - 2.0, y: r.y + 2.0, w: bw, h: r.h - 4.0};
-    val br:  ui.Response = ui.interact(u, bid.of(rs.id, "bar"), bar, ui.Sense{click: true, drag: true});
-    val thumb_h: f32 = geom.max(bar.h * view.h / geom.max(content, view.h), bw * 2.0);
-    val room:    f32 = bar.h - thumb_h;
+    val bar:     geom.Rect   = geom.Rect{x: r.x + r.w - bw - 2.0, y: r.y + 2.0, w: bw, h: r.h - 4.0};
+    val br:      ui.Response = ui.interact(u, bid.of(rs.id, "bar"), bar, ui.Sense{click: true, drag: true});
+    val thumb_h: f32         = geom.max(bar.h * view.h / geom.max(content, view.h), bw * 2.0);
+    val room:    f32         = bar.h - thumb_h;
     if (br.held && room > 0.0) { e.scroll.y = e.scroll.y + br.drag.y * most / room; }
     e.scroll.y = geom.clamp(e.scroll.y, 0.0, most);
     paint.control(u, r, ui.Response{hovered: rs.hovered || rs.focused});

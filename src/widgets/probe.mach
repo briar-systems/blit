@@ -9,8 +9,8 @@ use std.types.string.str;
 
 use blit.core.geom;
 use blit.core.io;
-use th: blit.core.theme;
 use blit.core.text;
+use th: blit.core.theme;
 use blit.core.ui;
 use allo: std.allocator;
 use std.allocator.page;

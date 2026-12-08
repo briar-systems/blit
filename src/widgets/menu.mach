@@ -116,7 +116,7 @@ pub fun begin_bar(u: *ui.Ui) Bar {
 }
 
 pub fun end_bar(u: *ui.Ui, b: Bar) {
-    val lv:   Level     = pop_level(u);
+    val lv: Level = pop_level(u);
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u).used;
 }
@@ -139,13 +139,13 @@ pub fun begin(u: *ui.Ui, label: str) Menu {
     val parent: *Level = top(u);
     val id:     u64    = ui.id(u, label);
     if (parent == nil) { ret Menu{id: id, open: false}; }
-    val po: *Open  = ui.get[Open](u, parent.id);
+    val po: *Open = ui.get[Open](u, parent.id);
     if (parent.kind == BAR) {
         val r:  geom.Rect   = layout.next(u, layout.px(geom.ceil(ui.text_width(u, label)) + u.theme.pad * 2.0), layout.fill());
         val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
         if (rs.pressed) {
             if (po.child == id) { po.child = 0; }
-            or { po.child = id; }
+            or                  { po.child = id; }
         }
         or (rs.hovered && po.child != 0 && po.child != id) { po.child = id; }
         val open: bool = po.child == id;
@@ -174,9 +174,9 @@ pub fun end(u: *ui.Ui, m: Menu) {
 
 # a menu opening at the pointer when rs takes a right press
 pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
-    val cid: u64    = bid.of(rs.id, "context");
-    val k:   *Ctx   = ui.get[Ctx](u, cid);
-    val po:  *Open  = ui.get[Open](u, cid);
+    val cid: u64   = bid.of(rs.id, "context");
+    val k:   *Ctx  = ui.get[Ctx](u, cid);
+    val po:  *Open = ui.get[Open](u, cid);
     if (rs.secondary) {
         k.open   = true;
         k.at     = u.mouse;
@@ -189,9 +189,9 @@ pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
 
 # an item in an open menu with an optional shortcut shown on the right, closing the chain when clicked
 pub fun item(u: *ui.Ui, label: str, shortcut: str) ui.Response {
-    val lv: *Level      = top(u);
-    val m:  f32         = paint.margin(u);
-    var sw: f32         = 0.0;
+    val lv: *Level = top(u);
+    val m:  f32    = paint.margin(u);
+    var sw: f32    = 0.0;
     if (shortcut != nil && str_len(shortcut) > 0) { sw = geom.ceil(ui.text_width(u, shortcut)); }
     var need: f32 = m * 2.0 + geom.ceil(ui.text_width(u, label));
     if (sw > 0.0) { need = need + u.theme.unit + sw; }
@@ -240,15 +240,15 @@ test menu__item_click_closes_the_chain {
     if (!probe.open(?u, ?a)) { ret 1; }
     var at:      geom.Rect;
     var clicked: bool = false;
-    if (step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked)) { ret 2; }
-    if (!step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked)) { ret 3; }
+    if (step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked))                      { ret 2; }
+    if (!step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked))                  { ret 3; }
     if (!step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked) || at.h <= 0.0) { ret 4; }
     val x: f32 = at.x + 4.0;
     val y: f32 = at.y + at.h * 0.5;
-    if (!step(?u, 0.3, probe.at(x, y), ?at, ?clicked)) { ret 5; }
+    if (!step(?u, 0.3, probe.at(x, y), ?at, ?clicked))    { ret 5; }
     if (!step(?u, 0.4, probe.press(x, y), ?at, ?clicked)) { ret 6; }
     val o5: bool = step(?u, 0.5, probe.release(x, y), ?at, ?clicked);
-    if (!clicked) { ret 7; }
+    if (!clicked)                                     { ret 7; }
     if (step(?u, 0.6, probe.at(x, y), ?at, ?clicked)) { ret 8; }
 }
 
@@ -258,10 +258,10 @@ test menu__press_outside_closes {
     if (!probe.open(?u, ?a)) { ret 1; }
     var at:      geom.Rect;
     var clicked: bool = false;
-    val o0: bool = step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked);
-    val o1: bool = step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked);
-    val o2: bool = step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked);
-    val o3: bool = step(?u, 0.3, probe.at(300.0, 250.0), ?at, ?clicked);
-    if (step(?u, 0.4, probe.press(300.0, 250.0), ?at, ?clicked)) { ret 2; }
+    val o0:      bool = step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked);
+    val o1:      bool = step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked);
+    val o2:      bool = step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked);
+    val o3:      bool = step(?u, 0.3, probe.at(300.0, 250.0), ?at, ?clicked);
+    if (step(?u, 0.4, probe.press(300.0, 250.0), ?at, ?clicked))   { ret 2; }
     if (step(?u, 0.5, probe.release(300.0, 250.0), ?at, ?clicked)) { ret 3; }
 }

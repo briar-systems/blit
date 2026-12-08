@@ -18,7 +18,7 @@ use std.types.size.usize;
 use blit.core.geom;
 use blit.core.ui;
 use allo: std.allocator;
-use vec: std.collections.vector;
+use vec:  std.collections.vector;
 
 fwd blit.core.ui.Size;
 fwd blit.core.ui.Axis;
@@ -105,10 +105,10 @@ pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
         f.pen.x = f.pen.x + r.w + f.gap;
         ret r;
     }
-    r.x = f.area.x;
-    r.y = f.area.y + f.pen.y;
-    r.w = across(ww, f.area.w);
-    r.h = along(hh, f.area.h - f.pen.y);
+    r.x     = f.area.x;
+    r.y     = f.area.y + f.pen.y;
+    r.w     = across(ww, f.area.w);
+    r.h     = along(hh, f.area.h - f.pen.y);
     f.used  = geom.Vec2{x: geom.max(f.used.x, r.w), y: f.pen.y + r.h};
     f.fit   = geom.Vec2{x: geom.max(f.fit.x, need(ww, r.w)), y: f.pen.y + r.h};
     f.pen.y = f.pen.y + r.h + f.gap;
@@ -141,7 +141,7 @@ pub fun avail(u: *ui.Ui) geom.Rect {
 pub fun space(u: *ui.Ui, d: f32) {
     val f: *ui.Frame = top(u);
     if (f.cols == 0 && sel f.axis.row) { f.pen.x = f.pen.x + d; }
-    or { f.pen.y = f.pen.y + d; }
+    or                                 { f.pen.y = f.pen.y + d; }
 }
 
 # open a frame over r, as a container does over its content box
@@ -159,7 +159,7 @@ pub fun pop(u: *ui.Ui) ui.Extent {
 }
 
 fun open(u: *ui.Ui, axis: ui.Axis, cols: u32) {
-    val r: geom.Rect = avail(u);
+    val r: geom.Rect              = avail(u);
     val e: res[usize, allo.Error] = vec.push[ui.Frame](?u.frames, ui.frame_of(r, axis, u.theme.gap, cols));
     if (sel e.err) { u.store.oom = true; }
 }

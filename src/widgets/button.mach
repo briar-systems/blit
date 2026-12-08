@@ -27,8 +27,8 @@ fun row(u: *ui.Ui) ui.Response {
 }
 
 test button__clicks_on_release_over_it {
-    var a:  allo.Allocator;
-    var u:  ui.Ui;
+    var a: allo.Allocator;
+    var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
     probe.begin(?u, 0.0, probe.at(10.0, 10.0));
     val r0: ui.Response = row(?u);

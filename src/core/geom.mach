@@ -154,8 +154,8 @@ pub fun keep_inside(r: Rect, bounds: Rect) Rect {
     var o: Rect = r;
     if (o.x + o.w > bounds.x + bounds.w) { o.x = bounds.x + bounds.w - o.w; }
     if (o.y + o.h > bounds.y + bounds.h) { o.y = bounds.y + bounds.h - o.h; }
-    if (o.x < bounds.x) { o.x = bounds.x; }
-    if (o.y < bounds.y) { o.y = bounds.y; }
+    if (o.x < bounds.x)                  { o.x = bounds.x; }
+    if (o.y < bounds.y)                  { o.y = bounds.y; }
     ret o;
 }
 
@@ -215,5 +215,5 @@ test cut__strips_shrink_the_source {
     val b: Rect = cut_right(?r, 200.0);
     if (l.w != 30.0 || r.x != 30.0) { ret 1; }
     if (t.h != 10.0 || r.y != 10.0) { ret 2; }
-    if (b.w != 70.0 || r.w != 0.0) { ret 3; }
+    if (b.w != 70.0 || r.w != 0.0)  { ret 3; }
 }

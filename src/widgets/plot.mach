@@ -114,7 +114,7 @@ fun nice(span: f32, count: f32) f32 {
     var m:   f32 = 1.0;
     for (m * 10.0 <= raw) { m = m * 10.0; }
     for (m > raw) { m = m / 10.0; }
-    if (raw <= m) { ret m; }
+    if (raw <= m)       { ret m; }
     if (raw <= m * 2.0) { ret m * 2.0; }
     if (raw <= m * 5.0) { ret m * 5.0; }
     ret m * 10.0;
@@ -172,18 +172,18 @@ pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
         p.y1 = geom.ceil(p.y1 / p.ys) * p.ys;
         if (p.y1 <= p.y0) { p.y1 = p.y0 + p.ys; }
     }
-    val yp: u8 = places(p.ys);
-    var b0: [32]u8;
-    var b1: [32]u8;
-    val lw: f32 = geom.max(ui.text_width(u, text.number(?b0, p.y0::f64, yp)), ui.text_width(u, text.number(?b1, p.y1::f64, yp))) + u.theme.gap;
+    val yp:  u8  = places(p.ys);
+    var b0:  [32]u8;
+    var b1:  [32]u8;
+    val lw:  f32 = geom.max(ui.text_width(u, text.number(?b0, p.y0::f64, yp)), ui.text_width(u, text.number(?b1, p.y1::f64, yp))) + u.theme.gap;
     val gap: f32 = u.theme.gap;
     p.area = geom.Rect{x: r.x + lw, y: r.y + lh * 0.5, w: geom.max(r.w - lw - gap, 1.0), h: geom.max(r.h - lh * 1.5 - gap * 0.5, 1.0)};
     p.xs   = nice(p.x1 - p.x0, geom.max(p.area.w / (lw + gap * 4.0), 1.0));
-    val xp: u8 = places(p.xs);
-    val a:  geom.Rect = p.area;
+    val xp:    u8          = places(p.xs);
+    val a:     geom.Rect   = p.area;
     val faint: color.Color = color.fade(u.theme.border, 0.6);
-    var v: f32   = geom.ceil(p.y0 / p.ys - 0.001) * p.ys;
-    var i: usize = 0;
+    var v:     f32         = geom.ceil(p.y0 / p.ys - 0.001) * p.ys;
+    var i:     usize       = 0;
     for (v <= p.y1 + p.ys * 0.001 && i < 64) {
         val y: f32 = to_screen(?p, geom.Vec2{x: p.x0, y: v}).y;
         if (axes.grid) { draw.rect(?u.dl, geom.Rect{x: a.x, y: y, w: a.w, h: 1.0}, faint); }
@@ -264,7 +264,7 @@ fun stroke(u: *ui.Ui, p: *Plot, s: Series, c: color.Color) {
         i = i + 1;
     }
     if (s.n == 1) { draw.circle(?u.dl, pts[0], 2.0, c); }
-    or { draw.polyline(?u.dl, pts, s.n, false, 2.0, c); }
+    or            { draw.polyline(?u.dl, pts, s.n, false, 2.0, c); }
     val f: err[allo.Error] = allo.deallocate[geom.Vec2](u.a, pts, s.n);
 }
 
@@ -306,7 +306,7 @@ pub fun bars(u: *ui.Ui, p: *Plot, s: Series) {
     val c: color.Color = mark(u, p, s);
     if (s.n == 0) { ret; }
     var gap: f32 = 1.0;
-    if (s.n > 1) { gap = geom.abs(s.at(s.self, s.n - 1).x - s.at(s.self, 0).x) / (s.n - 1)::f32; }
+    if (s.n > 1)    { gap = geom.abs(s.at(s.self, s.n - 1).x - s.at(s.self, 0).x) / (s.n - 1)::f32; }
     if (gap <= 0.0) { gap = 1.0; }
     val base: f32   = baseline(p);
     var i:    usize = 0;
@@ -314,10 +314,10 @@ pub fun bars(u: *ui.Ui, p: *Plot, s: Series) {
         val v: geom.Vec2 = s.at(s.self, i);
         note(p, geom.Vec2{x: v.x - gap * 0.5, y: 0.0});
         note(p, geom.Vec2{x: v.x + gap * 0.5, y: v.y});
-        val a:   geom.Vec2 = to_screen(p, geom.Vec2{x: v.x - gap * 0.4, y: v.y});
-        val z:   geom.Vec2 = to_screen(p, geom.Vec2{x: v.x + gap * 0.4, y: v.y});
-        val top: f32       = geom.min(a.y, base);
-        val bar: geom.Rect = geom.Rect{x: a.x, y: top, w: geom.max(z.x - a.x, 1.0), h: geom.abs(base - a.y)};
+        val a:    geom.Vec2   = to_screen(p, geom.Vec2{x: v.x - gap * 0.4, y: v.y});
+        val z:    geom.Vec2   = to_screen(p, geom.Vec2{x: v.x + gap * 0.4, y: v.y});
+        val top:  f32         = geom.min(a.y, base);
+        val bar:  geom.Rect   = geom.Rect{x: a.x, y: top, w: geom.max(z.x - a.x, 1.0), h: geom.abs(base - a.y)};
         var face: color.Color = c;
         if (p.hovered && geom.contains(bar, u.mouse)) { face = th.hover(?u.theme, c); }
         draw.rect(?u.dl, bar, face);
@@ -446,7 +446,7 @@ test plot__fits_its_range_to_the_data {
     val p0: Plot = frame(?u, 0.0, ?xs[0]);
     if (p0.x0 != 0.0 || p0.x1 != 1.0) { ret 2; }
     val p1: Plot = frame(?u, 0.1, ?xs[0]);
-    if (p1.x0 != 0.0 || p1.x1 != 2.0) { ret 3; }
+    if (p1.x0 != 0.0 || p1.x1 != 2.0)                      { ret 3; }
     if (p1.y0 > 1.0 || p1.y1 < 5.0 || p1.y1 - p1.y0 > 8.0) { ret 4; }
     val s: geom.Vec2 = to_screen(?p1, geom.Vec2{x: 2.0, y: p1.y1});
     if (s.x != p1.area.x + p1.area.w || s.y != p1.area.y) { ret 5; }
@@ -476,8 +476,8 @@ test plot__every_mark_draws_with_legend_and_hover {
         val o:  io.Output   = ui.end(?u);
         k = k + 1;
     }
-    if (p.nlegend != 2 || p.count != 3) { ret 2; }
-    if (!p.has) { ret 3; }
+    if (p.nlegend != 2 || p.count != 3)           { ret 2; }
+    if (!p.has)                                   { ret 3; }
     if (p.x0 > -0.5 || p.y0 > -1.0 || p.y1 < 4.0) { ret 4; }
-    if (u.dl.oom) { ret 5; }
+    if (u.dl.oom)                                 { ret 5; }
 }

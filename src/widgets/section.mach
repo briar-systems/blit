@@ -22,13 +22,13 @@ rec Kept {
 
 # a header that toggles open. draw the content only when the result is open, then end_section either way
 pub fun begin_section(u: *ui.Ui, title: str) Section {
-    val id: u64       = ui.id(u, title);
-    val k:  *Kept     = ui.get[Kept](u, id);
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val id: u64         = ui.id(u, title);
+    val k:  *Kept       = ui.get[Kept](u, id);
+    val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true, key: true});
     if (rs.clicked) { k.open = !k.open; }
     paint.control(u, r, rs);
-    val s: f32 = u.theme.unit;
+    val s: f32       = u.theme.unit;
     var d: paint.Dir = paint.Dir.right{};
     if (k.open) { d = paint.Dir.down{}; }
     paint.chevron(u, geom.center(paint.cell(u, r)), paint.margin(u) * 2.0, d, u.theme.text);

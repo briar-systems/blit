@@ -8,16 +8,15 @@ use std.types.string.str;
 
 use blit.core;
 use w: blit.widgets;
-use blit.widgets.tabs;
-use blit.widgets.table;
-use blit.widgets.plot;
+use blit.widgets.dock;
 use blit.widgets.menu;
 use blit.widgets.modal;
+use blit.widgets.plot;
+use blit.widgets.table;
+use blit.widgets.tabs;
 use blit.widgets.toast;
 use blit.widgets.tooltip;
 use blit.widgets.window;
-use blit.widgets.dock;
-
 
 pub rec App {
     running: bool;
@@ -55,10 +54,10 @@ pub fun init(s: *App) {
     s.tint    = core.rgba(1.0, 0.0, 1.0, 1.0);
 }
 
-val MODES: [3]str = [3]str{"cells", "heat", "age"};
-val RULES: [4]str = [4]str{"conway", "highlife", "seeds", "day and night"};
-val ITEMS: [6]str = [6]str{"glider", "blinker", "pulsar", "toad", "beacon", "spaceship"};
-val WAVE:  [16]f32 = [16]f32{0.2, 0.5, 0.4, 0.8, 0.6, 0.9, 0.3, 0.5, 0.7, 0.4, 0.6, 1.0, 0.8, 0.5, 0.6, 0.3};
+val MODES: [3]str          = [3]str{"cells", "heat", "age"};
+val RULES: [4]str          = [4]str{"conway", "highlife", "seeds", "day and night"};
+val ITEMS: [6]str          = [6]str{"glider", "blinker", "pulsar", "toad", "beacon", "spaceship"};
+val WAVE:  [16]f32         = [16]f32{0.2, 0.5, 0.4, 0.8, 0.6, 0.9, 0.3, 0.5, 0.7, 0.4, 0.6, 1.0, 0.8, 0.5, 0.6, 0.3};
 val COLS:  [3]table.Column = [3]table.Column{
     table.Column{title: "pattern", width: 120.0, min: 40.0},
     table.Column{title: "period", width: 70.0, min: 40.0},
@@ -67,8 +66,8 @@ val COLS:  [3]table.Column = [3]table.Column{
 
 pub fun frame(u: *core.Ui, s: *App) {
     val full: core.Rect = u.screen;
-    val bar: menu.Bar = menu.begin_bar(u);
-    val fm: menu.Menu = menu.begin(u, "File");
+    val bar:  menu.Bar  = menu.begin_bar(u);
+    val fm:   menu.Menu = menu.begin(u, "File");
     if (fm.open) {
         val i0: core.Response = menu.item(u, "New", "Ctrl+N");
         val i1: core.Response = menu.item(u, "Open", "Ctrl+O");
@@ -100,24 +99,24 @@ pub fun frame(u: *core.Ui, s: *App) {
     menu.end_bar(u, bar);
 
     core.layout.put(u, core.Rect{x: 16.0, y: 36.0, w: 360.0, h: 0.0});
-    val p: w.Panel = w.begin_panel(u, "controls");
+    val p: w.Panel       = w.begin_panel(u, "controls");
     val l: core.Response = w.label(u, "Simulation");
     val b: core.Response = w.button(u, "step");
     if (b.clicked) { s.clicks = s.clicks + 1; }
-    val tip: bool = tooltip.show(u, b, "advance the simulation by one generation");
-    val c: core.Response = w.check(u, "running", ?s.running);
-    val g: core.Response = w.toggle(u, "grid lines", ?s.grid);
-    val r: core.Response = w.slider(u, "rate", ?s.rate, w.Range{lo: 0.0, hi: 1.0, places: 2});
-    val z: core.Response = w.slider(u, "zoom", ?s.zoom, w.Range{lo: 1.0, hi: 8.0, step: 1.0});
+    val tip: bool          = tooltip.show(u, b, "advance the simulation by one generation");
+    val c:   core.Response = w.check(u, "running", ?s.running);
+    val g:   core.Response = w.toggle(u, "grid lines", ?s.grid);
+    val r:   core.Response = w.slider(u, "rate", ?s.rate, w.Range{lo: 0.0, hi: 1.0, places: 2});
+    val z:   core.Response = w.slider(u, "zoom", ?s.zoom, w.Range{lo: 1.0, hi: 8.0, step: 1.0});
     w.separator(u);
     val m: core.Response = w.segmented(u, ?MODES[0], 3, ?s.mode);
     core.layout.row(u);
     val r0: core.Response = w.radio(u, "square", ?s.shape, 0);
     val r1: core.Response = w.radio(u, "hex", ?s.shape, 1);
     core.layout.end(u);
-    val f: core.Response = w.field(u, "name", ?s.buf, "this run");
-    val pr: core.Response = w.progress(u, s.rate, "loading");
-    val sec: w.Section = w.begin_section(u, "about");
+    val f:   core.Response = w.field(u, "name", ?s.buf, "this run");
+    val pr:  core.Response = w.progress(u, s.rate, "loading");
+    val sec: w.Section     = w.begin_section(u, "about");
     if (sec.open) {
         val t: core.Response = w.paragraph(u, "blit is a minimal, composable immediate-mode ui toolkit in mach. every widget is built from blit.core alone.");
     }
@@ -125,8 +124,8 @@ pub fun frame(u: *core.Ui, s: *App) {
     w.end_panel(u, p);
 
     core.layout.put(u, core.Rect{x: 392.0, y: 36.0, w: 360.0, h: 0.0});
-    val q: w.Panel = w.begin_panel(u, "more");
-    val tb: tabs.Tabs = tabs.begin(u, "tabs", ?s.tab);
+    val q:  w.Panel       = w.begin_panel(u, "more");
+    val tb: tabs.Tabs     = tabs.begin(u, "tabs", ?s.tab);
     val t0: core.Response = tabs.tab(u, ?tb, "inputs", false);
     val t1: core.Response = tabs.tab(u, ?tb, "data", false);
     tabs.end(u, ?tb);
@@ -150,7 +149,7 @@ pub fun frame(u: *core.Ui, s: *App) {
     val d: w.Panel = w.begin_panel(u, "data");
     {
         val li: core.Response = w.list(u, "patterns", ?ITEMS[0], 6, ?s.item, core.layout.px(u.theme.unit * 4.0));
-        val cm: menu.Menu = menu.begin_context(u, li);
+        val cm: menu.Menu     = menu.begin_context(u, li);
         if (cm.open) {
             val c0: core.Response = menu.item(u, "Place", "Enter");
             val c1: core.Response = menu.item(u, "Rotate", "R");
@@ -158,10 +157,10 @@ pub fun frame(u: *core.Ui, s: *App) {
             val c2: core.Response = menu.item(u, "Delete", "Del");
         }
         menu.end(u, cm);
-        var t: table.Table = table.begin(u, "table", ?COLS[0], 3, 6, core.layout.px(u.theme.unit * 5.0));
-        var rsel: usize = s.row;
+        var t:    table.Table = table.begin(u, "table", ?COLS[0], 3, 6, core.layout.px(u.theme.unit * 5.0));
+        var rsel: usize       = s.row;
         for (table.next(u, ?t)) {
-            val i: usize = t.rows.index;
+            val i:  usize     = t.rows.index;
             val c0: core.Rect = table.cell(u, ?t, 0);
             core.ui.label_in(u, ITEMS[i], c0, u.theme.text);
             val c1: core.Rect = table.cell(u, ?t, 1);
@@ -174,30 +173,37 @@ pub fun frame(u: *core.Ui, s: *App) {
     }
     w.end_panel(u, d);
 
-    core.layout.put(u, core.Rect{x: 16.0, y: 400.0, w: 736.0, h: 380.0});
-    var dk: dock.Dock = dock.begin(u, "dock");
-    val pa: dock.Pane = dock.begin_pane(u, ?dk, "color");
-    if (pa.open) {
+    val sid: u64 = dock.space(u, "dock", core.Rect{x: 16.0, y: 400.0, w: 736.0, h: 380.0});
+    if (dock.empty(u, sid)) {
+        val r:  u64 = dock.root(u, sid);
+        val rl: u64 = dock.split(u, r, dock.Side.right{}, 0.4);
+        dock.add(u, r, core.ui.id(u, "Color"));
+        dock.add(u, r, core.ui.id(u, "Notes"));
+        dock.add(u, rl, core.ui.id(u, "Log"));
+        dock.select(u, core.ui.id(u, "Color"));
+    }
+    val floating: window.Window = window.Window{rect: core.Rect{x: 784.0, y: 600.0, w: 280.0, h: 180.0}};
+    val wc:       window.Win    = window.begin(u, "Color", floating);
+    if (wc.open) {
         val pk: core.Response = w.color.picker(u, "tint", ?s.tint, true);
         core.layout.row(u);
         val k0: core.Response = w.color.swatch(u, "k0", s.tint);
         val k1: core.Response = w.label(u, "picked tint");
         core.layout.end(u);
     }
-    dock.end_pane(u, ?dk, pa);
-    val pb: dock.Pane = dock.begin_pane(u, ?dk, "log");
-    if (pb.open) {
+    window.end(u, wc);
+    val wl: window.Win = window.begin(u, "Log", floating);
+    if (wl.open) {
         val l0: core.Response = w.label(u, "[0.00] world created, 64 x 64");
         val l1: core.Response = w.label(u, "[0.42] rule set to conway");
         val l2: core.Response = w.label(u, "[1.10] 318 live cells");
     }
-    dock.end_pane(u, ?dk, pb);
-    val pc: dock.Pane = dock.begin_pane(u, ?dk, "notes");
-    if (pc.open) {
-        val n0: core.Response = w.paragraph(u, "drag a tab onto the edge of a pane to split the dock, or onto another tab bar to move it.");
+    window.end(u, wl);
+    val wn: window.Win = window.begin(u, "Notes", floating);
+    if (wn.open) {
+        val n0: core.Response = w.paragraph(u, "drag a tab or a window's title bar over the dock to see its drop zones. release over a zone to dock, or a tab away from them to float it. hold shift to move a window without docking.");
     }
-    dock.end_pane(u, ?dk, pc);
-    dock.end(u, ?dk);
+    window.end(u, wn);
 
     val win: window.Win = window.begin(u, "Inspector", window.Window{rect: core.Rect{x: 784.0, y: 400.0, w: 280.0, h: 180.0}, open: ?s.inspect});
     if (win.open) {
@@ -210,7 +216,7 @@ pub fun frame(u: *core.Ui, s: *App) {
 
     val md: modal.Modal = modal.begin(u, "About blit", ?s.about);
     if (md.open) {
-        val p0: core.Response = w.paragraph(u, "blit is a minimal immediate-mode ui toolkit in mach.");
+        val p0: core.Response = w.paragraph(u, "blit is a minimal immediate-mode ui toolkit written in mach.");
         val ok: core.Response = w.button(u, "close");
         if (ok.clicked) { s.about = false; }
     }

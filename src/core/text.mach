@@ -14,14 +14,14 @@ use std.types.option.opt;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
-use std.types.string.str_len;
 use std.types.string.str_equals;
+use std.types.string.str_len;
 
 use blit.core.atlas;
+use blit.core.bitmap;
 use blit.core.color;
 use blit.core.draw;
 use blit.core.geom;
-use blit.core.bitmap;
 use blit.core.glyph;
 use allo: std.allocator;
 use std.allocator.page;
@@ -92,18 +92,18 @@ pub rec Text {
 
 # open over the built-in bitmap face
 pub fun init(f: *Text, a: *allo.Allocator) err[allo.Error] {
-    f.a         = a;
-    f.srcs[0]   = bitmap.source();
-    f.nsrc      = 1;
-    f.cache     = gmap.init[Key, Entry](a);
-    f.scratch   = nil;
-    f.cap       = 0;
-    f.cps       = nil;
-    f.cps_cap   = 0;
-    f.run       = nil;
-    f.run_cap   = 0;
-    f.missing   = 0;
-    f.oom       = 0;
+    f.a       = a;
+    f.srcs[0] = bitmap.source();
+    f.nsrc    = 1;
+    f.cache   = gmap.init[Key, Entry](a);
+    f.scratch = nil;
+    f.cap     = 0;
+    f.cps     = nil;
+    f.cps_cap = 0;
+    f.run     = nil;
+    f.run_cap = 0;
+    f.missing = 0;
+    f.oom     = 0;
     val h: res[*Hot, allo.Error] = allo.allocate[Hot](a, HOT_SLOTS::usize);
     if (sel h.err) { ret err[allo.Error].err{h.err}; }
     f.hot = h.ok;
@@ -183,7 +183,7 @@ fun face(f: *Text, id: Font, scale: f32, sc: *f32) u32 {
 }
 
 fun line(f: *Text, id: Font, scale: f32) glyph.LineMetrics {
-    var sc:  f32                = 0.0::f32;
+    var sc:  f32           = 0.0::f32;
     val src: *glyph.Source = ?f.srcs[face(f, id, scale, ?sc)];
     ret src.line(src.self, sc);
 }
@@ -346,8 +346,8 @@ pub fun shaped(f: *Text) *glyph.Shaped {
 
 fun advance(f: *Text, id: Font, scale: f32, left: u32, cp: u32) f32 {
     if (is_control(cp) || cp == NEWLINE) { ret 0.0::f32; }
-    var sc:  f32                = 0.0::f32;
-    val si:  u32                = face(f, id, scale, ?sc);
+    var sc:  f32           = 0.0::f32;
+    val si:  u32           = face(f, id, scale, ?sc);
     val src: *glyph.Source = ?f.srcs[si];
     if (src.shape == nil) {
         var w: f32 = hot(f, si, cp, sc).placed.g.advance;
@@ -370,8 +370,8 @@ fun glyph_id(f: *Text, si: u32, cp: u32, sc: f32) u32 {
 
 # whether a font's face has its own glyph for a codepoint
 pub fun covers(f: *Text, id: Font, scale: f32, cp: u32) bool {
-    var sc:  f32                = 0.0::f32;
-    val si:  u32                = face(f, id, scale, ?sc);
+    var sc:  f32           = 0.0::f32;
+    val si:  u32           = face(f, id, scale, ?sc);
     val src: *glyph.Source = ?f.srcs[si];
     if (src.shape == nil) { ret entry(f, si, cp, sc).drawn == cp; }
     if (reserve_run(f, 1) == 0) {
@@ -490,7 +490,6 @@ pub fun place(f: *Text, id: Font, scale: f32, g: u32) Placed {
 pub fun missing(f: *Text) usize {
     ret f.missing;
 }
-
 
 # the height of one line box in logical pixels
 pub fun height(t: *Text, f: Font, k: f32) f32 {
@@ -732,12 +731,12 @@ test text__fractional_kerned_with_fallback {
     });
     if (sel id.none) { ret 4; }
     val f: Font = Font{face: id.some, size: 1.0};
-    if (height(?t, f, 1.0) != 10.75) { ret 5; }
-    if (width(?t, f, 1.0, "AV") != 9.75) { ret 6; }
-    if (width(?t, f, 1.0, "VA") != 11.0) { ret 7; }
+    if (height(?t, f, 1.0) != 10.75)            { ret 5; }
+    if (width(?t, f, 1.0, "AV") != 9.75)        { ret 6; }
+    if (width(?t, f, 1.0, "VA") != 11.0)        { ret 7; }
     if (width(?t, f, 1.0, "A\nAVA\t") != 15.25) { ret 8; }
-    if (width(?t, f, 1.0, "A\xC3\xA9") != 5.5) { ret 9; }
-    if (rasters != 0) { ret 10; }
+    if (width(?t, f, 1.0, "A\xC3\xA9") != 5.5)  { ret 9; }
+    if (rasters != 0)                           { ret 10; }
     val fe: err[allo.Error] = free(?t);
     if (sel fe.err) { ret 1; }
 }
@@ -755,8 +754,8 @@ test wrap__breaks_after_spaces {
     val e1:    usize = wrap(?t, f, 1.0, s, 10, 0, 44.0, ?after);
     if (e1 != 5 || after != 6) { ret 2; }
     val e2: usize = wrap(?t, f, 1.0, s, 10, after, 44.0, ?after);
-    if (e2 != 10 || after != 10) { ret 3; }
-    if (lines(?t, f, 1.0, s, 10, 44.0) != 2) { ret 4; }
+    if (e2 != 10 || after != 10)                { ret 3; }
+    if (lines(?t, f, 1.0, s, 10, 44.0) != 2)    { ret 4; }
     if (index_at(?t, f, 1.0, s, 10, 13.0) != 2) { ret 5; }
     val fe: err[allo.Error] = free(?t);
     if (sel fe.err) { ret 1; }
@@ -766,7 +765,7 @@ test wrap__breaks_after_spaces {
 pub fun number(out: *[32]u8, v: f64, places: u8) str {
     var p: u8 = places;
     if (p > 9) { p = 9; }
-    var x: f64 = v;
+    var x: f64   = v;
     var i: usize = 0;
     if (x < 0.0) {
         x = 0.0 - x;
@@ -783,9 +782,9 @@ pub fun number(out: *[32]u8, v: f64, places: u8) str {
         out[0][i] = '-';
         i         = i + 1;
     }
-    val sc:   u64 = scale::u64;
-    var ip:   u64 = whole / sc;
-    val frac: u64 = whole % sc;
+    val sc:     u64   = scale::u64;
+    var ip:     u64   = whole / sc;
+    val frac:   u64   = whole % sc;
     var digits: [20]u8;
     var nd:     usize = 0;
     if (ip == 0) {
@@ -805,8 +804,8 @@ pub fun number(out: *[32]u8, v: f64, places: u8) str {
     if (p > 0) {
         out[0][i] = '.';
         i         = i + 1;
-        var d:   u64 = sc / 10;
-        var f:   u64 = frac;
+        var d: u64 = sc / 10;
+        var f: u64 = frac;
         for (d > 0) {
             out[0][i] = ('0' + (f / d)::u8);
             f         = f % d;
@@ -821,8 +820,8 @@ pub fun number(out: *[32]u8, v: f64, places: u8) str {
 test number__fixed_places_and_sign {
     var b: [32]u8;
     if (!str_equals(number(?b, 3.14159, 2), "3.14")) { ret 1; }
-    if (!str_equals(number(?b, -0.5, 1), "-0.5")) { ret 2; }
-    if (!str_equals(number(?b, 42.0, 0), "42")) { ret 3; }
-    if (!str_equals(number(?b, -0.001, 2), "0.00")) { ret 4; }
-    if (!str_equals(number(?b, 0.996, 2), "1.00")) { ret 5; }
+    if (!str_equals(number(?b, -0.5, 1), "-0.5"))    { ret 2; }
+    if (!str_equals(number(?b, 42.0, 0), "42"))      { ret 3; }
+    if (!str_equals(number(?b, -0.001, 2), "0.00"))  { ret 4; }
+    if (!str_equals(number(?b, 0.996, 2), "1.00"))   { ret 5; }
 }

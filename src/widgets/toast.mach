@@ -25,7 +25,7 @@ use std.memory;
 
 # most toasts shown at once, and the longest text one holds in bytes
 pub val COUNT: usize = 8;
-pub val TEXT: usize = 128;
+pub val TEXT:  usize = 128;
 
 # seconds a toast takes to fade in and out
 pub val FADE: f64 = 0.25;
@@ -109,25 +109,25 @@ pub fun show(u: *ui.Ui, t: *Toasts) {
     for {
         val at: usize = newest(t, done);
         if (at == COUNT) { brk; }
-        val e:  *Toast = ?t.items[at];
-        val w:  f32    = geom.min(text.width_n(?u.text, u.theme.font, k, ?e.text[0], e.len), WIDTH);
-        val h:  f32    = text.lines(?u.text, u.theme.font, k, ?e.text[0], e.len, w + 1.0)::f32 * ui.line_height(u);
+        val e:  *Toast    = ?t.items[at];
+        val w:  f32       = geom.min(text.width_n(?u.text, u.theme.font, k, ?e.text[0], e.len), WIDTH);
+        val h:  f32       = text.lines(?u.text, u.theme.font, k, ?e.text[0], e.len, w + 1.0)::f32 * ui.line_height(u);
         val r:  geom.Rect = geom.Rect{x: u.screen.x + u.screen.w - pad - w - pad * 2.0, y: y - h - pad * 2.0, w: w + pad * 2.0, h: h + pad * 2.0};
-        val fi: f64    = (u.time - e.start) / FADE;
-        val fo: f64    = (e.until - u.time) / FADE;
-        var a:  f64    = 1.0;
-        if (fi < a) { a = fi; }
-        if (fo < a) { a = fo; }
+        val fi: f64       = (u.time - e.start) / FADE;
+        val fo: f64       = (e.until - u.time) / FADE;
+        var a:  f64       = 1.0;
+        if (fi < a)  { a = fi; }
+        if (fo < a)  { a = fo; }
         if (a < 0.0) { a = 0.0; }
         if (a < 1.0) { ui.redraw(u); }
         or {
             val next: f64 = e.until - FADE;
             if (wake == 0.0 || next < wake) { wake = next; }
         }
-        val id: u64         = bid.of_int(base, at::u64);
-        val l:  layer.Layer = layer.begin(u, id, layer.Order.tooltip{}, r);
-        val rs: ui.Response = ui.interact(u, bid.of(id, "body"), r, ui.Sense{click: true});
-        val was: f32 = draw.set_alpha(?u.dl, u.dl.alpha * a::f32);
+        val id:  u64         = bid.of_int(base, at::u64);
+        val l:   layer.Layer = layer.begin(u, id, layer.Order.tooltip{}, r);
+        val rs:  ui.Response = ui.interact(u, bid.of(id, "body"), r, ui.Sense{click: true});
+        val was: f32         = draw.set_alpha(?u.dl, u.dl.alpha * a::f32);
         paint.overlay(u, r);
         val used: f32 = text.draw_wrapped(?u.text, ?u.dl, u.theme.font, ?e.text[0], e.len, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
         val back: f32 = draw.set_alpha(?u.dl, was);

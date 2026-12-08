@@ -143,7 +143,7 @@ pub fun cut_selection(b: *Buffer, e: *Edit) bool {
 
 # replace the selection with the first n bytes of s
 pub fun type_in(b: *Buffer, e: *Edit, s: str, n: usize) bool {
-    var changed: bool = cut_selection(b, e);
+    var changed: bool  = cut_selection(b, e);
     val took:    usize = insert(b, e.caret, s, n);
     e.caret  = e.caret + took;
     e.anchor = e.caret;
@@ -156,7 +156,7 @@ fun move_to(u: *ui.Ui, e: *Edit, at: usize) {
 }
 
 fun clip(e: *Edit, b: *Buffer) {
-    if (e.caret > b.len) { e.caret = b.len; }
+    if (e.caret > b.len)  { e.caret = b.len; }
     if (e.anchor > b.len) { e.anchor = b.len; }
 }
 
@@ -199,18 +199,18 @@ pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, multiline: bool) bool {
         changed = true;
     }
     if (ui.key(u, io.KEY_LEFT)) {
-        if (ctrl) { move_to(u, e, word_left(b, e.caret)); }
+        if (ctrl)                                                   { move_to(u, e, word_left(b, e.caret)); }
         or ((u.in.mods & io.MOD_SHIFT) == 0 && e.caret != e.anchor) { move_to(u, e, sel_lo(e)); }
-        or { move_to(u, e, prev_cp(b, e.caret)); }
+        or                                                          { move_to(u, e, prev_cp(b, e.caret)); }
     }
     if (ui.key(u, io.KEY_RIGHT)) {
-        if (ctrl) { move_to(u, e, word_right(b, e.caret)); }
+        if (ctrl)                                                   { move_to(u, e, word_right(b, e.caret)); }
         or ((u.in.mods & io.MOD_SHIFT) == 0 && e.caret != e.anchor) { move_to(u, e, sel_hi(e)); }
-        or { move_to(u, e, next_cp(b, e.caret)); }
+        or                                                          { move_to(u, e, next_cp(b, e.caret)); }
     }
     if (!multiline) {
         if (ui.key(u, io.KEY_HOME)) { move_to(u, e, 0); }
-        if (ui.key(u, io.KEY_END)) { move_to(u, e, b.len); }
+        if (ui.key(u, io.KEY_END))  { move_to(u, e, b.len); }
     }
     if (ctrl && ui.key(u, 'A')) {
         e.anchor = 0;
@@ -241,11 +241,11 @@ pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val r:   geom.Rect   = paint.labelled(u, row, key);
     var rs:  ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});
-    val e:  *Edit       = ui.get[Edit](u, rs.id);
-    val f:  text.Font   = u.theme.font;
-    val k:  f32         = u.scale;
-    val pad: f32        = paint.margin(u);
-    val box: geom.Rect  = geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad * 2.0, 1.0), h: r.h};
+    val e:   *Edit       = ui.get[Edit](u, rs.id);
+    val f:   text.Font   = u.theme.font;
+    val k:   f32         = u.scale;
+    val pad: f32         = paint.margin(u);
+    val box: geom.Rect   = geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad * 2.0, 1.0), h: r.h};
     clip(e, b);
     rs.clicked = false;
     if (rs.hovered) { ui.set_cursor(u, io.Cursor.text{}); }
@@ -266,7 +266,7 @@ pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     }
     val cx: f32 = text.width_n(?u.text, f, k, b.data, e.caret);
     if (cx - e.scroll.x > box.w) { e.scroll.x = cx - box.w; }
-    if (cx < e.scroll.x) { e.scroll.x = cx; }
+    if (cx < e.scroll.x)         { e.scroll.x = cx; }
     val full: f32 = text.width_n(?u.text, f, k, b.data, b.len);
     e.scroll.x = geom.clamp(e.scroll.x, 0.0, geom.max(full - box.w + 2.0, 0.0));
     paint.control(u, r, ui.Response{hovered: rs.hovered || rs.focused});
@@ -303,8 +303,8 @@ test edit__insert_remove_and_words {
     bytes[0] = 0;
     var b: Buffer = buffer(?bytes[0], 16);
     var e: Edit;
-    if (!type_in(?b, ?e, "hello world", 11)) { ret 1; }
-    if (b.len != 11 || e.caret != 11) { ret 2; }
+    if (!type_in(?b, ?e, "hello world", 11))              { ret 1; }
+    if (b.len != 11 || e.caret != 11)                     { ret 2; }
     if (word_left(?b, 11) != 6 || word_right(?b, 0) != 5) { ret 3; }
     e.anchor = 5;
     e.caret  = 11;

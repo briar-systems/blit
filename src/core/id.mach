@@ -52,7 +52,7 @@ test of__scopes_and_keys_differ {
     val a: u64 = of(ROOT, "ok");
     val b: u64 = of(ROOT, "cancel");
     val c: u64 = of(a, "ok");
-    if (a == b || a == c || a == 0) { ret 1; }
-    if (of(ROOT, "ok") != a) { ret 2; }
+    if (a == b || a == c || a == 0)   { ret 1; }
+    if (of(ROOT, "ok") != a)          { ret 2; }
     if (of_int(a, 1) == of_int(a, 2)) { ret 3; }
 }

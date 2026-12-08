@@ -29,7 +29,7 @@ pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response
             rs.changed = true;
         }
         if (@choice == i) { paint.accent(u, c, cr); }
-        or { paint.control(u, c, cr); }
+        or                { paint.control(u, c, cr); }
         ui.label_center(u, labels[i], c, paint.ink(u, @choice == i));
         i = i + 1;
     }

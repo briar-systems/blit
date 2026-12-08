@@ -107,12 +107,12 @@ pub fun end(u: *ui.Ui, t: Tip) {
 # show s beside the pointer once it rests on rs, returning whether it shows
 pub fun show(u: *ui.Ui, rs: ui.Response, s: str) bool {
     if (!due(u, rs)) { ret false; }
-    val n:   usize     = str_len(s);
-    val k:   f32       = u.scale;
-    val pad: f32       = u.theme.pad;
-    val w:   f32       = geom.min(text.width_n(?u.text, u.theme.font, k, s, n), WIDTH);
-    val h:   f32       = text.lines(?u.text, u.theme.font, k, s, n, w + 1.0)::f32 * ui.line_height(u);
-    val r:   geom.Rect = near(u, w + pad * 2.0 + 1.0, h + pad * 2.0);
+    val n:   usize       = str_len(s);
+    val k:   f32         = u.scale;
+    val pad: f32         = u.theme.pad;
+    val w:   f32         = geom.min(text.width_n(?u.text, u.theme.font, k, s, n), WIDTH);
+    val h:   f32         = text.lines(?u.text, u.theme.font, k, s, n, w + 1.0)::f32 * ui.line_height(u);
+    val r:   geom.Rect   = near(u, w + pad * 2.0 + 1.0, h + pad * 2.0);
     val l:   layer.Layer = layer.begin(u, bid.of(rs.id, "tip"), layer.Order.tooltip{}, r);
     paint.overlay(u, r);
     val used: f32 = text.draw_wrapped(?u.text, ?u.dl, u.theme.font, s, n, r.x + pad, r.y + pad, w + 1.0, u.theme.text);

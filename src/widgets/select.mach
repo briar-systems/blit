@@ -33,7 +33,7 @@ pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) u
     if (rs.pressed || (rs.clicked && !io.released(?u.in, io.BUTTON_LEFT))) { k.open = !k.open; }
     var c: usize = @choice;
     if (rs.focused && !k.open && n > 0) {
-        if (ui.key(u, io.KEY_UP) && c > 0) { c = c - 1; }
+        if (ui.key(u, io.KEY_UP) && c > 0)       { c = c - 1; }
         if (ui.key(u, io.KEY_DOWN) && c + 1 < n) { c = c + 1; }
     }
     paint.control(u, box, rs);
@@ -50,7 +50,7 @@ pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) u
         for (i < n) {
             val ir: geom.Rect   = layout.next(u, layout.fill_min(m * 2.0 + geom.ceil(ui.text_width(u, options[i]))), layout.px(u.theme.unit));
             val is: ui.Response = ui.interact(u, ui.id_int(u, i::u64), ir, ui.Sense{click: true});
-            if (i == c) { paint.accent(u, ir, is); }
+            if (i == c)     { paint.accent(u, ir, is); }
             or (is.hovered) { paint.control(u, ir, is); }
             ui.label_in(u, options[i], geom.Rect{x: ir.x + m, y: ir.y, w: geom.max(ir.w - m * 2.0, 0.0), h: ir.h}, paint.ink(u, i == c));
             if (is.clicked) {

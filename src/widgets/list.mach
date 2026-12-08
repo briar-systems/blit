@@ -7,23 +7,23 @@ use blit.core.geom;
 use blit.core.io;
 use blit.core.layout;
 use blit.core.ui;
-use blit.widgets.probe;
 use blit.widgets.paint;
+use blit.widgets.probe;
 use blit.widgets.rows;
 use allo: std.allocator;
 
 # n labels in a viewport h tall with one selected, changed when the selection moves
 pub fun list(u: *ui.Ui, key: str, items: *str, n: usize, selected: *usize, h: ui.Size) ui.Response {
-    var r:   rows.Rows   = rows.begin(u, key, n, 0.0, h);
+    var r:   rows.Rows = rows.begin(u, key, n, 0.0, h);
     var out: ui.Response;
     out.id      = r.id;
     out.rect    = r.area;
     out.focused = r.focused;
     for (rows.next(u, ?r)) {
         val rs: ui.Response = rows.select(u, ?r, selected);
-        out.changed = out.changed || rs.changed;
-        out.clicked = out.clicked || rs.clicked;
-        out.double  = out.double || rs.double;
+        out.changed   = out.changed || rs.changed;
+        out.clicked   = out.clicked || rs.clicked;
+        out.double    = out.double || rs.double;
         out.hovered   = out.hovered || rs.hovered;
         out.pressed   = out.pressed || rs.pressed;
         out.secondary = out.secondary || rs.secondary;
@@ -48,7 +48,7 @@ test list__click_selects_a_row {
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
     var chosen: usize = 4;
-    val y:   f32   = u.theme.unit * 2.5;
+    val y:      f32   = u.theme.unit * 2.5;
     probe.begin(?u, 0.0, probe.at(30.0, y));
     val r0: ui.Response = pick(?u, ?chosen);
     val o0: io.Output   = ui.end(?u);

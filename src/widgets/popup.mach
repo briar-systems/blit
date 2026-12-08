@@ -44,8 +44,8 @@ pub fun begin(u: *ui.Ui, key: str, anchor: geom.Rect, open: *bool) Popup {
     var p:  Popup;
     p.id = id;
     if (!@open) { ret p; }
-    val k: *Kept     = ui.get[Kept](u, id);
-    val r: geom.Rect = place(u, anchor, geom.max(k.size.x, anchor.w), k.size.y);
+    val k: *Kept       = ui.get[Kept](u, id);
+    val r: geom.Rect   = place(u, anchor, geom.max(k.size.x, anchor.w), k.size.y);
     val l: layer.Layer = layer.begin(u, id, layer.Order.popup{}, r);
     if (l.outside || ui.key(u, io.KEY_ESCAPE)) {
         @open = false;
@@ -78,7 +78,7 @@ pub fun end(u: *ui.Ui, p: Popup) {
 fun scene(u: *ui.Ui, open: *bool) Popup {
     val p: Popup = begin(u, "pop", geom.Rect{x: 10.0, y: 10.0, w: 80.0, h: 20.0}, open);
     if (p.open) {
-        val r: geom.Rect = layout.next(u, layout.fill(), layout.px(20.0));
+        val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(20.0));
         val rs: ui.Response = ui.interact(u, ui.id(u, "item"), r, ui.Sense{click: true});
     }
     end(u, p);

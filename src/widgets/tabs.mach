@@ -3,7 +3,9 @@
 # the caller keeps the selected index and the tabs' data, and the bar
 # reports what to change through its token: closed is the index whose close
 # mark was clicked and moved_from and moved_to a reorder by dragging a tab
-# onto another, each NONE when nothing happened. a tab is selected when
+# onto another, each NONE when nothing happened. a tab of another bar dropped
+# on this one reports arrived_at, the index it was dropped before, with the
+# bar and index it came from. a tab is selected when
 # pressed. tabs wider together than the bar shrink to fit and cut their
 # labels with an ellipsis. a dragged tab carries a TabDrag of kind KIND, so a
 # dock can take tabs from its leaves' bars.
@@ -47,6 +49,9 @@ pub rec TabDrag {
 # closed:     the index closed this frame, or NONE
 # moved_from: the index dragged onto another this frame, or NONE
 # moved_to:   the index it was dropped on, or NONE
+# arrived_at: the index a tab of another bar was dropped before, or NONE
+# from_bar:   the bar that tab came from
+# from_index: its index there
 # pen:        where the next tab starts
 # fit:        how much tabs shrink to fit
 # natural:    the tabs' natural widths so far
@@ -58,6 +63,9 @@ pub rec Tabs {
     closed:     usize;
     moved_from: usize;
     moved_to:   usize;
+    arrived_at: usize;
+    from_bar:   u64;
+    from_index: usize;
     pen:        f32;
     fit:        f32;
     natural:    f32;
@@ -69,14 +77,14 @@ rec Kept {
 
 # open a bar across the frame over the caller's selected index
 pub fun begin(u: *ui.Ui, key: str, selected: *usize) Tabs {
-    val id: u64       = ui.id(u, key);
-    val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
-    val k:  *Kept     = ui.get[Kept](u, id);
-    var fit: f32 = 1.0;
+    val id:  u64       = ui.id(u, key);
+    val r:   geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val k:   *Kept     = ui.get[Kept](u, id);
+    var fit: f32       = 1.0;
     if (k.natural > r.w && k.natural > 0.0) { fit = r.w / k.natural; }
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
     ui.push_scope(u, id);
-    ret Tabs{id: id, rect: r, selected: selected, count: 0, closed: NONE, moved_from: NONE, moved_to: NONE, pen: 0.0, fit: fit, natural: 0.0};
+    ret Tabs{id: id, rect: r, selected: selected, count: 0, closed: NONE, moved_from: NONE, moved_to: NONE, arrived_at: NONE, from_bar: 0, from_index: 0, pen: 0.0, fit: fit, natural: 0.0};
 }
 
 # one tab, selected when pressed, with a close mark when closable
@@ -91,9 +99,9 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
     t.pen     = t.pen + w;
     t.natural = t.natural + nat;
     t.count   = i + 1;
-    var rs: ui.Response = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true, drag: true, key: true});
+    var rs:    ui.Response = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true, drag: true, key: true});
     var close: ui.Response;
-    val mark:  geom.Rect = geom.Rect{x: r.x + r.w - cw, y: r.y + (r.h - cw) * 0.5, w: cw, h: cw};
+    val mark:  geom.Rect   = geom.Rect{x: r.x + r.w - cw, y: r.y + (r.h - cw) * 0.5, w: cw, h: cw};
     if (closable) {
         close = ui.interact(u, ui.id_int(u, rs.id), mark, ui.Sense{click: true});
         if (close.clicked) { t.closed = i; }
@@ -102,8 +110,8 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
         @t.selected = i;
         rs.changed  = true;
     }
-    var td: TabDrag = TabDrag{bar: t.id, index: i};
-    val flying: bool = dnd.source(u, rs, KIND, (?td)::ptr, $size_of(TabDrag), label);
+    var td:     TabDrag  = TabDrag{bar: t.id, index: i};
+    val flying: bool     = dnd.source(u, rs, KIND, (?td)::ptr, $size_of(TabDrag), label);
     val held:   *TabDrag = dnd.peek(u, KIND)::*TabDrag;
     if (held != nil && held.bar == t.id && held.index != i) {
         val d: dnd.Drop = dnd.target(u, r, KIND);
@@ -112,10 +120,14 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
             t.moved_to   = i;
         }
     }
-    val on: bool = @t.selected == i;
+    if (held != nil && held.bar != t.id) {
+        val d: dnd.Drop = dnd.target(u, r, KIND);
+        if (d.dropped) { arrive(t, held, i); }
+    }
+    val on:   bool      = @t.selected == i;
     val face: geom.Rect = geom.Rect{x: geom.round(r.x), y: r.y, w: geom.max(geom.round(r.w) - 1.0, 0.0), h: r.h};
     if (on) { paint.accent(u, face, rs); }
-    or { paint.control(u, face, rs); }
+    or      { paint.control(u, face, rs); }
     val c: color.Color = paint.ink(u, on);
     ui.label_in(u, label, geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad - cw, 0.0), h: r.h}, c);
     if (closable && (on || rs.hovered || close.hovered)) {
@@ -126,7 +138,19 @@ pub fun tab(u: *ui.Ui, t: *Tabs, label: str, closable: bool) ui.Response {
     ret rs;
 }
 
+fun arrive(t: *Tabs, held: *TabDrag, at: usize) {
+    t.arrived_at = at;
+    t.from_bar   = held.bar;
+    t.from_index = held.index;
+}
+
 pub fun end(u: *ui.Ui, t: *Tabs) {
+    val held: *TabDrag  = dnd.peek(u, KIND)::*TabDrag;
+    val rest: geom.Rect = geom.Rect{x: t.rect.x + t.pen, y: t.rect.y, w: geom.max(t.rect.w - t.pen, 0.0), h: t.rect.h};
+    if (held != nil && held.bar != t.id && rest.w > 0.0) {
+        val d: dnd.Drop = dnd.target(u, rest, KIND);
+        if (d.dropped) { arrive(t, held, t.count); }
+    }
     ui.pop_id(u);
     draw.rect(?u.dl, geom.Rect{x: t.rect.x, y: t.rect.y + t.rect.h - 1.0, w: t.rect.w, h: 1.0}, u.theme.primary);
     val k: *Kept = ui.get[Kept](u, t.id);
@@ -135,12 +159,12 @@ pub fun end(u: *ui.Ui, t: *Tabs) {
 
 #[testing]
 fun bar(u: *ui.Ui, pick: *usize, mf: *usize, mt: *usize, closed: *usize) {
-    var t: Tabs = begin(u, "bar", pick);
+    var t: Tabs        = begin(u, "bar", pick);
     val a: ui.Response = tab(u, ?t, "alpha", false);
     val b: ui.Response = tab(u, ?t, "beta", true);
     val c: ui.Response = tab(u, ?t, "gamma", false);
     end(u, ?t);
-    @mf   = t.moved_from;
+    @mf     = t.moved_from;
     @mt     = t.moved_to;
     @closed = t.closed;
 }
@@ -156,8 +180,8 @@ test tabs__press_selects_and_drag_reports_a_move {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    var pick:    usize = 0;
-    var mf:   usize = NONE;
+    var pick:   usize = 0;
+    var mf:     usize = NONE;
     var mt:     usize = NONE;
     var closed: usize = NONE;
     step(?u, 0.0, probe.at(5.0, 5.0), ?pick, ?mf, ?mt, ?closed);
@@ -168,10 +192,10 @@ test tabs__press_selects_and_drag_reports_a_move {
     step(?u, 0.3, probe.release(80.0, 10.0), ?pick, ?mf, ?mt, ?closed);
     var held: probe.Step = probe.press(80.0, 10.0);
     step(?u, 0.4, held, ?pick, ?mf, ?mt, ?closed);
-    held = probe.at(60.0, 10.0);
+    held      = probe.at(60.0, 10.0);
     held.down = io.BUTTON_LEFT;
     step(?u, 0.5, held, ?pick, ?mf, ?mt, ?closed);
-    held = probe.at(20.0, 10.0);
+    held      = probe.at(20.0, 10.0);
     held.down = io.BUTTON_LEFT;
     step(?u, 0.6, held, ?pick, ?mf, ?mt, ?closed);
     step(?u, 0.7, probe.release(20.0, 10.0), ?pick, ?mf, ?mt, ?closed);

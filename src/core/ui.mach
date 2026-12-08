@@ -22,11 +22,11 @@ use bid: blit.core.id;
 use blit.core.io;
 use blit.core.state;
 use blit.core.text;
-use th: blit.core.theme;
+use th:   blit.core.theme;
 use allo: std.allocator;
 use std.allocator.page;
-use std.memory;
 use vec: std.collections.vector;
+use std.memory;
 
 # seconds and logical pixels within which a second press makes a double click
 pub val DOUBLE_TIME: f64 = 0.3;
@@ -96,16 +96,16 @@ pub tag Axis: u8 {
 
 # one level of layout: a content box and a pen moving through it
 # ---
-# area:  the content box
-# axis:  the direction items advance in
-# gap:   space between items
-# cols:  columns of a grid, 0 for a line of items
-# col:   the grid column the next item takes
-# pen:   offset of the next item from the box's top-left
-# line:  the extent across the axis of the grid row being filled
-# used:  the extent the items took
-# fit:   the extent the items need, for a container that fits its content
-# put:   a rect pinned for the next item
+# area:   the content box
+# axis:   the direction items advance in
+# gap:    space between items
+# cols:   columns of a grid, 0 for a line of items
+# col:    the grid column the next item takes
+# pen:    offset of the next item from the box's top-left
+# line:   the extent across the axis of the grid row being filled
+# used:   the extent the items took
+# fit:    the extent the items need, for a container that fits its content
+# put:    a rect pinned for the next item
 # pinned: whether put holds
 # want_w: a width overriding the next item's own
 # want_h: a height overriding the next item's own
@@ -348,7 +348,7 @@ fun draw_ring(ui: *Ui) {
 # finish the frame and hand back what it asks of the host
 pub fun end(ui: *Ui) io.Output {
     draw_ring(ui);
-    if (!ui.seen) { ui.focus = 0; }
+    if (!ui.seen)                           { ui.focus = 0; }
     if ((ui.in.down & io.BUTTON_LEFT) == 0) { ui.active = 0; }
     draw.finish(?ui.dl);
     state.sweep(?ui.store);
@@ -380,14 +380,14 @@ pub fun interact(ui: *Ui, id: u64, r: geom.Rect, s: Sense) Response {
     push[Claim](ui, ?ui.claims, Claim{id: id, rect: vis, key: draw.layer(?ui.dl), ord: ui.ordinal});
     ui.ordinal = ui.ordinal + 1;
     if (s.key && ui.disabled == 0) { push[u64](ui, ?ui.stops, id); }
-    if (ui.disabled != 0) { ret rs; }
+    if (ui.disabled != 0)          { ret rs; }
     rs.hovered = ui.hover == id && geom.contains(vis, ui.mouse);
     if (s.click || s.drag) {
         if (rs.hovered && io.pressed(?ui.in, io.BUTTON_LEFT)) {
             ui.active  = id;
             rs.pressed = true;
             val d: geom.Vec2 = geom.Vec2{x: ui.mouse.x - ui.pressed.x, y: ui.mouse.y - ui.pressed.y};
-            rs.double  = ui.clicked == id && ui.time - ui.click_at < DOUBLE_TIME && geom.abs(d.x) < DOUBLE_DIST && geom.abs(d.y) < DOUBLE_DIST;
+            rs.double   = ui.clicked == id && ui.time - ui.click_at < DOUBLE_TIME && geom.abs(d.x) < DOUBLE_DIST && geom.abs(d.y) < DOUBLE_DIST;
             ui.clicked  = id;
             ui.click_at = ui.time;
             if (rs.double) { ui.clicked = 0; }
@@ -399,7 +399,7 @@ pub fun interact(ui: *Ui, id: u64, r: geom.Rect, s: Sense) Response {
         }
         if (ui.active == id) {
             rs.held = io.held(?ui.in, io.BUTTON_LEFT);
-            if (!rs.pressed) { rs.drag = geom.Vec2{x: ui.mouse.x - ui.last.x, y: ui.mouse.y - ui.last.y}; }
+            if (!rs.pressed)                         { rs.drag = geom.Vec2{x: ui.mouse.x - ui.last.x, y: ui.mouse.y - ui.last.y}; }
             if (io.released(?ui.in, io.BUTTON_LEFT)) { rs.clicked = rs.hovered && s.click; }
         }
         rs.secondary = rs.hovered && io.pressed(?ui.in, io.BUTTON_RIGHT);
@@ -433,7 +433,7 @@ pub fun focused(ui: *Ui, id: u64) bool {
 
 # whether the pointer is over r within the clip with nothing above the current layer
 pub fun hovering(ui: *Ui, r: geom.Rect) bool {
-    if (!ui.in.present || ui.disabled != 0) { ret false; }
+    if (!ui.in.present || ui.disabled != 0)                             { ret false; }
     if (!geom.contains(geom.intersect(r, draw.clip(?ui.dl)), ui.mouse)) { ret false; }
     ret ui.over <= draw.layer(?ui.dl);
 }
@@ -614,15 +614,15 @@ test interact__hover_routes_through_the_prior_frame {
     val r:  geom.Rect = geom.rect(10.0, 10.0, 50.0, 20.0);
     val bt: Sense     = Sense{click: true};
     begin(?ui, click_input(0.0, 20.0, 20.0, 0, 0, 0), 200.0, 200.0);
-    val r0: Response = interact(?ui, 7, r, bt);
+    val r0: Response  = interact(?ui, 7, r, bt);
     val o0: io.Output = end(?ui);
     if (r0.hovered) { ret 2; }
     begin(?ui, click_input(0.1, 20.0, 20.0, 1, 0, 1), 200.0, 200.0);
-    val r1: Response = interact(?ui, 7, r, bt);
+    val r1: Response  = interact(?ui, 7, r, bt);
     val o1: io.Output = end(?ui);
     if (!r1.hovered || !r1.pressed || !r1.held || r1.clicked) { ret 3; }
     begin(?ui, click_input(0.2, 20.0, 20.0, 0, 1, 0), 200.0, 200.0);
-    val r2: Response = interact(?ui, 7, r, bt);
+    val r2: Response  = interact(?ui, 7, r, bt);
     val o2: io.Output = end(?ui);
     if (!r2.clicked || r2.held) { ret 4; }
     val fe: err[allo.Error] = free(?ui);
@@ -639,12 +639,12 @@ test interact__topmost_claim_wins_and_tab_moves_focus {
     val r: geom.Rect = geom.rect(0.0, 0.0, 50.0, 50.0);
     val k: Sense     = Sense{click: true, key: true};
     begin(?ui, click_input(0.0, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
-    val a0: Response = interact(?ui, 1, r, k);
-    val b0: Response = interact(?ui, 2, r, k);
+    val a0: Response  = interact(?ui, 1, r, k);
+    val b0: Response  = interact(?ui, 2, r, k);
     val o0: io.Output = end(?ui);
     begin(?ui, click_input(0.1, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
-    val a1: Response = interact(?ui, 1, r, k);
-    val b1: Response = interact(?ui, 2, r, k);
+    val a1: Response  = interact(?ui, 1, r, k);
+    val b1: Response  = interact(?ui, 2, r, k);
     val o1: io.Output = end(?ui);
     if (a1.hovered || !b1.hovered) { ret 2; }
     var tabkey: [1]io.Key;
@@ -653,8 +653,8 @@ test interact__topmost_claim_wins_and_tab_moves_focus {
     in.keys  = ?tabkey[0];
     in.nkeys = 1;
     begin(?ui, in, 100.0, 100.0);
-    val a2: Response = interact(?ui, 1, r, k);
-    val b2: Response = interact(?ui, 2, r, k);
+    val a2: Response  = interact(?ui, 1, r, k);
+    val b2: Response  = interact(?ui, 2, r, k);
     val o2: io.Output = end(?ui);
     if (!a2.focused || b2.focused) { ret 3; }
     val fe: err[allo.Error] = free(?ui);

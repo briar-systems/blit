@@ -83,23 +83,23 @@ fun session(u: *ui.Ui) *Session {
     }
     if (s.phase == PENDING && !io.held(?u.in, io.BUTTON_LEFT)) { s.phase = IDLE; }
     if (s.phase == FLYING) {
-        if (ui.key(u, io.KEY_ESCAPE)) { s.phase = IDLE; }
+        if (ui.key(u, io.KEY_ESCAPE))           { s.phase = IDLE; }
         or (io.released(?u.in, io.BUTTON_LEFT)) { s.ended = true; }
-        or (!io.held(?u.in, io.BUTTON_LEFT)) { s.phase = IDLE; }
+        or (!io.held(?u.in, io.BUTTON_LEFT))    { s.phase = IDLE; }
     }
     ret s;
 }
 
 fun copy_str(dst: *u8, cap: usize, s: str) {
     var n: usize = 0;
-    if (s != nil) { n = str_len(s); }
+    if (s != nil)    { n = str_len(s); }
     if (n > cap - 1) { n = cap - 1; }
-    if (n > 0) { memory.copy[u8](dst, s, n); }
+    if (n > 0)       { memory.copy[u8](dst, s, n); }
     dst[n] = 0;
 }
 
 fun preview(u: *ui.Ui, s: *Session) {
-    val p:   str       = ?s.preview[0];
+    val p: str = ?s.preview[0];
     if (p[0] == 0) { ret; }
     val was: u64       = draw.layer(?u.dl);
     val cl:  geom.Rect = draw.clip(?u.dl);
@@ -127,7 +127,7 @@ pub fun source(u: *ui.Ui, rs: ui.Response, kind: str, data: ptr, n: usize, label
         val dy: f32 = u.mouse.y - s.origin.y;
         if (dx * dx + dy * dy > THRESHOLD * THRESHOLD) {
             var m: usize = n;
-            if (m > PAYLOAD_MAX) { m = PAYLOAD_MAX; }
+            if (m > PAYLOAD_MAX)      { m = PAYLOAD_MAX; }
             if (m > 0 && data != nil) { memory.copy[u8](?s.data[0], data::*u8, m); }
             s.n     = m;
             s.phase = FLYING;
@@ -156,6 +156,12 @@ pub fun peek(u: *ui.Ui, kind: str) ptr {
     ret (?s.data[0])::ptr;
 }
 
+# whether a drag of kind is released this frame, wherever it is
+pub fun released(u: *ui.Ui, kind: str) bool {
+    val s: *Session = session(u);
+    ret matches(s, kind) && s.ended;
+}
+
 # a drop target over r taking drags of kind, highlighted while one hovers it
 pub fun target(u: *ui.Ui, r: geom.Rect, kind: str) Drop {
     var d: Drop;
@@ -177,11 +183,11 @@ rec Card {
 
 #[testing]
 fun frame(u: *ui.Ui, card: *Card, got: *Card, dropped: *bool) bool {
-    val sr: geom.Rect   = geom.Rect{x: 10.0, y: 10.0, w: 40.0, h: 20.0};
-    val rs: ui.Response = ui.interact(u, 11, sr, ui.Sense{click: true, drag: true});
-    val fl: bool        = source(u, rs, "card", card::ptr, $size_of(Card), "card");
-    val miss: Drop = target(u, geom.Rect{x: 200.0, y: 10.0, w: 40.0, h: 40.0}, "other");
-    val d:    Drop = target(u, geom.Rect{x: 100.0, y: 10.0, w: 40.0, h: 40.0}, "card");
+    val sr:   geom.Rect   = geom.Rect{x: 10.0, y: 10.0, w: 40.0, h: 20.0};
+    val rs:   ui.Response = ui.interact(u, 11, sr, ui.Sense{click: true, drag: true});
+    val fl:   bool        = source(u, rs, "card", card::ptr, $size_of(Card), "card");
+    val miss: Drop        = target(u, geom.Rect{x: 200.0, y: 10.0, w: 40.0, h: 40.0}, "other");
+    val d:    Drop        = target(u, geom.Rect{x: 100.0, y: 10.0, w: 40.0, h: 40.0}, "card");
     if (miss.hovering) { ret false; }
     if (d.dropped) {
         @dropped = true;
@@ -204,7 +210,7 @@ test drag__payload_reaches_the_target_intact {
         val o0: io.Output = ui.end(?u);
         probe.begin(?u, 0.1, probe.press(20.0, 20.0));
         flying = frame(?u, ?card, ?got, ?dropped);
-        val o1: io.Output = ui.end(?u);
+        val o1:   io.Output  = ui.end(?u);
         var held: probe.Step = probe.at(60.0, 20.0);
         held.down = io.BUTTON_LEFT;
         probe.begin(?u, 0.2, held);
@@ -218,13 +224,13 @@ test drag__payload_reaches_the_target_intact {
     var junk: Card;
     probe.begin(?u, 0.3, over);
     flying = frame(?u, ?junk, ?got, ?dropped);
-    val mid: bool = dragging(?u, "card");
-    val o3: io.Output = ui.end(?u);
+    val mid: bool      = dragging(?u, "card");
+    val o3:  io.Output = ui.end(?u);
     if (!mid || dropped) { ret 3; }
     probe.begin(?u, 0.4, probe.release(110.0, 20.0));
     flying = frame(?u, ?junk, ?got, ?dropped);
     val o4: io.Output = ui.end(?u);
-    if (!dropped) { ret 4; }
+    if (!dropped)                                   { ret 4; }
     if (got.a != 0x1122334455667788 || got.b != 99) { ret 5; }
     probe.begin(?u, 0.5, probe.at(110.0, 20.0));
     if (dragging(?u, "card")) { ret 6; }
@@ -242,8 +248,8 @@ test drag__released_over_nothing_just_ends {
     val f0: bool      = frame(?u, ?card, ?got, ?dropped);
     val o0: io.Output = ui.end(?u);
     probe.begin(?u, 0.1, probe.press(20.0, 20.0));
-    val f1: bool      = frame(?u, ?card, ?got, ?dropped);
-    val o1: io.Output = ui.end(?u);
+    val f1:   bool       = frame(?u, ?card, ?got, ?dropped);
+    val o1:   io.Output  = ui.end(?u);
     var held: probe.Step = probe.at(30.0, 80.0);
     held.down = io.BUTTON_LEFT;
     probe.begin(?u, 0.2, held);

@@ -24,15 +24,15 @@ rec Kept {
 }
 
 pub fun begin_panel(u: *ui.Ui, key: str) Panel {
-    val id: u64   = ui.id(u, key);
-    val k:  *Kept = ui.get[Kept](u, id);
-    val f:  *ui.Frame = ?u.frames.data[u.frames.len - 1];
-    val fit: bool = !f.pinned || f.put.h <= 0.0;
-    var r: geom.Rect = layout.next(u, layout.fill(), layout.px(k.h));
+    val id:  u64       = ui.id(u, key);
+    val k:   *Kept     = ui.get[Kept](u, id);
+    val f:   *ui.Frame = ?u.frames.data[u.frames.len - 1];
+    val fit: bool      = !f.pinned || f.put.h <= 0.0;
+    var r:   geom.Rect = layout.next(u, layout.fill(), layout.px(k.h));
     if (fit) { r.h = k.h; }
     paint.surface(u, r);
-    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
-    var inner: geom.Rect = geom.inset(r, u.theme.pad);
+    val rs:    ui.Response = ui.interact(u, id, r, ui.Sense{});
+    var inner: geom.Rect   = geom.inset(r, u.theme.pad);
     if (fit) { inner.h = 100000.0; }
     layout.push(u, inner, ui.Axis.column{}, u.theme.gap);
     ui.push_scope(u, id);

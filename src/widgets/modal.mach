@@ -50,12 +50,12 @@ pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
         @open = false;
         ret m;
     }
-    val l:   layer.Layer = layer.begin(u, id, layer.Order.modal{}, u.screen);
+    val l: layer.Layer = layer.begin(u, id, layer.Order.modal{}, u.screen);
     draw.rect(?u.dl, u.screen, color.fade(u.theme.background, 0.6));
-    val k:   *Kept = ui.get[Kept](u, id);
-    val row: f32   = u.theme.unit;
-    val pad: f32   = u.theme.pad;
-    val w:   f32   = geom.min(geom.max(geom.max(k.size.x, MIN_W), ui.text_width(u, title) + pad * 2.0 + row), u.screen.w);
+    val k:   *Kept     = ui.get[Kept](u, id);
+    val row: f32       = u.theme.unit;
+    val pad: f32       = u.theme.pad;
+    val w:   f32       = geom.min(geom.max(geom.max(k.size.x, MIN_W), ui.text_width(u, title) + pad * 2.0 + row), u.screen.w);
     val r:   geom.Rect = geom.keep_inside(geom.centered(u.screen, w, k.size.y + row), u.screen);
     paint.overlay(u, r);
     ui.push_scope(u, id);
@@ -121,7 +121,7 @@ test modal__blocks_input_beneath {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    var open: bool = false;
+    var open:  bool = false;
     var steps: [3]probe.Step;
     steps[0] = probe.at(10.0, 10.0);
     steps[1] = probe.press(10.0, 10.0);

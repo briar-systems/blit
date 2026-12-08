@@ -125,7 +125,7 @@ pub fun selection(t: *Theme) color.Color {
 # a role shaded by interaction state, the shade every control fill takes
 pub fun shade(t: *Theme, c: color.Color, hot: bool, held: bool) color.Color {
     if (held) { ret press(t, c); }
-    if (hot) { ret hover(t, c); }
+    if (hot)  { ret hover(t, c); }
     ret c;
 }
 

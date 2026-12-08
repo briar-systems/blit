@@ -96,18 +96,18 @@ pub fun begin(u: *ui.Ui, key: str, count: usize, row_h: f32, h: ui.Size) Rows {
     if (mx > 0.0) { r.view.w = geom.max(r.area.w - u.theme.bar - 2.0, 0.0); }
     if (r.focused) {
         var page: i64 = (r.area.h / r.row_h)::i64;
-        if (page < 1) { page = 1; }
-        if (ui.key(u, io.KEY_UP)) { r.step = r.step - 1; }
-        if (ui.key(u, io.KEY_DOWN)) { r.step = r.step + 1; }
-        if (ui.key(u, io.KEY_PAGE_UP)) { r.step = r.step - page; }
+        if (page < 1)                    { page = 1; }
+        if (ui.key(u, io.KEY_UP))        { r.step = r.step - 1; }
+        if (ui.key(u, io.KEY_DOWN))      { r.step = r.step + 1; }
+        if (ui.key(u, io.KEY_PAGE_UP))   { r.step = r.step - page; }
         if (ui.key(u, io.KEY_PAGE_DOWN)) { r.step = r.step + page; }
-        if (ui.key(u, io.KEY_HOME)) { r.jump = 1; }
-        if (ui.key(u, io.KEY_END)) { r.jump = 2; }
+        if (ui.key(u, io.KEY_HOME))      { r.jump = 1; }
+        if (ui.key(u, io.KEY_END))       { r.jump = 2; }
     }
     val rh: f64 = r.row_h::f64;
     r.first = (r.off / rh)::usize;
     r.last  = ((r.off + r.area.h::f64) / rh)::usize + 1;
-    if (r.last > count) { r.last = count; }
+    if (r.last > count)   { r.last = count; }
     if (r.first > r.last) { r.first = r.last; }
     r.index = r.first;
     draw.push_clip(?u.dl, r.area);
@@ -135,7 +135,7 @@ pub fun next(u: *ui.Ui, r: *Rows) bool {
 pub fun reveal(u: *ui.Ui, r: *Rows, i: usize) {
     val k:   *Kept = ui.get[Kept](u, r.id);
     val top: f64   = i::f64 * r.row_h::f64;
-    if (top < k.off) { k.off = top; }
+    if (top < k.off)                                { k.off = top; }
     if (top + r.row_h::f64 > k.off + r.area.h::f64) { k.off = top + r.row_h::f64 - r.area.h::f64; }
     ui.redraw(u);
 }
@@ -148,13 +148,13 @@ fun apply_keys(u: *ui.Ui, r: *Rows, selected: *usize) bool {
     var cur: i64 = (@selected)::i64;
     if (@selected >= r.count) {
         if (r.step < 0) { cur = n; }
-        or { cur = -1; }
+        or              { cur = -1; }
     }
     var nv: i64 = cur + r.step;
-    if (r.jump == 1) { nv = 0; }
-    if (r.jump == 2) { nv = n - 1; }
-    if (nv < 0) { nv = 0; }
-    if (nv >= n) { nv = n - 1; }
+    if (r.jump == 1)            { nv = 0; }
+    if (r.jump == 2)            { nv = n - 1; }
+    if (nv < 0)                 { nv = 0; }
+    if (nv >= n)                { nv = n - 1; }
     if (nv::usize == @selected) { ret false; }
     @selected = nv::usize;
     reveal(u, r, nv::usize);
@@ -172,7 +172,7 @@ pub fun select(u: *ui.Ui, r: *Rows, selected: *usize) ui.Response {
     }
     rs.changed = rs.changed || moved;
     if (@selected == r.index) { draw.rect(?u.dl, r.rect, u.theme.primary); }
-    or (rs.hovered) { draw.rect(?u.dl, r.rect, th.hover(?u.theme, u.theme.surface)); }
+    or (rs.hovered)           { draw.rect(?u.dl, r.rect, th.hover(?u.theme, u.theme.surface)); }
     rs.focused = r.focused && @selected == r.index;
     ret rs;
 }

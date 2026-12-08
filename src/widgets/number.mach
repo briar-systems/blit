@@ -25,8 +25,8 @@ use blit.core.ui;
 use blit.widgets.field;
 use blit.widgets.paint;
 use blit.widgets.probe;
-use allo: std.allocator;
 use blit.widgets.slider;
+use allo: std.allocator;
 use std.memory;
 use std.text.parse;
 
@@ -46,8 +46,8 @@ fun per_pixel(rg: slider.Range) f32 {
 
 fun begin_typing(u: *ui.Ui, k: *Kept, id: u64, v: f32, places: u8) {
     var shown: [32]u8;
-    val s: str   = text.number(?shown, v::f64, places);
-    val n: usize = str_len(s);
+    val s:     str   = text.number(?shown, v::f64, places);
+    val n:     usize = str_len(s);
     memory.copy[u8](?k.bytes[0], s, n + 1);
     k.len         = n;
     k.typing      = true;
@@ -110,9 +110,9 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
             }
             if (rs.focused) {
                 var d: f32 = per_pixel(rg);
-                if (rg.step <= 0.0) { d = d * 2.0; }
+                if (rg.step <= 0.0)                                   { d = d * 2.0; }
                 if (ui.key(u, io.KEY_LEFT) || ui.key(u, io.KEY_DOWN)) { nv = nv - d; }
-                if (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_UP)) { nv = nv + d; }
+                if (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_UP))  { nv = nv + d; }
             }
             nv = slider.snap(rg, nv);
             if (nv != @v) {
@@ -123,10 +123,10 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
     }
     if (k.typing) {
         paint.control(u, box, ui.Response{hovered: true});
-        val pad: f32 = paint.margin(u);
-        val lh:  f32 = ui.line_height(u);
-        val tx:  f32 = box.x + pad;
-        val ty:  f32 = box.y + (box.h - lh) * 0.5;
+        val pad: f32       = paint.margin(u);
+        val lh:  f32       = ui.line_height(u);
+        val tx:  f32       = box.x + pad;
+        val ty:  f32       = box.y + (box.h - lh) * 0.5;
         val f:   text.Font = u.theme.font;
         draw.push_clip(?u.dl, geom.inset(box, 2.0));
         if (k.edit.caret != k.edit.anchor) {

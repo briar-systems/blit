@@ -26,9 +26,9 @@ rec Kept {
 
 # scroll the content until end_scroll inside a viewport h logical pixels tall, or the rest of the frame for fill
 pub fun begin_scroll(u: *ui.Ui, key: str, h: ui.Size) Scroll {
-    val id: u64       = ui.id(u, key);
-    val r:  geom.Rect = layout.next(u, layout.fill(), h);
-    val k:  *Kept     = ui.get[Kept](u, id);
+    val id: u64         = ui.id(u, key);
+    val r:  geom.Rect   = layout.next(u, layout.fill(), h);
+    val k:  *Kept       = ui.get[Kept](u, id);
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
     draw.push_clip(?u.dl, r);
     var inner: geom.Rect = geom.Rect{x: r.x, y: r.y - k.off, w: r.w - u.theme.bar - 2.0, h: 100000.0};
@@ -44,17 +44,17 @@ pub fun end_scroll(u: *ui.Ui, s: Scroll) {
     val k: *Kept     = ui.get[Kept](u, s.id);
     val r: geom.Rect = s.rect;
     k.content = used.y;
-    val most: f32 = geom.max(k.content - r.h, 0.0);
+    val most: f32       = geom.max(k.content - r.h, 0.0);
     val w:    geom.Vec2 = ui.take_wheel(u, r);
     k.off = k.off + w.y * ui.line_height(u) * 3.0;
     if (most <= 0.0) {
         k.off = 0.0;
         ret;
     }
-    val bw:   f32       = u.theme.bar;
-    val bar:  geom.Rect = geom.Rect{x: r.x + r.w - bw, y: r.y, w: bw, h: r.h};
-    val th_h: f32       = geom.max(r.h * r.h / k.content, bw * 2.0);
-    val room: f32       = r.h - th_h;
+    val bw:   f32         = u.theme.bar;
+    val bar:  geom.Rect   = geom.Rect{x: r.x + r.w - bw, y: r.y, w: bw, h: r.h};
+    val th_h: f32         = geom.max(r.h * r.h / k.content, bw * 2.0);
+    val room: f32         = r.h - th_h;
     val rs:   ui.Response = ui.interact(u, ui.id_int(u, s.id), bar, ui.Sense{click: true, drag: true});
     if (rs.held && room > 0.0) { k.off = k.off + rs.drag.y * most / room; }
     k.off = geom.clamp(k.off, 0.0, most);

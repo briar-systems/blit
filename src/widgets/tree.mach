@@ -16,12 +16,12 @@ use std.types.string.str;
 use blit.core.geom;
 use bid: blit.core.id;
 use blit.core.io;
+use blit.core.layout;
 use blit.core.state;
 use blit.core.ui;
 use blit.widgets.paint;
-use blit.widgets.rows;
 use blit.widgets.probe;
-use blit.core.layout;
+use blit.widgets.rows;
 use allo: std.allocator;
 
 #[testing]
@@ -53,11 +53,11 @@ test tree__chevron_opens_and_keys_move_selection {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    var chosen: u64 = 0;
-    val rh: f32 = u.theme.unit;
-    val r0: ui.Response = frame(?u, 0.0, probe.at(rh * 0.5, rh * 0.5), ?chosen);
-    val r1: ui.Response = frame(?u, 0.1, probe.press(rh * 0.5, rh * 0.5), ?chosen);
-    val r2: ui.Response = frame(?u, 0.2, probe.release(rh * 0.5, rh * 0.5), ?chosen);
+    var chosen: u64         = 0;
+    val rh:     f32         = u.theme.unit;
+    val r0:     ui.Response = frame(?u, 0.0, probe.at(rh * 0.5, rh * 0.5), ?chosen);
+    val r1:     ui.Response = frame(?u, 0.1, probe.press(rh * 0.5, rh * 0.5), ?chosen);
+    val r2:     ui.Response = frame(?u, 0.2, probe.release(rh * 0.5, rh * 0.5), ?chosen);
     if (!is_open(?u, r2.id, 1)) { ret 2; }
     val r3: ui.Response = frame(?u, 0.3, probe.at(rh * 3.0, rh * 1.5), ?chosen);
     val r4: ui.Response = frame(?u, 0.4, probe.press(rh * 3.0, rh * 1.5), ?chosen);
@@ -72,7 +72,7 @@ test tree__chevron_opens_and_keys_move_selection {
     if (chosen != 11 || !r6.changed) { ret 4; }
     var left: [1]io.Key;
     left[0] = io.Key{code: io.KEY_LEFT, mods: 0};
-    s.keys = ?left[0];
+    s.keys  = ?left[0];
     val r7: ui.Response = frame(?u, 0.7, s, ?chosen);
     if (chosen != 1) { ret 5; }
 }
@@ -176,8 +176,8 @@ fun find_walk(w: *Walk, parent: u64) bool {
 fun draw_row(w: *Walk, r: *rows.Rows, c: Node, depth: usize, op: bool) {
     val u:  *ui.Ui      = w.u;
     val rs: ui.Response = rows.select(u, r, ?w.sel);
-    w.out.clicked = w.out.clicked || rs.clicked;
-    w.out.double  = w.out.double || rs.double;
+    w.out.clicked   = w.out.clicked || rs.clicked;
+    w.out.double    = w.out.double || rs.double;
     w.out.hovered   = w.out.hovered || rs.hovered;
     w.out.pressed   = w.out.pressed || rs.pressed;
     w.out.secondary = w.out.secondary || rs.secondary;

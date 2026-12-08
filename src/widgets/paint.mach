@@ -85,7 +85,7 @@ pub fun grab(u: *ui.Ui, r: geom.Rect, x: f32, c: color.Color) geom.Rect {
 
 # the color of a grab or mark in the primary role, brighter while hot
 pub fun lit(u: *ui.Ui, rs: ui.Response) color.Color {
-    if (rs.held) { ret color.mix(u.theme.primary, u.theme.text, 0.4); }
+    if (rs.held)    { ret color.mix(u.theme.primary, u.theme.text, 0.4); }
     if (rs.hovered) { ret color.mix(u.theme.primary, u.theme.text, 0.2); }
     ret u.theme.primary;
 }
@@ -140,8 +140,8 @@ pub fun close(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
 
 # a solid arrowhead of size s centred on p pointing along d
 pub fun chevron(u: *ui.Ui, p: geom.Vec2, s: f32, d: Dir, c: color.Color) {
-    val h: f32 = s * 0.5;
-    val q: f32 = s * 0.25;
+    val h:   f32 = s * 0.5;
+    val q:   f32 = s * 0.25;
     var pts: [3]geom.Vec2;
     if (sel d.right) {
         pts[0] = geom.Vec2{x: p.x - q, y: p.y - h};

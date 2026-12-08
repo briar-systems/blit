@@ -17,7 +17,7 @@ use blit.core.geom;
 use blit.core.io;
 use blit.core.ui;
 use allo: std.allocator;
-use vec: std.collections.vector;
+use vec:  std.collections.vector;
 
 pub tag Order: u8 {
     base;
@@ -51,10 +51,10 @@ rec Kept {
 }
 
 fun rank(o: Order) u64 {
-    if (sel o.base) { ret 0; }
+    if (sel o.base)   { ret 0; }
     if (sel o.window) { ret 1; }
-    if (sel o.popup) { ret 2; }
-    if (sel o.modal) { ret 3; }
+    if (sel o.popup)  { ret 2; }
+    if (sel o.modal)  { ret 3; }
     ret 4;
 }
 
@@ -79,7 +79,7 @@ pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
     }
     u.seq = u.seq + 1;
     val key: u64 = (tier << 56) | ((z & 0xFFFFFFFF) << 24) | (u.seq::u64 & 0xFFFFFF);
-    var l: Layer;
+    var l:   Layer;
     l.id      = id;
     l.key     = key;
     l.rect    = r;
@@ -96,6 +96,13 @@ pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{});
     l.hovered = rs.hovered;
     ret l;
+}
+
+# bring a window layer to the front of the window tier from its next begin
+pub fun raise(u: *ui.Ui, id: u64) {
+    val k: *Kept = ui.get[Kept](u, id);
+    u.z_top = u.z_top + 1;
+    k.z     = u.z_top;
 }
 
 # close the layer, restoring the clip, layer and layout frames it opened over

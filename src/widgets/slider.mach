@@ -38,11 +38,11 @@ pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
     if (rs.held) { nv = rg.lo + geom.clamp((u.mouse.x - tr.x - m) / run, 0.0, 1.0) * span; }
     if (rs.focused) {
         var d: f32 = rg.step;
-        if (d <= 0.0) { d = span / 100.0; }
+        if (d <= 0.0)                                         { d = span / 100.0; }
         if (ui.key(u, io.KEY_LEFT) || ui.key(u, io.KEY_DOWN)) { nv = nv - d; }
-        if (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_UP)) { nv = nv + d; }
-        if (ui.key(u, io.KEY_HOME)) { nv = rg.lo; }
-        if (ui.key(u, io.KEY_END)) { nv = rg.hi; }
+        if (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_UP))  { nv = nv + d; }
+        if (ui.key(u, io.KEY_HOME))                           { nv = rg.lo; }
+        if (ui.key(u, io.KEY_END))                            { nv = rg.hi; }
     }
     nv = snap(rg, nv);
     if (nv != @v) {
@@ -52,7 +52,7 @@ pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
     var t: f32 = 0.0;
     if (span != 0.0) { t = geom.clamp((@v - rg.lo) / span, 0.0, 1.0); }
     paint.control(u, tr, rs);
-    val g: geom.Rect = paint.grab(u, tr, tr.x + m + run * t, paint.lit(u, rs));
+    val g:   geom.Rect = paint.grab(u, tr, tr.x + m + run * t, paint.lit(u, rs));
     var buf: [32]u8;
     ui.label_center(u, text.number(?buf, (@v)::f64, rg.places), tr, u.theme.text);
     ret rs;

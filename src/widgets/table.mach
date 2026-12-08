@@ -17,10 +17,10 @@ use blit.core.geom;
 use blit.core.io;
 use blit.core.layout;
 use blit.core.ui;
-use blit.widgets.paint;
-use blit.widgets.rows;
-use blit.widgets.probe;
 use blit.widgets.label;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use blit.widgets.rows;
 use allo: std.allocator;
 
 # what one test frame of a table reported
@@ -169,7 +169,7 @@ fun header(u: *ui.Ui, t: *Table, k: *Kept) {
         val edge: geom.Rect   = geom.Rect{x: cell.x + cell.w - 3.0, y: hr.y, w: 6.0, h: hr.h};
         val er:   ui.Response = ui.interact(u, ui.id_int(u, (c * 2 + 1)::u64), edge, ui.Sense{drag: true});
         if (er.hovered || er.held) { ui.set_cursor(u, io.Cursor.resize_h{}); }
-        if (er.held) { k.w[c] = geom.max(k.w[c] + er.drag.x, geom.max(col.min, 4.0)); }
+        if (er.held)               { k.w[c] = geom.max(k.w[c] + er.drag.x, geom.max(col.min, 4.0)); }
         x = x + k.w[c];
         c = c + 1;
     }

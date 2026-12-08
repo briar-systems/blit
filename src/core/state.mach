@@ -191,6 +191,18 @@ pub fun drop[T](s: *Store, id: u64) {
     remove(s, at);
 }
 
+# the next T kept after cursor, which starts at 0, or nil past the last
+#
+# entries must not be added or dropped while walking.
+pub fun next[T](s: *Store, cursor: *usize) *T {
+    for (@cursor < s.cap) {
+        val i: usize = @cursor;
+        @cursor = i + 1;
+        if (s.slots[i].used && s.slots[i].kind == $type_id(T)) { ret s.slots[i].data::*T; }
+    }
+    ret nil;
+}
+
 # keep the T an id keeps even while no frame reaches it
 pub fun pin[T](s: *Store, id: u64, on: bool) {
     val at: usize = find(s, id, $type_id(T));
@@ -226,12 +238,22 @@ test get__zeroed_kept_and_swept {
     val c: *Count = get[Count](?s, 7);
     if (c.n != 0) { ret 2; }
     c.n = 5;
-    if (get[Count](?s, 7).n != 5) { ret 3; }
+    if (get[Count](?s, 7).n != 5)   { ret 3; }
     if (get[u64](?s, 7) == c::*u64) { ret 4; }
     sweep(?s);
     sweep(?s);
     sweep(?s);
     if (find_of[Count](?s, 7) != nil) { ret 5; }
+    val d: *Count = get[Count](?s, 9);
+    d.n = 1;
+    var it:   usize  = 0;
+    var seen: u64    = 0;
+    var c2:   *Count = next[Count](?s, ?it);
+    for (c2 != nil) {
+        seen = seen + c2.n;
+        c2   = next[Count](?s, ?it);
+    }
+    if (seen != 1) { ret 6; }
     pin[u64](?s, 7, true);
     val fe: err[allo.Error] = free(?s);
     if (sel fe.err) { ret 1; }

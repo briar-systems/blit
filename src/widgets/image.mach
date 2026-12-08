@@ -1,11 +1,11 @@
 # a host texture shown at a size
 
-use std.types.bool.true;
 use blit.core.color;
 use blit.core.draw;
 use blit.core.geom;
 use blit.core.layout;
 use blit.core.ui;
+use std.types.bool.true;
 
 # texture tex drawn w x h logical pixels, whole and untinted
 pub fun image(u: *ui.Ui, tex: u64, w: f32, h: f32) ui.Response {

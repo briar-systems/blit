@@ -1,22 +1,34 @@
-# floating windows: moved by the title bar, resized from the corner, raised by a press
+# windows: floating, moved by the title bar, resized from the corner, raised
+# by a press, or docked into a dock space
 #
 # a window keeps its rect in the state store, seeded from Window.rect the
 # first time, and its title bar always stays reachable on screen. a close
 # button shows when the options carry an open flag, and clears it. draw the
 # content only while the window is open, and call end either way.
+#
+# the title bar is a drag source of KIND carrying the window's id, which a
+# dock space takes to dock the window. a docked window keeps a Docked under
+# its id: the dock writes where the window goes and the window writes what
+# its tab shows, so neither reaches into the other. while docked, begin draws
+# the window with no chrome into the rect its dock laid out, with the same
+# content code and ids as when it floats, and only while its tab is shown.
 
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
+use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_len;
 
 use blit.core.draw;
 use blit.core.geom;
 use blit.core.io;
 use blit.core.layer;
 use blit.core.layout;
+use blit.core.state;
 use th: blit.core.theme;
 use blit.core.ui;
+use blit.widgets.dnd;
 use blit.widgets.paint;
 use blit.widgets.probe;
 use allo: std.allocator;
@@ -24,6 +36,49 @@ use allo: std.allocator;
 # smallest size a resize leaves a window
 pub val MIN_W: f32 = 120.0;
 pub val MIN_H: f32 = 64.0;
+
+# the drag kind a window's title bar carries, its payload the window's id
+pub val KIND: str = "blit.window";
+
+# longest tab label a docked window keeps, in bytes
+pub val LABEL_MAX: usize = 64;
+
+# where a dock holds a window, kept under the window's id while it is docked
+# ---
+# id:       the window's id
+# node:     the dock leaf it sits in, 0 while it floats
+# rank:     its place among the leaf's tabs, lowest first
+# front:    its tab is the leaf's shown one
+# shut:     its tab's close mark was clicked, for its next begin to clear open
+# placed:   the stamp its dock last laid it out in
+# rect:     where it draws, below its leaf's tab bar
+# drawn:    the stamp it last drew in
+# closable: its tab shows a close mark
+# min:      the least size its leaf may take
+# label:    what its tab shows
+pub rec Docked {
+    id:       u64;
+    node:     u64;
+    rank:     f64;
+    front:    bool;
+    shut:     bool;
+    placed:   u64;
+    rect:     geom.Rect;
+    drawn:    u64;
+    closable: bool;
+    min:      geom.Vec2;
+    label:    [64]u8;
+}
+
+# this frame's stamp for Docked's placed and drawn, never 0
+pub fun stamp(u: *ui.Ui) u64 {
+    ret u.frame + 1;
+}
+
+# whether a dock laid a docked window out this frame or the one before, so its rect is current
+pub fun placed(u: *ui.Ui, dk: *Docked) bool {
+    ret dk.placed != 0 && dk.placed + 1 >= stamp(u);
+}
 
 # a window's options
 # ---
@@ -34,12 +89,21 @@ pub rec Window {
     open: *bool;
 }
 
+# an open window
+# ---
+# id:     its id
+# open:   its content draws this frame
+# docked: it draws in its dock's rect
+# rect:   the whole window
+# body:   below its title bar
+# layer:  the layer it draws in
 pub rec Win {
-    id:    u64;
-    open:  bool;
-    rect:  geom.Rect;
-    body:  geom.Rect;
-    layer: layer.Layer;
+    id:     u64;
+    open:   bool;
+    docked: bool;
+    rect:   geom.Rect;
+    body:   geom.Rect;
+    layer:  layer.Layer;
 }
 
 rec Kept {
@@ -55,31 +119,87 @@ fun reachable(u: *ui.Ui, r: geom.Rect) geom.Rect {
     ret o;
 }
 
+# float a window again with its title bar under p, at size when it never floated
+pub fun float(u: *ui.Ui, id: u64, p: geom.Vec2, size: geom.Vec2) {
+    val k: *Kept = ui.get[Kept](u, id);
+    if (!k.set) {
+        k.r   = geom.Rect{x: 0.0, y: 0.0, w: geom.max(size.x, MIN_W), h: geom.max(size.y, MIN_H)};
+        k.set = true;
+    }
+    k.r.x = p.x - k.r.w * 0.5;
+    k.r.y = p.y - u.theme.unit * 0.5;
+    layer.raise(u, id);
+    ui.redraw(u);
+}
+
+fun note(u: *ui.Ui, dk: *Docked, title: str, closable: bool) {
+    dk.drawn    = stamp(u);
+    dk.closable = closable;
+    dk.min      = geom.Vec2{x: MIN_W, y: MIN_H};
+    var n: usize = str_len(title);
+    if (n > LABEL_MAX - 1) {
+        n = LABEL_MAX - 1;
+        for (n > 0 && (title[n] & 0xC0) == 0x80) { n = n - 1; }
+    }
+    var i: usize = 0;
+    for (i < n) {
+        dk.label[i] = title[i];
+        i           = i + 1;
+    }
+    dk.label[n] = 0;
+}
+
+fun docked(u: *ui.Ui, title: str, w: Window, win: Win, dk: *Docked) Win {
+    var o: Win = win;
+    note(u, dk, title, w.open != nil);
+    if (!dk.front || !placed(u, dk)) { ret o; }
+    val r: geom.Rect = dk.rect;
+    o.layer = layer.begin(u, o.id, layer.Order.base{}, r);
+    ui.push_scope(u, o.id);
+    draw.rect(?u.dl, r, u.theme.overlay);
+    draw.push_clip(?u.dl, r);
+    layout.push(u, geom.pad(r, geom.edges(u.theme.pad)), ui.Axis.column{}, u.theme.gap);
+    o.open   = true;
+    o.docked = true;
+    o.rect   = r;
+    o.body   = r;
+    ret o;
+}
+
 # open a window titled title, its id and kept rect keyed by the title
 pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
-    val id: u64 = ui.id(u, title);
+    var id:  u64 = ui.id(u, title);
     var win: Win;
     win.id = id;
+    val dk: *Docked = state.find_of[Docked](?u.store, id);
+    if (dk != nil && dk.shut) {
+        dk.shut = false;
+        if (w.open != nil) { @w.open = false; }
+    }
     if (w.open != nil && !@w.open) { ret win; }
+    if (dk != nil && dk.node != 0) { ret docked(u, title, w, win, dk); }
     val k: *Kept = ui.get[Kept](u, id);
     if (!k.set) {
         k.r   = w.rect;
         k.set = true;
     }
-    k.r = reachable(u, k.r);
-    val l:   layer.Layer = layer.begin(u, id, layer.Order.window{}, k.r);
+    # the kept rect stays where it was put, and only the shown one is kept reachable,
+    # so a screen that is small for a frame moves nothing for good
+    var r:   geom.Rect   = reachable(u, k.r);
+    val l:   layer.Layer = layer.begin(u, id, layer.Order.window{}, r);
     val row: f32         = u.theme.unit;
     ui.push_scope(u, id);
-    var head: geom.Rect = geom.Rect{x: k.r.x, y: k.r.y, w: k.r.w, h: row};
+    var head: geom.Rect = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
     var xw:   f32       = 0.0;
     if (w.open != nil) { xw = row; }
     val hs: ui.Response = ui.interact(u, ui.id(u, "#title"), geom.Rect{x: head.x, y: head.y, w: head.w - xw, h: row}, ui.Sense{drag: true});
     if (hs.held) {
-        k.r.x = k.r.x + hs.drag.x;
-        k.r.y = k.r.y + hs.drag.y;
+        k.r.x = r.x + hs.drag.x;
+        k.r.y = r.y + hs.drag.y;
+        r     = reachable(u, k.r);
         ui.set_cursor(u, io.Cursor.move{});
     }
-    val r: geom.Rect = k.r;
+    val flying: bool = dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil);
     head = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
     paint.overlay(u, r);
     paint.title(u, r, title, xw);
@@ -103,6 +223,11 @@ pub fun end(u: *ui.Ui, win: Win) {
     if (!win.open) { ret; }
     val used: geom.Vec2 = layout.pop(u).used;
     draw.pop_clip(?u.dl);
+    if (win.docked) {
+        ui.pop_id(u);
+        layer.end(u, win.layer);
+        ret;
+    }
     val k:  *Kept       = ui.get[Kept](u, win.id);
     val g:  f32         = u.theme.unit * 0.75;
     val gr: geom.Rect   = geom.Rect{x: win.rect.x + win.rect.w - g, y: win.rect.y + win.rect.h - g, w: g, h: g};
@@ -155,9 +280,9 @@ test window__close_button_clears_open {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    var open: bool  = true;
-    val opts: Window = Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}, open: ?open};
-    val x: f32 = 50.0 + 200.0 - 10.0;
+    var open:  bool   = true;
+    val opts:  Window = Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}, open: ?open};
+    val x:     f32    = 50.0 + 200.0 - 10.0;
     var steps: [3]probe.Step;
     steps[0] = probe.at(x, 60.0);
     steps[1] = probe.press(x, 60.0);
