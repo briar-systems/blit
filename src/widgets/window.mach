@@ -8,7 +8,9 @@
 # it, a pinned window stays above every unpinned one and a locked one neither
 # moves, resizes nor docks. a close button shows when the options carry an
 # open flag, and clears it. draw the content only while the window is open,
-# and call end either way.
+# and call end either way. Win.header is the title bar's response after the
+# window took its own drag and collapse, for a context menu, a double click
+# or a tooltip of the app's.
 #
 # the title bar is a drag source of KIND carrying the window's id, which a
 # dock space takes to dock the window. a docked window keeps a Docked under
@@ -113,6 +115,7 @@ pub rec Window {
 # body:      below its title bar
 # layer:     the layer it draws in
 # fixed:     its edges do not resize it
+# header:    the title bar's response, a drag past dnd.THRESHOLD never a click, zero while docked or closed
 pub rec Win {
     id:        u64;
     open:      bool;
@@ -122,6 +125,7 @@ pub rec Win {
     body:      geom.Rect;
     layer:     layer.Layer;
     fixed:     bool;
+    header:    ui.Response;
 }
 
 # what a floating window keeps under its id, plain data that saves and loads
@@ -137,6 +141,38 @@ pub rec State {
     collapsed: bool;
     pinned:    bool;
     locked:    bool;
+}
+
+# where a press on the title bar began, kept under the title's id while held
+# ---
+# at:    where the pointer went down
+# moved: the pointer has since moved past dnd.THRESHOLD
+rec Grab {
+    at:    geom.Vec2;
+    moved: bool;
+}
+
+# the title bar's response as the app sees it, a release ending a drag not a click
+# ---
+# u:   the ui
+# hs:  the title bar's own response
+# ret: hs with the click of a drag taken out
+fun header(u: *ui.Ui, hs: ui.Response) ui.Response {
+    var o: ui.Response = hs;
+    if (!hs.pressed && !hs.held && !hs.clicked) { ret o; }
+
+    val g: *Grab = ui.get[Grab](u, hs.id);
+    if (hs.pressed) {
+        g.at    = u.mouse;
+        g.moved = false;
+    }
+
+    val dx: f32 = u.mouse.x - g.at.x;
+    val dy: f32 = u.mouse.y - g.at.y;
+    if (dx * dx + dy * dy > dnd.THRESHOLD * dnd.THRESHOLD) { g.moved = true; }
+    if (g.moved)                                           { o.clicked = false; }
+
+    ret o;
 }
 
 # a window's kept state, made and pinned the first time
@@ -326,6 +362,7 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     }
 
     if (!k.locked) { dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil); }
+    win.header = header(u, hs);
 
     paint.overlay(u, r);
     paint.title(u, r, title, row, xw);
@@ -538,6 +575,44 @@ fun step(u: *ui.Ui, t: f64, s: probe.Step) geom.Rect {
     ui.end(u);
 
     ret r;
+}
+
+# one frame of a window titled Tools with input s at time t, returning it
+#[testing]
+fun frame(u: *ui.Ui, t: f64, s: probe.Step) Win {
+    probe.begin(u, t, s);
+    val win: Win = begin(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}});
+    end(u, win);
+    ui.end(u);
+
+    ret win;
+}
+
+test window__header_reports_right_and_double_clicks_and_no_click_for_a_drag {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    frame(?u, 0.0, probe.at(100.0, 60.0));
+    val r1: Win = frame(?u, 0.1, probe.Step{x: 100.0, y: 60.0, pressed: io.BUTTON_RIGHT, down: io.BUTTON_RIGHT});
+    if (!r1.header.secondary || r1.header.rect.y != 50.0) { ret 2; }
+
+    # a click, then a second press soon after is a double click
+    frame(?u, 0.2, probe.release(100.0, 60.0));
+    frame(?u, 1.0, probe.press(100.0, 60.0));
+    val c: Win = frame(?u, 1.05, probe.release(100.0, 60.0));
+    if (!c.header.clicked) { ret 3; }
+    val d: Win = frame(?u, 1.1, probe.press(100.0, 60.0));
+    if (!d.header.double || !d.collapsed) { ret 4; }
+    frame(?u, 1.15, probe.release(100.0, 60.0));
+    state_of(?u, "Tools").collapsed = false;
+
+    # the window follows the drag, and its release is no click
+    frame(?u, 2.0, probe.press(100.0, 60.0));
+    val m: Win = frame(?u, 2.1, probe.Step{x: 130.0, y: 70.0, down: io.BUTTON_LEFT});
+    if (!m.header.held || m.header.drag.x != 30.0) { ret 5; }
+    val e: Win = frame(?u, 2.2, probe.release(130.0, 70.0));
+    if (e.header.clicked || e.rect.x != 80.0) { ret 6; }
 }
 
 test window__title_drag_moves_and_edges_resize {
