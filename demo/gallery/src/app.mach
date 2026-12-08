@@ -29,6 +29,8 @@ pub rec App {
     clicks:  u32;
     name:    [64]u8;
     buf:     w.Buffer;
+    secret:  [32]u8;
+    pw:      w.Buffer;
     count:   f32;
     pick:    usize;
     item:    usize;
@@ -48,6 +50,7 @@ pub fun init(s: *App) {
     s.rate    = 0.4;
     s.zoom    = 2.0;
     s.buf     = w.buffer(?s.name[0], 64);
+    s.pw      = w.buffer(?s.secret[0], 32);
     s.count   = 12.0;
     s.nbuf    = w.buffer(?s.notes[0], 256);
     s.inspect = true;
@@ -115,6 +118,7 @@ pub fun frame(u: *core.Ui, s: *App) {
     w.radio(u, "hex", ?s.shape, 1);
     core.layout.end(u);
     w.field(u, "name", ?s.buf, "this run");
+    w.field_with(u, "password", ?s.pw, w.Options{hint: "at most 16", masked: true, max: 16});
     w.progress(u, s.rate, "loading");
     val sec: w.Section = w.begin_section(u, "about");
     if (sec.open) {

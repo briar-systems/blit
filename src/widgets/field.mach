@@ -1,11 +1,12 @@
 # a single-line text field editing a caller-owned buffer
 #
 # the caller owns the bytes, so a field allocates nothing. the caret,
-# selection and scroll live in the state store under the field's id. typing,
-# the arrows (with shift to select and ctrl by word), home and end,
-# backspace and delete, select all, cut, copy and paste all work, and the
-# input method's preedit text shows at the caret. the editing calls are
-# public so other text widgets share them.
+# selection, scroll and undo history live in the state store under the
+# field's id. typing, the arrows (with shift to select and ctrl by word),
+# home and end, backspace and delete, select all, cut, copy, paste, undo and
+# redo all work, and the input method's preedit text shows at the caret. a
+# field can be masked for passwords, read only, or held to a length. the
+# editing calls are public so other text widgets share them.
 
 use std.types.bool.bool;
 use std.types.bool.false;
@@ -43,6 +44,133 @@ pub rec Edit {
     anchor: usize;
     scroll: geom.Vec2;
     paste:  bool;
+}
+
+# how keys edits
+# ---
+# MULTILINE: enter types a newline
+# READ_ONLY: selection and copy work, nothing edits
+# MASKED:    copy and cut are refused and words are not told apart, for a password
+pub val MULTILINE: u8 = 1;
+pub val READ_ONLY: u8 = 2;
+pub val MASKED:    u8 = 4;
+
+# bytes of text the undo history of one widget holds, across all its steps
+pub val HISTORY: usize = 960;
+
+# the undo and redo steps of a text widget, whole texts with their carets in
+# one pool: undo steps from the front, oldest first, and redo steps from the
+# back, which an undo step that needs their room drops. a step is a u16 length, the bytes, then the length again and the
+# caret, both u16, on the undo side, and the length, caret and bytes on the
+# redo side. the oldest undo steps go when the pool fills, and a text longer
+# than the pool clears it.
+# ---
+# pool:   the steps
+# undo:   bytes of undo steps at the front
+# redo:   bytes of redo steps at the back
+# typing: the last edit was typing, so more typing joins its step
+pub rec History {
+    pool:   [960]u8;
+    undo:   usize;
+    redo:   usize;
+    typing: bool;
+}
+
+fun get16(p: *u8) usize {
+    ret p[0]::usize | (p[1]::usize << 8);
+}
+
+fun put16(p: *u8, v: usize) {
+    p[0] = (v & 0xFF)::u8;
+    p[1] = ((v >> 8) & 0xFF)::u8;
+}
+
+fun push_undo(h: *History, b: *Buffer, caret: usize) {
+    val size: usize = b.len + 6;
+    if (size > HISTORY) {
+        h.undo = 0;
+        h.redo = 0;
+        ret;
+    }
+    for (h.undo + size > HISTORY - h.redo) {
+        if (h.undo == 0) {
+            h.redo = 0;
+            brk;
+        }
+        val first: usize = get16(?h.pool[0]) + 6;
+        memory.move[u8](?h.pool[0], ?h.pool[first], h.undo - first);
+        h.undo = h.undo - first;
+    }
+    put16(?h.pool[h.undo], b.len);
+    memory.copy[u8](?h.pool[h.undo + 2], b.data, b.len);
+    put16(?h.pool[h.undo + 2 + b.len], b.len);
+    put16(?h.pool[h.undo + 4 + b.len], caret);
+    h.undo = h.undo + size;
+}
+
+fun push_redo(h: *History, b: *Buffer, caret: usize) {
+    val size: usize = b.len + 4;
+    if (h.undo + size > HISTORY - h.redo) {
+        h.redo = 0;
+        if (h.undo + size > HISTORY) { ret; }
+    }
+    h.redo = h.redo + size;
+    val at: usize = HISTORY - h.redo;
+    put16(?h.pool[at], b.len);
+    put16(?h.pool[at + 2], caret);
+    memory.copy[u8](?h.pool[at + 4], b.data, b.len);
+}
+
+fun restore(b: *Buffer, e: *Edit, s: *u8, n: usize, caret: usize) {
+    var take: usize = n;
+    if (b.cap == 0)       { ret; }
+    if (take > b.cap - 1) { take = b.cap - 1; }
+    memory.copy[u8](b.data, s, take);
+    b.len         = take;
+    b.data[b.len] = 0;
+    e.caret       = caret;
+    if (e.caret > b.len) { e.caret = b.len; }
+    e.anchor = e.caret;
+}
+
+# keep the text before an edit as an undo step, joining a run of typing into one
+pub fun record(h: *History, b: *Buffer, e: *Edit, typing: bool) {
+    if (h == nil) { ret; }
+    if (!(typing && h.typing)) {
+        push_undo(h, b, e.caret);
+        h.redo = 0;
+    }
+    h.typing = typing;
+}
+
+# step back to the text before the last edit, returning whether there was one
+pub fun undo(h: *History, b: *Buffer, e: *Edit) bool {
+    if (h == nil || h.undo == 0) { ret false; }
+    val n:    usize = get16(?h.pool[h.undo - 4]);
+    val c:    usize = get16(?h.pool[h.undo - 2]);
+    val at:   usize = h.undo - 6 - n;
+    var keep: [960]u8;
+    memory.copy[u8](?keep[0], ?h.pool[at + 2], n);
+    h.undo = at;
+    push_redo(h, b, e.caret);
+    restore(b, e, ?keep[0], n, c);
+    h.typing = false;
+    ret true;
+}
+
+# step forward again after undo, returning whether there was a step
+pub fun redo(h: *History, b: *Buffer, e: *Edit) bool {
+    if (h == nil || h.redo == 0) { ret false; }
+    val at: usize = HISTORY - h.redo;
+    val n:  usize = get16(?h.pool[at]);
+    val c:  usize = get16(?h.pool[at + 2]);
+    h.redo = h.redo - (n + 4);
+    var keep: [960]u8;
+    memory.copy[u8](?keep[0], ?h.pool[at + 4], n);
+    push_undo(h, b, e.caret);
+    restore(b, e, ?keep[0], n, c);
+    h.typing = false;
+    ret true;
 }
 
 # a buffer over cap bytes at data, holding the NUL-terminated text already there
@@ -160,68 +288,104 @@ fun clip(e: *Edit, b: *Buffer) {
     if (e.anchor > b.len) { e.anchor = b.len; }
 }
 
-# apply this frame's typing and editing keys to a focused buffer, returning whether its text changed
-pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, multiline: bool) bool {
+fun word_l(b: *Buffer, i: usize, flags: u8) usize {
+    if ((flags & MASKED) != 0) { ret 0; }
+    ret word_left(b, i);
+}
+
+fun word_r(b: *Buffer, i: usize, flags: u8) usize {
+    if ((flags & MASKED) != 0) { ret b.len; }
+    ret word_right(b, i);
+}
+
+# apply this frame's typing and editing keys to a focused buffer, keeping undo steps in h when it is not nil, returning whether its text changed
+pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, h: *History, flags: u8) bool {
     clip(e, b);
     var changed: bool = false;
     val ctrl:    bool = (u.in.mods & (io.MOD_CTRL | io.MOD_SUPER)) != 0;
+    val shift:   bool = (u.in.mods & io.MOD_SHIFT) != 0;
+    val edits:   bool = (flags & READ_ONLY) == 0;
+    val multi:   bool = (flags & MULTILINE) != 0;
     if (e.paste && u.in.paste != nil) {
         e.paste = false;
-        changed = type_in(b, e, u.in.paste, str_len(u.in.paste)) || changed;
+        if (edits) {
+            record(h, b, e, false);
+            changed = type_in(b, e, u.in.paste, str_len(u.in.paste)) || changed;
+        }
     }
-    if (u.in.text != nil && !ctrl) {
+    if (u.in.text != nil && !ctrl && edits) {
         var n: usize = str_len(u.in.text);
         var s: str   = u.in.text;
-        if (!multiline) {
+        if (!multi) {
             var i: usize = 0;
             for (i < n && s[i] != '\n') { i = i + 1; }
             n = i;
         }
-        if (n > 0) { changed = type_in(b, e, s, n) || changed; }
+        if (n > 0) {
+            record(h, b, e, true);
+            changed = type_in(b, e, s, n) || changed;
+        }
     }
-    if (multiline && ui.key(u, io.KEY_ENTER)) { changed = type_in(b, e, "\n", 1) || changed; }
-    if (ui.key(u, io.KEY_BACKSPACE)) {
-        if (!cut_selection(b, e) && e.caret > 0) {
+    if (multi && edits && ui.key(u, io.KEY_ENTER)) {
+        record(h, b, e, false);
+        changed = type_in(b, e, "\n", 1) || changed;
+    }
+    if (edits && ui.key(u, io.KEY_BACKSPACE) && (e.caret != e.anchor || e.caret > 0)) {
+        record(h, b, e, false);
+        if (!cut_selection(b, e)) {
             var lo: usize = prev_cp(b, e.caret);
-            if (ctrl) { lo = word_left(b, e.caret); }
+            if (ctrl) { lo = word_l(b, e.caret, flags); }
             remove(b, lo, e.caret);
             e.caret  = lo;
             e.anchor = lo;
         }
         changed = true;
     }
-    if (ui.key(u, io.KEY_DELETE)) {
-        if (!cut_selection(b, e) && e.caret < b.len) {
+    if (edits && ui.key(u, io.KEY_DELETE) && (e.caret != e.anchor || e.caret < b.len)) {
+        record(h, b, e, false);
+        if (!cut_selection(b, e)) {
             var hi: usize = next_cp(b, e.caret);
-            if (ctrl) { hi = word_right(b, e.caret); }
+            if (ctrl) { hi = word_r(b, e.caret, flags); }
             remove(b, e.caret, hi);
         }
         changed = true;
     }
+    var moved: bool = false;
     if (ui.key(u, io.KEY_LEFT)) {
-        if (ctrl)                                                   { move_to(u, e, word_left(b, e.caret)); }
-        or ((u.in.mods & io.MOD_SHIFT) == 0 && e.caret != e.anchor) { move_to(u, e, sel_lo(e)); }
-        or                                                          { move_to(u, e, prev_cp(b, e.caret)); }
+        if (ctrl)                          { move_to(u, e, word_l(b, e.caret, flags)); }
+        or (!shift && e.caret != e.anchor) { move_to(u, e, sel_lo(e)); }
+        or                                 { move_to(u, e, prev_cp(b, e.caret)); }
+        moved = true;
     }
     if (ui.key(u, io.KEY_RIGHT)) {
-        if (ctrl)                                                   { move_to(u, e, word_right(b, e.caret)); }
-        or ((u.in.mods & io.MOD_SHIFT) == 0 && e.caret != e.anchor) { move_to(u, e, sel_hi(e)); }
-        or                                                          { move_to(u, e, next_cp(b, e.caret)); }
+        if (ctrl)                          { move_to(u, e, word_r(b, e.caret, flags)); }
+        or (!shift && e.caret != e.anchor) { move_to(u, e, sel_hi(e)); }
+        or                                 { move_to(u, e, next_cp(b, e.caret)); }
+        moved = true;
     }
-    if (!multiline) {
-        if (ui.key(u, io.KEY_HOME)) { move_to(u, e, 0); }
-        if (ui.key(u, io.KEY_END))  { move_to(u, e, b.len); }
+    if (!multi) {
+        if (ui.key(u, io.KEY_HOME)) {
+            move_to(u, e, 0);
+            moved = true;
+        }
+        if (ui.key(u, io.KEY_END)) {
+            move_to(u, e, b.len);
+            moved = true;
+        }
     }
+    if (ui.key(u, io.KEY_UP) || ui.key(u, io.KEY_DOWN) || ui.key(u, io.KEY_HOME) || ui.key(u, io.KEY_END)) { moved = true; }
+    if (moved && h != nil)                                                                                 { h.typing = false; }
     if (ctrl && ui.key(u, 'A')) {
         e.anchor = 0;
         e.caret  = b.len;
     }
-    if (ctrl && (ui.key(u, 'C') || ui.key(u, 'X'))) {
+    if (ctrl && (flags & MASKED) == 0 && (ui.key(u, 'C') || ui.key(u, 'X'))) {
         val lo: usize = sel_lo(e);
         val hi: usize = sel_hi(e);
         if (hi > lo) {
             ui.set_copy(u, ?b.data[lo], hi - lo);
-            if (ui.key(u, 'X')) {
+            if (edits && ui.key(u, 'X')) {
+                record(h, b, e, false);
                 remove(b, lo, hi);
                 e.caret  = lo;
                 e.anchor = lo;
@@ -229,15 +393,97 @@ pub fun keys(u: *ui.Ui, b: *Buffer, e: *Edit, multiline: bool) bool {
             }
         }
     }
-    if (ctrl && ui.key(u, 'V')) {
+    if (ctrl && edits && ui.key(u, 'V')) {
         ui.request_paste(u);
         e.paste = true;
     }
+    if (ctrl && edits && ui.key(u, 'Z')) {
+        if (shift) { changed = redo(h, b, e) || changed; }
+        or         { changed = undo(h, b, e) || changed; }
+    }
+    if (ctrl && edits && ui.key(u, 'Y')) { changed = redo(h, b, e) || changed; }
     ret changed;
+}
+
+# a field's options
+# ---
+# hint:      muted text shown while it is empty and unfocused, or nil
+# masked:    shows a bullet for each character and refuses copy and cut, for a password
+# read_only: selects and copies but never edits
+# max:       the most bytes it holds, 0 for the buffer's room
+pub rec Options {
+    hint:      str;
+    masked:    bool;
+    read_only: bool;
+    max:       usize;
+}
+
+# codepoints before byte i
+fun cps(b: *Buffer, i: usize) usize {
+    var n: usize = 0;
+    var j: usize = 0;
+    for (j < i && j < b.len) {
+        if (!cont(b.data[j])) { n = n + 1; }
+        j = j + 1;
+    }
+    ret n;
+}
+
+# the byte the k-th codepoint starts at
+fun byte_of(b: *Buffer, k: usize) usize {
+    var i: usize = 0;
+    var n: usize = 0;
+    for (i < b.len && n < k) {
+        i = next_cp(b, i);
+        n = n + 1;
+    }
+    ret i;
+}
+
+val BULLETS: [32]u8 = "********************************";
+
+# how a field shows its text: as it is, or a bullet per codepoint
+rec Shown {
+    masked: bool;
+    bullet: f32;
+}
+
+fun shown_x(u: *ui.Ui, sh: Shown, b: *Buffer, i: usize) f32 {
+    if (sh.masked) { ret sh.bullet * cps(b, i)::f32; }
+    ret text.width_n(?u.text, u.theme.font, u.scale, b.data, i);
+}
+
+fun shown_at(u: *ui.Ui, sh: Shown, b: *Buffer, x: f32) usize {
+    if (sh.masked) {
+        if (sh.bullet <= 0.0) { ret 0; }
+        ret byte_of(b, geom.max(geom.round(x / sh.bullet), 0.0)::usize);
+    }
+    ret text.index_at(?u.text, u.theme.font, u.scale, b.data, b.len, x);
+}
+
+fun shown_draw(u: *ui.Ui, sh: Shown, b: *Buffer, x: f32, y: f32) {
+    if (!sh.masked) {
+        text.draw_line(?u.text, ?u.dl, u.theme.font, b.data, b.len, x, y, u.theme.text);
+        ret;
+    }
+    var left: usize = cps(b, b.len);
+    var at:   f32   = x;
+    for (left > 0) {
+        var n: usize = left;
+        if (n > 32) { n = 32; }
+        text.draw_line(?u.text, ?u.dl, u.theme.font, ?BULLETS[0], n, at, y, u.theme.text);
+        at   = at + sh.bullet * n::f32;
+        left = left - n;
+    }
 }
 
 # a field labelled key on the right, changed when its text changes and clicked when enter submits it
 pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
+    ret field_with(u, key, b, Options{hint: hint});
+}
+
+# a field with options: masked, read only or held to a length
+pub fun field_with(u: *ui.Ui, key: str, b: *Buffer, o: Options) ui.Response {
     val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val r:   geom.Rect   = paint.labelled(u, row, key);
     var rs:  ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});
@@ -246,28 +492,43 @@ pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     val k:   f32         = u.scale;
     val pad: f32         = paint.margin(u);
     val box: geom.Rect   = geom.Rect{x: r.x + pad, y: r.y, w: geom.max(r.w - pad * 2.0, 1.0), h: r.h};
-    clip(e, b);
+    var v:   Buffer      = @b;
+    if (o.max > 0 && o.max + 1 < v.cap) {
+        v.cap = o.max + 1;
+        if (v.len + 1 > v.cap) { v.cap = v.len + 1; }
+    }
+    var flags: u8 = 0;
+    if (o.read_only) { flags = flags | READ_ONLY; }
+    if (o.masked)    { flags = flags | MASKED; }
+    var sh: Shown = Shown{masked: o.masked};
+    if (o.masked) { sh.bullet = text.width_n(?u.text, f, k, ?BULLETS[0], 1); }
+    clip(e, ?v);
     rs.clicked = false;
     if (rs.hovered) { ui.set_cursor(u, io.Cursor.text{}); }
     if (rs.pressed || rs.held) {
-        val at: usize = text.index_at(?u.text, f, k, b.data, b.len, u.mouse.x - box.x + e.scroll.x);
+        val at: usize = shown_at(u, sh, ?v, u.mouse.x - box.x + e.scroll.x);
         if (rs.pressed) {
             move_to(u, e, at);
             if (rs.double) {
                 e.anchor = 0;
-                e.caret  = b.len;
+                e.caret  = v.len;
             }
         }
         or { e.caret = at; }
     }
     if (rs.focused) {
-        rs.changed = keys(u, b, e, false);
+        var h: *History = nil;
+        if (!o.read_only)           { h = ui.get[History](u, rs.id); }
+        if (h != nil && rs.pressed) { h.typing = false; }
+        rs.changed = keys(u, ?v, e, h, flags);
         rs.clicked = ui.key(u, io.KEY_ENTER);
+        if (ui.key(u, io.KEY_ESCAPE)) { ui.unfocus(u); }
     }
-    val cx: f32 = text.width_n(?u.text, f, k, b.data, e.caret);
+    b.len = v.len;
+    val cx: f32 = shown_x(u, sh, ?v, e.caret);
     if (cx - e.scroll.x > box.w) { e.scroll.x = cx - box.w; }
     if (cx < e.scroll.x)         { e.scroll.x = cx; }
-    val full: f32 = text.width_n(?u.text, f, k, b.data, b.len);
+    val full: f32 = shown_x(u, sh, ?v, v.len);
     e.scroll.x = geom.clamp(e.scroll.x, 0.0, geom.max(full - box.w + 2.0, 0.0));
     paint.control(u, r, ui.Response{hovered: rs.hovered || rs.focused});
     draw.push_clip(?u.dl, box);
@@ -275,13 +536,13 @@ pub fun field(u: *ui.Ui, key: str, b: *Buffer, hint: str) ui.Response {
     val ty: f32 = r.y + (r.h - lh) * 0.5;
     val tx: f32 = box.x - e.scroll.x;
     if (rs.focused && e.caret != e.anchor) {
-        val a: f32 = text.width_n(?u.text, f, k, b.data, sel_lo(e));
-        val z: f32 = text.width_n(?u.text, f, k, b.data, sel_hi(e));
+        val a: f32 = shown_x(u, sh, ?v, sel_lo(e));
+        val z: f32 = shown_x(u, sh, ?v, sel_hi(e));
         draw.rect(?u.dl, geom.Rect{x: tx + a, y: ty, w: z - a, h: lh}, th.selection(?u.theme));
     }
-    if (b.len == 0 && !rs.focused && hint != nil) { text.draw_line(?u.text, ?u.dl, f, hint, str_len(hint), tx, ty, u.theme.muted); }
-    text.draw_line(?u.text, ?u.dl, f, b.data, b.len, tx, ty, u.theme.text);
-    if (rs.focused) {
+    if (v.len == 0 && !rs.focused && o.hint != nil) { text.draw_line(?u.text, ?u.dl, f, o.hint, str_len(o.hint), tx, ty, u.theme.muted); }
+    shown_draw(u, sh, ?v, tx, ty);
+    if (rs.focused && !o.read_only) {
         var px: f32 = 0.0;
         if (u.in.preedit != nil) {
             val pn: usize = str_len(u.in.preedit);
@@ -311,4 +572,28 @@ test edit__insert_remove_and_words {
     if (!cut_selection(?b, ?e) || b.len != 5 || bytes[5] != 0) { ret 4; }
     val took: usize = insert(?b, 5, "0123456789abcdef", 16);
     if (took != 10 || b.len != 15) { ret 5; }
+}
+
+test history__undo_and_redo_restore_texts_and_typing_joins {
+    var bytes: [32]u8;
+    bytes[0] = 0;
+    var b: Buffer = buffer(?bytes[0], 32);
+    var e: Edit;
+    var h: History;
+    record(?h, ?b, ?e, true);
+    type_in(?b, ?e, "ab", 2);
+    record(?h, ?b, ?e, true);
+    type_in(?b, ?e, "c", 1);
+    record(?h, ?b, ?e, false);
+    remove(?b, 0, 1);
+    e.caret  = 0;
+    e.anchor = 0;
+    if (!undo(?h, ?b, ?e) || b.len != 3 || bytes[0] != 'a') { ret 2; }
+    if (!undo(?h, ?b, ?e) || b.len != 0)                    { ret 3; }
+    if (undo(?h, ?b, ?e))                                   { ret 4; }
+    if (!redo(?h, ?b, ?e) || b.len != 3)                    { ret 5; }
+    if (!redo(?h, ?b, ?e) || b.len != 2 || bytes[0] != 'b') { ret 6; }
+    if (redo(?h, ?b, ?e))                                   { ret 7; }
+    record(?h, ?b, ?e, false);
+    if (h.redo != 0) { ret 8; }
 }

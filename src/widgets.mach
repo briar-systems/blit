@@ -21,6 +21,8 @@ fwd blit.widgets.progress.progress;
 fwd blit.widgets.separator.separator;
 fwd blit.widgets.image.image;
 fwd blit.widgets.field.field;
+fwd blit.widgets.field.field_with;
+fwd blit.widgets.field.Options;
 fwd blit.widgets.field.Buffer;
 fwd blit.widgets.field.buffer;
 fwd blit.widgets.panel.Panel;

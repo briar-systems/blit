@@ -80,7 +80,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
         }
         or (!rs.focused) { rs.changed = commit(k, v, rg); }
         or {
-            field.keys(u, ?b, ?k.edit, false);
+            field.keys(u, ?b, ?k.edit, nil, 0);
             k.len = b.len;
             if (rs.pressed) {
                 val at: usize = text.index_at(?u.text, u.theme.font, u.scale, ?k.bytes[0], k.len, u.mouse.x - box.x - paint.margin(u));

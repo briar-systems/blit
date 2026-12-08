@@ -169,7 +169,9 @@ pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response 
             if (ui.key(u, io.KEY_HOME)) { place(u, e, l.start); }
             or                          { place(u, e, l.end); }
         }
-        rs.changed = field.keys(u, b, e, true);
+        val h: *field.History = ui.get[field.History](u, rs.id);
+        if (rs.pressed) { h.typing = false; }
+        rs.changed = field.keys(u, b, e, h, field.MULTILINE);
     }
     var ci:      usize = 0;
     val cl:      Line  = locate(u, b, w, e.caret, ?ci);

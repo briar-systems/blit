@@ -191,7 +191,7 @@ Basic controls and containers are forwarded by name from `blit.widgets`.
 | slider, number | `slider(u, s, *f32, Range)`, `number(u, s, *f32, Range)` |
 | progress | `progress(u, frac, s)` |
 | select | `select(u, label, *usize, options, n)` |
-| field, text area | `field(u, label, *Buffer, hint)`, `textarea(u, key, *Buffer, h)` |
+| field, text area | `field(u, label, *Buffer, hint)`, `field_with(u, label, *Buffer, Options)` for masked, read only or a max length, `textarea(u, key, *Buffer, h)`. Both undo and redo with ctrl+z and ctrl+y |
 | list | `list(u, key, items, n, *usize, h)` |
 | image, separator | `image(u, tex, w, h)`, `separator(u)` |
 | panel | `begin_panel(u, key)` / `end_panel` |
