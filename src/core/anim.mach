@@ -9,6 +9,13 @@ use std.types.bool.true;
 
 use blit.core.ui;
 
+# an eased value kept under an id
+# ---
+# from:  where the current ease started
+# to:    the target it eases toward
+# start: when the current ease started
+# now:   the value this frame
+# set:   seeded with a first target
 rec Track {
     from:  f32;
     to:    f32;
@@ -17,12 +24,22 @@ rec Track {
     set:   bool;
 }
 
+# cubic ease out
+# ---
+# t:   progress, 0 to 1
+# ret: eased progress, 0 to 1
 fun out(t: f32) f32 {
     val r: f32 = 1.0 - t;
+
     ret 1.0 - r * r * r;
 }
 
 # the value an id eases toward target
+# ---
+# u:      the ui to get the value from
+# id:     the id of the value to get
+# target: the value to ease toward
+# ret:    the value at this frame, eased toward target
 pub fun value(u: *ui.Ui, id: u64, target: f32) f32 {
     val t: *Track = ui.get[Track](u, id);
     if (!t.set) {
@@ -32,33 +49,52 @@ pub fun value(u: *ui.Ui, id: u64, target: f32) f32 {
         t.now  = target;
         ret target;
     }
+
+    # new target
     if (t.to != target) {
         t.from  = t.now;
         t.to    = target;
         t.start = u.time;
     }
+
+    # no motion or settled
     val d: f32 = u.theme.motion;
     if (d <= 0.0 || t.now == t.to) {
         t.now = t.to;
         ret t.now;
     }
+
+    # done easing
     val k: f32 = (u.time - t.start)::f32 / d;
     if (k >= 1.0) {
         t.now = t.to;
         ret t.now;
     }
+
     t.now = t.from + (t.to - t.from) * out(k);
+
     ui.redraw(u);
+
     ret t.now;
 }
 
 # 0 to 1 as on turns true, 1 to 0 as it turns false
+# ---
+# u:   the ui to get the value from
+# id:  the id of the value to get
+# on:  the state to fade toward
+# ret: the value at this frame
 pub fun fade(u: *ui.Ui, id: u64, on: bool) f32 {
     if (on) { ret value(u, id, 1.0); }
+
     ret value(u, id, 0.0);
 }
 
 # jump an id's value to v with no easing
+# ---
+# u:  the ui holding the value
+# id: the id of the value
+# v:  the value to jump to
 pub fun snap(u: *ui.Ui, id: u64, v: f32) {
     val t: *Track = ui.get[Track](u, id);
     t.set  = true;
