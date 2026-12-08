@@ -9,7 +9,6 @@
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
-use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 use std.types.string.str_len;
@@ -384,32 +383,114 @@ fun near(u: *ui.Ui, p: *Plot, at: geom.Vec2, v: geom.Vec2, c: color.Color) {
     }
 }
 
-# a line through a series' points, a dot for one point
+# the series' points on screen, noting each for the range and the nearest point
+#
+# a series whose x never falls is thinned to two points a device pixel column
+# where it crowds more, so drawing it costs the plot's width at most.
 # ---
-# u: the ui to draw into
-# p: the plot
-# s: the series
-# c: the line's color
-fun stroke(u: *ui.Ui, p: *Plot, s: Series, c: color.Color) {
-    if (s.n == 0) { ret; }
+# u:   the ui to draw into
+# p:   the open plot
+# s:   the series, at least one point
+# c:   its mark's color
+# n:   receives how many points to draw
+# ret: the points in the ui's room for them, or nil when it had none
+fun screen(u: *ui.Ui, p: *Plot, s: Series, c: color.Color, n: *usize) *geom.Vec2 {
+    val pts: *geom.Vec2 = ui.points(u, s.n);
+    if (pts == nil) { ret nil; }
 
-    val r: res[*geom.Vec2, allo.Error] = allo.allocate[geom.Vec2](u.a, s.n);
-    if (sel r.err) { ret; }
-
-    val pts: *geom.Vec2 = r.ok;
-    var i:   usize      = 0;
+    # to_screen with its divisions taken out of the loop
+    val a:    geom.Rect = p.area;
+    val sx:   f32       = a.w / (p.x1 - p.x0);
+    val sy:   f32       = a.h / (p.y1 - p.y0);
+    val ox:   f32       = a.x - p.x0 * sx;
+    val oy:   f32       = a.y + a.h + p.y0 * sy;
+    var rise: bool      = true;
+    var i:    usize     = 0;
     for (i < s.n) {
         val v: geom.Vec2 = s.at(s.self, i);
         note(p, v);
-        pts[i] = to_screen(p, v);
-        near(u, p, pts[i], v, c);
+        pts[i] = geom.Vec2{x: ox + v.x * sx, y: oy - v.y * sy};
+        if (p.hovered)                        { near(u, p, pts[i], v, c); }
+        if (i > 0 && pts[i].x < pts[i - 1].x) { rise = false; }
         i = i + 1;
     }
 
-    if (s.n == 1) { draw.circle(?u.dl, pts[0], 2.0, c); }
-    or            { draw.polyline(?u.dl, pts, s.n, false, 2.0, c); }
+    @n = s.n;
+    if (rise) { @n = thin(pts, s.n, u.scale); }
 
-    allo.deallocate[geom.Vec2](u.a, pts, s.n);
+    ret pts;
+}
+
+# points crowding a device pixel column cut to the lowest and highest, in order
+# ---
+# pts: the points, x never falling, rewritten in place
+# n:   how many
+# k:   device pixels per logical pixel
+# ret: how many are kept, at the front of pts
+fun thin(pts: *geom.Vec2, n: usize, k: f32) usize {
+    var out: usize = 0;
+    var i:   usize = 0;
+    for (i < n) {
+        val col: f32   = geom.floor(pts[i].x * k);
+        var lo:  usize = i;
+        var hi:  usize = i;
+        var j:   usize = i + 1;
+        for (j < n && geom.floor(pts[j].x * k) == col) {
+            if (pts[j].y < pts[lo].y) { lo = j; }
+            if (pts[j].y > pts[hi].y) { hi = j; }
+            j = j + 1;
+        }
+
+        if (j - i <= 2) {
+            for (i < j) {
+                pts[out] = pts[i];
+                out      = out + 1;
+                i        = i + 1;
+            }
+        }
+        or {
+            # read both before writing, the writes may land on them
+            var first: geom.Vec2 = pts[lo];
+            var last:  geom.Vec2 = pts[hi];
+            if (hi < lo) {
+                first = pts[hi];
+                last  = pts[lo];
+            }
+            pts[out]     = first;
+            pts[out + 1] = last;
+            out          = out + 2;
+            i            = j;
+        }
+    }
+
+    ret out;
+}
+
+# a line through screen points, or a dot for one
+# ---
+# u:   the ui to draw into
+# pts: the points
+# n:   how many, at least one
+# c:   the line's color
+fun trace(u: *ui.Ui, pts: *geom.Vec2, n: usize, c: color.Color) {
+    if (n == 1) { draw.circle(?u.dl, pts[0], 2.0, c); }
+    or          { draw.trace(?u.dl, pts, n, 1.5, c); }
+}
+
+# a line through the series' points
+# ---
+# u: the ui to draw into
+# p: the open plot
+# s: the series
+# c: its mark's color
+fun stroke(u: *ui.Ui, p: *Plot, s: Series, c: color.Color) {
+    if (s.n == 0) { ret; }
+
+    var n:   usize      = 0;
+    val pts: *geom.Vec2 = screen(u, p, s, c, ?n);
+    if (pts == nil) { ret; }
+
+    trace(u, pts, n, c);
 }
 
 # the screen y of zero, held inside the y range
@@ -436,31 +517,16 @@ pub fun line(u: *ui.Ui, p: *Plot, s: Series) {
 # s: the series
 pub fun area(u: *ui.Ui, p: *Plot, s: Series) {
     val c: color.Color = mark(u, p, s);
+    if (s.n == 0) { ret; }
 
-    # fill down to the baseline at both ends, and keep zero in range
-    if (s.n >= 2) {
-        val base: f32       = baseline(p);
-        var pa:   path.Path = path.init(u.a);
-        val v0:   geom.Vec2 = to_screen(p, s.at(s.self, 0));
-        path.move(?pa, v0.x, base);
+    var n:   usize      = 0;
+    val pts: *geom.Vec2 = screen(u, p, s, c, ?n);
+    if (pts == nil) { ret; }
 
-        var i: usize = 0;
-        for (i < s.n) {
-            val q: geom.Vec2 = to_screen(p, s.at(s.self, i));
-            path.line(?pa, q.x, q.y);
-            i = i + 1;
-        }
-
-        val vn: geom.Vec2 = to_screen(p, s.at(s.self, s.n - 1));
-        path.line(?pa, vn.x, base);
-        path.close(?pa);
-        draw.fill_path(?u.dl, ?pa, geom.Vec2{}, 1.0, color.fade(c, 0.25));
-        path.free(?pa);
-
-        note(p, geom.Vec2{x: s.at(s.self, 0).x, y: 0.0});
-    }
-
-    stroke(u, p, s, c);
+    # keep zero in range, then fill down to it under the line
+    note(p, geom.Vec2{x: s.at(s.self, 0).x, y: 0.0});
+    draw.area(?u.dl, pts, n, baseline(p), color.fade(c, 0.25));
+    trace(u, pts, n, c);
 }
 
 # a bar from zero to each point, sized to the spacing of the points
@@ -620,11 +686,10 @@ pub fun sparkline(u: *ui.Ui, xs: *f32, n: usize, h: f32) ui.Response {
     }
     if (hi <= lo) { hi = lo + 1.0; }
 
-    val got: res[*geom.Vec2, allo.Error] = allo.allocate[geom.Vec2](u.a, n);
-    if (sel got.err) { ret rs; }
+    val pts: *geom.Vec2 = ui.points(u, n);
+    if (pts == nil) { ret rs; }
 
-    val pts: *geom.Vec2 = got.ok;
-    val in:  geom.Rect  = geom.inset(r, 1.5);
+    val in: geom.Rect = geom.inset(r, 1.5);
     i = 0;
     for (i < n) {
         val x: f32 = in.x + in.w * i::f32 / (n - 1)::f32;
@@ -633,8 +698,7 @@ pub fun sparkline(u: *ui.Ui, xs: *f32, n: usize, h: f32) ui.Response {
         i      = i + 1;
     }
 
-    draw.polyline(?u.dl, pts, n, false, 1.5, u.theme.primary);
-    allo.deallocate[geom.Vec2](u.a, pts, n);
+    draw.trace(?u.dl, pts, n, 1.5, u.theme.primary);
 
     ret rs;
 }
@@ -706,4 +770,22 @@ test plot__every_mark_draws_with_legend_and_hover {
     if (!p.has)                                   { ret 3; }
     if (p.x0 > -0.5 || p.y0 > -1.0 || p.y1 < 4.0) { ret 4; }
     if (u.dl.oom)                                 { ret 5; }
+}
+
+test thin__a_crowded_column_keeps_its_lowest_and_highest_in_order {
+    var pts: [7]geom.Vec2 = [7]geom.Vec2{
+        geom.vec2(0.1, 5.0),
+        geom.vec2(0.2, 9.0),
+        geom.vec2(0.3, 1.0),
+        geom.vec2(0.4, 4.0),
+        geom.vec2(1.0, 3.0),
+        geom.vec2(2.0, 2.0),
+        geom.vec2(2.5, 6.0)
+    };
+    val n: usize = thin(?pts[0], 7, 1.0);
+    if (n != 5) { ret 1; }
+    # the first column's high came before its low
+    if (pts[0].y != 9.0 || pts[1].y != 1.0) { ret 2; }
+    # columns of one or two are kept whole
+    if (pts[2].x != 1.0 || pts[3].x != 2.0 || pts[4].x != 2.5) { ret 3; }
 }

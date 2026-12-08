@@ -142,6 +142,7 @@ pub fun tick(at: *Atlas) {
 # ---
 # at:    atlas
 # index: page index below page_count
+#[inline("always")]
 pub fun touch(at: *Atlas, index: usize) {
     if (index < at.count) { at.pages[index].used = at.frame; }
 }
@@ -363,6 +364,7 @@ pub fun page_version(at: *Atlas, index: usize) u64 {
 # at:    atlas
 # index: page index below page_count
 # ret:   generation, 0 for an index out of range
+#[inline("always")]
 pub fun page_gen(at: *Atlas, index: usize) u32 {
     if (index >= at.count) { ret 0; }
 
