@@ -42,8 +42,8 @@ val out: core.Output = core.end(?u);
   viewers and anything else.
 
 <p>
-  <img src="doc/images/menu.png" alt="An open Edit menu with keyboard shortcuts over a panel in the light theme" width="408">
-  <img src="doc/images/dock.png" alt="A Log tab dragged over a dock space beside a color picker, its drop zones showing" width="408">
+  <img src="doc/images/viewer.png" alt="A wireframe torus in a canvas under a camera window" width="408">
+  <img src="doc/images/sketch.png" alt="Paint strokes on a canvas with its context menu open" width="408">
 </p>
 
 
