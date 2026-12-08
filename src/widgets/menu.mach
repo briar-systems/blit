@@ -74,7 +74,7 @@ pub fun keys(key: u32, mods: u8) Shortcut {
     ret Shortcut{key: key, mods: mods};
 }
 
-# deepest a chain of menus nests
+# deepest a chain of menus opens, menus nested deeper stay closed
 val DEPTH: usize = 8;
 
 # the kinds of menu on a chain
@@ -97,13 +97,28 @@ rec Level {
 
 # the menus begun and not yet ended this frame, outermost first
 # ---
-# n:     how many there are
-# at:    the menus
+# n:     how many there are, those past DEPTH counted but not kept
+# at:    the first DEPTH of them
 # frame: the frame they belong to
+# deep:  the closed level a menu past DEPTH reads as
 rec Chain {
     n:     usize;
     at:    [8]Level;
     frame: u64;
+    deep:  Level;
+}
+
+# the level at depth i, the closed stand-in past DEPTH
+# ---
+# c:   the chain
+# i:   the depth from 0
+# ret: the level
+fun level_at(c: *Chain, i: usize) *Level {
+    if (i < DEPTH) { ret ?c.at[i]; }
+
+    c.deep = Level{kind: DROP};
+
+    ret ?c.deep;
 }
 
 # what a menu keeps
@@ -140,7 +155,7 @@ fun chain(u: *ui.Ui) *Chain {
     ret c;
 }
 
-# begin a menu on the chain, dropped past DEPTH
+# begin a menu on the chain, counted but not kept past DEPTH
 # ---
 # u:    the ui holding the chain
 # id:   the menu's id
@@ -148,10 +163,9 @@ fun chain(u: *ui.Ui) *Chain {
 # open: it shows
 fun push_level(u: *ui.Ui, id: u64, kind: u8, open: bool) {
     val c: *Chain = chain(u);
-    if (c.n >= DEPTH) { ret; }
+    if (c.n < DEPTH) { c.at[c.n] = Level{id: id, kind: kind, open: open}; }
 
-    c.at[c.n] = Level{id: id, kind: kind, open: open};
-    c.n       = c.n + 1;
+    c.n = c.n + 1;
 }
 
 # end the innermost menu on the chain
@@ -164,7 +178,7 @@ fun pop_level(u: *ui.Ui) Level {
 
     c.n = c.n - 1;
 
-    ret c.at[c.n];
+    ret @level_at(c, c.n);
 }
 
 # the innermost menu on the chain
@@ -175,7 +189,7 @@ fun top(u: *ui.Ui) *Level {
     val c: *Chain = chain(u);
     if (c.n == 0) { ret nil; }
 
-    ret ?c.at[c.n - 1];
+    ret level_at(c, c.n - 1);
 }
 
 # the menu holding the innermost one
@@ -186,7 +200,7 @@ fun parent_of_top(u: *ui.Ui) *Level {
     val c: *Chain = chain(u);
     if (c.n < 2) { ret nil; }
 
-    ret ?c.at[c.n - 2];
+    ret level_at(c, c.n - 2);
 }
 
 # close every menu on the chain
@@ -195,7 +209,7 @@ fun parent_of_top(u: *ui.Ui) *Level {
 fun close_all(u: *ui.Ui) {
     val c: *Chain = chain(u);
     var i: usize  = 0;
-    for (i < c.n) {
+    for (i < c.n && i < DEPTH) {
         ui.get[Open](u, c.at[i].id).child = 0;
         if (c.at[i].kind == CONTEXT) { ui.get[Ctx](u, c.at[i].id).open = false; }
         i = i + 1;
@@ -330,7 +344,8 @@ pub fun end_bar(u: *ui.Ui, b: Bar) {
 fun opened(u: *ui.Ui, id: u64, anchor: geom.Rect, open: bool, po: *Open, kind: u8) Menu {
     ui.push_scope(u, id);
 
-    var o: bool        = open;
+    # past DEPTH a menu never opens
+    var o: bool        = open && chain(u).n < DEPTH;
     val p: popup.Popup = popup.begin(u, "menu", anchor, ?o);
     if (open && !o) { po.child = 0; }
 
@@ -618,4 +633,41 @@ test menu__shortcut_fires_closed_and_arrows_reach_an_item {
     step(?u, 0.6, keyed(0.6, io.KEY_DOWN, 0, ?k), ?at, ?clicked);
     if (!step(?u, 0.7, keyed(0.7, io.KEY_ENTER, 0, ?k), ?at, ?clicked) || !clicked) { ret 4; }
     if (step(?u, 0.8, probe.at(300.0, 250.0), ?at, ?clicked))                       { ret 5; }
+}
+
+test menu__chain_past_its_depth_stays_balanced {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    probe.begin(?u, 0.0, probe.at(1.0, 1.0));
+
+    var i: u64 = 0;
+    for (i < 12) {
+        push_level(?u, 100 + i, DROP, true);
+        i = i + 1;
+    }
+
+    # the menus past DEPTH read as closed
+    val deep: *Level = top(?u);
+    if (deep == nil || deep.open || deep.id != 0) { ret 2; }
+
+    i = 0;
+    for (i < 4) {
+        pop_level(?u);
+        i = i + 1;
+    }
+
+    # back within DEPTH, the kept levels come back in order
+    val kept: Level = pop_level(?u);
+    if (kept.id != 107 || !kept.open) { ret 3; }
+
+    i = 0;
+    for (i < 7) {
+        pop_level(?u);
+        i = i + 1;
+    }
+    if (top(?u) != nil) { ret 4; }
+
+    ui.end(?u);
 }
