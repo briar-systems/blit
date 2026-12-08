@@ -359,19 +359,21 @@ rec Section {
 # an edge of a filled contour, top to bottom, with the winding it adds and
 # the order it was made in
 # ---
-# x0: top x
-# y0: top y
-# x1: bottom x
-# y1: bottom y
-# w:  winding the edge adds, 1 or -1
-# id: the order the edge was made in
+# x0:  top x
+# y0:  top y
+# x1:  bottom x
+# y1:  bottom y
+# w:   winding the edge adds, 1 or -1
+# id:  the order the edge was made in
+# seg: the ring point the edge's segment starts from
 rec Edge {
-    x0: f32;
-    y0: f32;
-    x1: f32;
-    y1: f32;
-    w:  i32;
-    id: usize;
+    x0:  f32;
+    y0:  f32;
+    x1:  f32;
+    y1:  f32;
+    w:   i32;
+    id:  usize;
+    seg: usize;
 }
 
 # an active edge where it crosses a band: at its top, bottom and middle
@@ -399,6 +401,8 @@ rec Cross {
 # xlb: left x at the bottom
 # xra: right x at the top
 # xrb: right x at the bottom
+# el:  its left edge, in the sorted edges
+# er:  its right edge, in the sorted edges
 rec Trap {
     ya:  f32;
     yb:  f32;
@@ -406,6 +410,17 @@ rec Trap {
     xlb: f32;
     xra: f32;
     xrb: f32;
+    el:  usize;
+    er:  usize;
+}
+
+# a height where a trapezoid's corner sits partway along a ring segment
+# ---
+# seg: the ring point the segment starts from
+# y:   the height
+rec Split {
+    seg: usize;
+    y:   f32;
 }
 
 # the buffers shapes are built and tessellated in, reused across shapes
@@ -422,6 +437,7 @@ rec Trap {
 # act:   the edges the sweep's current band crosses, in order across it
 # cuts:  the heights inside the current band where its edges cross
 # traps: a fill's trapezoids
+# split: heights where trapezoid corners sit along a ring segment
 # bad:   1 once a buffer could not grow since begin, else 0
 pub rec Scratch {
     pts:   vec.Vector[geom.Vec2];
@@ -436,6 +452,7 @@ pub rec Scratch {
     act:   vec.Vector[Cross];
     cuts:  vec.Vector[f32];
     traps: vec.Vector[Trap];
+    split: vec.Vector[Split];
     bad:   u8;
 }
 
@@ -445,10 +462,11 @@ pub rec Scratch {
 # ret: the scratch
 pub fun init(a: *allo.Allocator) Scratch {
     ret Scratch{
-        pts:  vec.init[geom.Vec2](a), marks: vec.init[usize](a), shut: vec.init[u8](a),
-        line: vec.init[geom.Vec2](a), sects: vec.init[Section](a), ring: vec.init[geom.Vec2](a),
-        aux:  vec.init[geom.Vec2](a), edges: vec.init[Edge](a), ys: vec.init[f32](a),
-        act:  vec.init[Cross](a), cuts: vec.init[f32](a), traps: vec.init[Trap](a), bad: 0
+        pts:   vec.init[geom.Vec2](a), marks: vec.init[usize](a), shut: vec.init[u8](a),
+        line:  vec.init[geom.Vec2](a), sects: vec.init[Section](a), ring: vec.init[geom.Vec2](a),
+        aux:   vec.init[geom.Vec2](a), edges: vec.init[Edge](a), ys: vec.init[f32](a),
+        act:   vec.init[Cross](a), cuts: vec.init[f32](a), traps: vec.init[Trap](a),
+        split: vec.init[Split](a), bad: 0
     };
 }
 
@@ -470,6 +488,7 @@ pub fun free(sc: *Scratch) err[allo.Error] {
     keep(?first, vec.dnit[Cross](?sc.act));
     keep(?first, vec.dnit[f32](?sc.cuts));
     keep(?first, vec.dnit[Trap](?sc.traps));
+    keep(?first, vec.dnit[Split](?sc.split));
 
     ret first;
 }
@@ -1300,13 +1319,10 @@ pub fun fill(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
             val z: geom.Vec2 = sc.ring.data[first + (i + 1) % m];
             pushed(vec.push[f32](?sc.ys, a.y), sc);
 
-            val id: usize = sc.edges.len;
-            if (a.y < z.y) {
-                val e: Edge = Edge{x0: a.x, y0: a.y, x1: z.x, y1: z.y, w: 1, id: id};
-                pushed(vec.push[Edge](?sc.edges, e), sc);
-            }
-            or (a.y > z.y) {
-                val e: Edge = Edge{x0: z.x, y0: z.y, x1: a.x, y1: a.y, w: -1, id: id};
+            if (a.y != z.y) {
+                var e: Edge = down(a, z);
+                e.id  = sc.edges.len;
+                e.seg = first + i;
                 pushed(vec.push[Edge](?sc.edges, e), sc);
             }
             i = i + 1;
@@ -1320,8 +1336,12 @@ pub fun fill(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
     trapezoids(sc);
     if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
 
+    splits(sc);
+    if (sc.bad != 0) { ret err[allo.Error].err{allo.Error.exhausted{}}; }
+
     val nt:   usize           = sc.traps.len;
-    val room: err[allo.Error] = reserve(dl, nt * 4 + ringed * 2, nt * 6 + ringed * 6);
+    val np:   usize           = ringed + sc.split.len;
+    val room: err[allo.Error] = reserve(dl, nt * 4 + np * 2, nt * 6 + np * 6);
     if (sel room.err) { ret room; }
 
     # the solid interior
@@ -1336,7 +1356,8 @@ pub fun fill(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
         i = i + 1;
     }
 
-    # the feather ring around each contour
+    # the feather ring around each contour, through every trapezoid corner on it
+    var at: usize = 0;
     c = 0;
     for (c < sc.marks.len) {
         var m:     usize = 0;
@@ -1347,20 +1368,43 @@ pub fun fill(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
         val base: u32   = mesh_count(dl)::u32;
         var j:    usize = 0;
         for (j < m) {
-            val ri: geom.Vec2 = sc.ring.data[first + j];
-            val ro: geom.Vec2 = sc.aux.data[first + j];
+            val g:  usize     = first + j;
+            val gz: usize     = first + (j + 1) % m;
+            val ri: geom.Vec2 = sc.ring.data[g];
+            val ro: geom.Vec2 = sc.aux.data[g];
             dot(dl, b, ri.x, ri.y, 1.0::f32);
             dot(dl, b, ro.x, ro.y, 0.0::f32);
-            j = j + 1;
+
+            # this segment's splits, in the order the contour runs
+            for (at < sc.split.len && sc.split.data[at].seg < g) { at = at + 1; }
+            var hi: usize = at;
+            for (hi < sc.split.len && sc.split.data[hi].seg == g) { hi = hi + 1; }
+
+            val rz: geom.Vec2 = sc.ring.data[gz];
+            val oz: geom.Vec2 = sc.aux.data[gz];
+            val e:  Edge      = down(ri, rz);
+            var k:  usize     = 0;
+            for (k < hi - at) {
+                var y: f32 = sc.split.data[at + k].y;
+                if (ri.y > rz.y) { y = sc.split.data[hi - 1 - k].y; }
+                k = k + 1;
+                if (y <= e.y0 || y >= e.y1) { cnt; }
+
+                val f: f32 = (y - ri.y) / (rz.y - ri.y);
+                dot(dl, b, edge_x(e, y), y, 1.0::f32);
+                dot(dl, b, ro.x + (oz.x - ro.x) * f, ro.y + (oz.y - ro.y) * f, 0.0::f32);
+            }
+            at = hi;
+            j  = j + 1;
         }
 
-        j = 0;
-        for (j < m) {
-            val z:  usize = (j + 1) % m;
-            val qj: u32   = base + (j * 2)::u32;
-            val qz: u32   = base + (z * 2)::u32;
+        val n: u32 = (mesh_count(dl)::u32 - base) / 2;
+        var q: u32 = 0;
+        for (q < n) {
+            val qj: u32 = base + q * 2;
+            val qz: u32 = base + ((q + 1) % n) * 2;
             quad_tris(dl, qj, qz, qz + 1, qj + 1);
-            j = j + 1;
+            q = q + 1;
         }
     }
 
@@ -1373,7 +1417,72 @@ pub fun fill(dl: *Mesh, sc: *Scratch, b: *Brush) err[allo.Error] {
 # y:   the height
 # ret: x where the edge's line crosses y
 fun edge_x(e: Edge, y: f32) f32 {
+    # exact at the ends, so a corner there is the ring point itself
+    if (y == e.y0) { ret e.x0; }
+    if (y == e.y1) { ret e.x1; }
+
     ret e.x0 + (e.x1 - e.x0) * (y - e.y0) / (e.y1 - e.y0);
+}
+
+# the segment from a to z as an edge pointing down, so the interior and the
+# ring find the same x along it
+# ---
+# a:   where the segment starts
+# z:   where it ends, at a different height
+# ret: the edge, winding 1 when it runs down
+fun down(a: geom.Vec2, z: geom.Vec2) Edge {
+    if (a.y < z.y) { ret Edge{x0: a.x, y0: a.y, x1: z.x, y1: z.y, w: 1}; }
+
+    ret Edge{x0: z.x, y0: z.y, x1: a.x, y1: a.y, w: -1};
+}
+
+# order splits by segment, then by height
+# ---
+# a:   first split
+# b:   second split
+# ret: -1, 0 or 1 as a sorts before, with or after b
+fun by_seg(a: *Split, b: *Split) i64 {
+    if (a.seg < b.seg) { ret -1; }
+    if (a.seg > b.seg) { ret 1; }
+    if (a.y < b.y)     { ret -1; }
+    if (a.y > b.y)     { ret 1; }
+
+    ret 0;
+}
+
+# gather every trapezoid corner as a split of the ring segment it sits on,
+# sorted and without repeats
+# ---
+# sc: scratch whose split receives them
+fun splits(sc: *Scratch) {
+    vec.clear[Split](?sc.split);
+    pushed(vec.reserve[Split](?sc.split, sc.traps.len * 4), sc);
+    if (sc.bad != 0) { ret; }
+
+    val es: *Edge = sc.edges.data;
+    var i:  usize = 0;
+    for (i < sc.traps.len) {
+        val t: Trap = sc.traps.data[i];
+        vec.push[Split](?sc.split, Split{seg: es[t.el].seg, y: t.ya});
+        vec.push[Split](?sc.split, Split{seg: es[t.el].seg, y: t.yb});
+        vec.push[Split](?sc.split, Split{seg: es[t.er].seg, y: t.ya});
+        vec.push[Split](?sc.split, Split{seg: es[t.er].seg, y: t.yb});
+        i = i + 1;
+    }
+    sort.sort_by[Split](sc.split.data, sc.split.len, by_seg);
+
+    # drop repeats in place
+    var n: usize = 0;
+    i = 0;
+    for (i < sc.split.len) {
+        val x: Split = sc.split.data[i];
+        if (n == 0 || sc.split.data[n - 1].seg != x.seg || sc.split.data[n - 1].y != x.y) {
+            sc.split.data[n] = x;
+            n                = n + 1;
+        }
+        i = i + 1;
+    }
+    sc.split.len = n;
 }
 
 # order edges by their tops, then by the order they were made
@@ -1522,7 +1631,7 @@ fun band(sc: *Scratch, act: *Cross, n: usize, ya: f32, yb: f32) {
         or (prev != 0 && wind == 0) {
             val l: Cross = act[from];
             val r: Cross = act[k];
-            val t: Trap  = Trap{ya: ya, yb: yb, xla: l.xa, xlb: l.xb, xra: r.xa, xrb: r.xb};
+            val t: Trap  = Trap{ya: ya, yb: yb, xla: l.xa, xlb: l.xb, xra: r.xa, xrb: r.xb, el: l.e, er: r.e};
             pushed(vec.push[Trap](?sc.traps, t), sc);
         }
         k = k + 1;
@@ -1803,6 +1912,49 @@ test fill__nonzero_with_a_hole_and_overlaps {
     fill(?dl, ?sc, ?b);
 
     if (index_count(?dl) == 0) { ret 5; }
+
+    free(?sc);
+    mesh_free(?dl);
+
+    ret 0;
+}
+
+test fill__ring_meets_every_trapezoid_corner {
+    var a:  allo.Allocator;
+    var dl: Mesh;
+    var sc: Scratch;
+    if (!fixture(?a, ?dl, ?sc)) { ret 1; }
+
+    var b: Brush = solid(color.rgba(1.0::f32, 1.0::f32, 1.0::f32, 1.0::f32), 0.0::f32, 0.0::f32);
+
+    # a dart whose notch height cuts the long right side partway
+    begin(?sc);
+    point(?sc, 0.0::f32, 0.0::f32);
+    point(?sc, 30.0::f32, 17.0::f32);
+    point(?sc, 0.0::f32, 41.0::f32);
+    point(?sc, 9.0::f32, 23.0::f32);
+
+    val e: err[allo.Error] = fill(?dl, ?sc, ?b);
+    if (sel e.err)         { ret 2; }
+    if (sc.split.len == 0) { ret 3; }
+
+    # every interior corner is a ring vertex, bit for bit, so no t junction can crack
+    val p:  *Vert = mesh_data(?dl);
+    val nt: usize = sc.traps.len;
+    var v:  usize = 0;
+    for (v < nt * 4) {
+        var found: bool  = false;
+        var w:     usize = nt * 4;
+        for (w < mesh_count(?dl) && !found) {
+            found = p[w].x == p[v].x && p[w].y == p[v].y && p[w].a == 1.0::f32;
+            w     = w + 1;
+        }
+        if (!found) { ret 4; }
+        v = v + 1;
+    }
+
+    # coverage across the feather still sums to the true area
+    if (!close_to(coverage(?dl), 430.5::f32, 1.0::f32)) { ret 5; }
 
     free(?sc);
     mesh_free(?dl);
