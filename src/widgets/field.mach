@@ -61,8 +61,7 @@ pub val MULTILINE: u8 = 1;
 pub val READ_ONLY: u8 = 2;
 pub val MASKED:    u8 = 4;
 
-# bytes of text the undo history of one widget holds, across all its steps
-pub val HISTORY: usize = 960;
+pub val HISTORY: usize = 960; # bytes of text the undo history of one widget holds, across all its steps
 
 # the undo and redo steps of a text widget, whole texts with their carets in
 # one pool. undo steps fill from the front, oldest first, and redo steps from
@@ -648,8 +647,7 @@ fun byte_of(b: *Buffer, k: usize) usize {
     ret i;
 }
 
-# bullets drawn for masked text, up to 32 at a time
-val BULLETS: [32]u8 = "********************************";
+val BULLETS: [32]u8 = "********************************"; # bullets drawn for masked text, up to 32 at a time
 
 # how a field shows its text: as it is, or a bullet per codepoint
 # ---

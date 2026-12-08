@@ -92,8 +92,7 @@ test table__edge_drag_resizes_and_title_click_cycles_sort {
     if (sd.sort != 2) { ret 6; }
 }
 
-# most columns a table holds, more are not drawn
-pub val MAX_COLUMNS: usize = 64;
+pub val MAX_COLUMNS: usize = 64; # most columns a table holds, more are not drawn
 
 # one column of a table
 # ---

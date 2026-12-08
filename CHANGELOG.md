@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-08
+
+### Changed
+- Single constants carry their doc comment on the declaration's line, which mach 7.12 reads as its docstring, and runs of them read as aligned tables. The generated docs are unchanged apart from the version.
+
 ## [0.16.0] - 2026-12-08
 
 ### Added

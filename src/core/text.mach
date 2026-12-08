@@ -30,14 +30,9 @@ use gmap: std.collections.map;
 use std.memory;
 use std.text.utf8;
 
-# the codepoint drawn for bytes that are not valid utf-8
-pub val REPLACEMENT: u32 = 0xFFFD;
-
-# the codepoint that ends a line
-pub val NEWLINE: u32 = 10;
-
-# most faces one Text holds
-pub val SOURCE_MAX: usize = 16;
+pub val REPLACEMENT: u32   = 0xFFFD; # the codepoint drawn for bytes that are not valid utf-8
+pub val NEWLINE:     u32   = 10; # the codepoint that ends a line
+pub val SOURCE_MAX:  usize = 16; # most faces one Text holds
 
 # a face and a size in logical pixels
 # ---
@@ -97,8 +92,7 @@ rec Entry {
     at:     u64;
 }
 
-# slots in the hot cache, a power of two
-val HOT_SLOTS: u32 = 512;
+val HOT_SLOTS: u32 = 512; # slots in the hot cache, a power of two
 
 # one slot of the direct-mapped cache in front of the glyph map
 # ---
@@ -146,8 +140,7 @@ pub rec Text {
     oom:     u8;
 }
 
-# the longest line the run remembers shaping
-val LAST_MAX: usize = 256;
+val LAST_MAX: usize = 256; # the longest line the run remembers shaping
 
 # the line the run holds the shaping of
 #
@@ -1125,8 +1118,7 @@ pub fun draw_wrapped(t: *Text, l: *draw.List, f: Font, s: str, n: usize, x: f32,
     ret yy - y;
 }
 
-# U+2026 in utf-8, NUL-terminated
-val ELLIPSIS: [4]u8 = "\xE2\x80\xA6\0";
+val ELLIPSIS: [4]u8 = "\xE2\x80\xA6\0"; # U+2026 in utf-8, NUL-terminated
 
 # the ellipsis a font can draw
 # ---
@@ -1292,8 +1284,7 @@ test wrap__breaks_after_spaces {
     if (sel fe.err) { ret 1; }
 }
 
-# bytes text.number writes at most, the terminator included
-pub val NUMBER: usize = 32;
+pub val NUMBER: usize = 32; # bytes text.number writes at most, the terminator included
 
 # write v with a fixed number of decimal places into out, NUL-terminated
 # ---
