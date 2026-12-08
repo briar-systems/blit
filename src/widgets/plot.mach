@@ -42,7 +42,13 @@ pub rec Series {
     color: color.Color;
 }
 
-# the ranges shown, an axis fitting the data where lo equals hi, and whether to draw a grid
+# the ranges shown, an axis fitting the data where lo equals hi
+# ---
+# x_lo: the left of the x range
+# x_hi: the right of the x range
+# y_lo: the bottom of the y range
+# y_hi: the top of the y range
+# grid: draw grid lines at the ticks
 pub rec Axes {
     x_lo: f32;
     x_hi: f32;
@@ -51,12 +57,39 @@ pub rec Axes {
     grid: bool;
 }
 
+# one legend line
+# ---
+# label: the series' name
+# color: its mark's color
 rec Entry {
     label: str;
     color: color.Color;
 }
 
 # an open plot: its rects, the ranges shown and what the marks reported
+# ---
+# id:       the plot's id
+# rect:     the whole plot, labels included
+# area:     the data area the marks clip to
+# x0:       the left of the x range shown
+# x1:       the right of the x range shown
+# y0:       the bottom of the y range shown
+# y1:       the top of the y range shown
+# xs:       the x tick step
+# ys:       the y tick step
+# count:    series marked so far
+# lo:       the least point the marks reported
+# hi:       the greatest point the marks reported
+# seen:     the marks reported any point
+# hovered:  the pointer is over the data area
+# has:      a nearest point was found
+# near:     its distance to the pointer, squared with y weighted down
+# near_at:  its screen position
+# near_val: its data value
+# near_c:   its series' color
+# legend:   the labelled series
+# nlegend:  how many legend lines
+# rs:       the data area's response
 pub rec Plot {
     id:       u64;
     rect:     geom.Rect;
@@ -82,44 +115,78 @@ pub rec Plot {
     rs:       ui.Response;
 }
 
+# what a plot keeps between frames, the data bounds axes fit to
+# ---
+# lo:   the least point reported last frame
+# hi:   the greatest point reported last frame
+# seen: any point was reported
 rec Kept {
     lo:   geom.Vec2;
     hi:   geom.Vec2;
     seen: bool;
 }
 
+# the accessor of an f32 array, x being the index
+# ---
+# self: the array
+# i:    the index
+# ret:  the point (i, self[i])
 fun f32_at(self: ptr, i: usize) geom.Vec2 {
     ret geom.Vec2{x: i::f32, y: (self::*f32)[i]};
 }
 
+# the accessor of a point array
+# ---
+# self: the array
+# i:    the index
+# ret:  self[i]
 fun point_at(self: ptr, i: usize) geom.Vec2 {
     ret (self::*geom.Vec2)[i];
 }
 
 # a series of n values at x = 0, 1, 2 and on
+# ---
+# xs:  the values
+# n:   how many
+# ret: the series, unlabelled in the theme's color
 pub fun f32s(xs: *f32, n: usize) Series {
     ret Series{self: xs::ptr, n: n, at: f32_at};
 }
 
 # a series of n points
+# ---
+# ps:  the points
+# n:   how many
+# ret: the series, unlabelled in the theme's color
 pub fun points(ps: *geom.Vec2, n: usize) Series {
     ret Series{self: ps::ptr, n: n, at: point_at};
 }
 
 # a tick step near span / count on the 1, 2, 5 ladder
+# ---
+# span:  the range to divide
+# count: about how many ticks
+# ret:   the step
 fun nice(span: f32, count: f32) f32 {
     if (span <= 0.0 || count < 1.0) { ret 1.0; }
+
+    # the power of ten at or below raw
     val raw: f32 = span / count;
     var m:   f32 = 1.0;
     for (m * 10.0 <= raw) { m = m * 10.0; }
     for (m > raw) { m = m / 10.0; }
+
     if (raw <= m)       { ret m; }
     if (raw <= m * 2.0) { ret m * 2.0; }
     if (raw <= m * 5.0) { ret m * 5.0; }
+
     ret m * 10.0;
 }
 
 # decimal places that show a tick step exactly
+# ---
+# step: the tick step
+# ret:  places, at most 6
 fun places(step: f32) u8 {
     var p: u8  = 0;
     var s: f32 = step;
@@ -127,15 +194,28 @@ fun places(step: f32) u8 {
         s = s * 10.0;
         p = p + 1;
     }
+
     ret p;
 }
 
+# the range of one axis: the caller's, or the fitted one when lo equals hi
+# ---
+# lo:     the caller's low end
+# hi:     the caller's high end
+# fit_lo: the data's low end last frame
+# fit_hi: the data's high end last frame
+# seen:   the data reported any point
+# a:      the low end shown
+# z:      the high end shown
+# ret:    whether the axis fits the data
 fun range(lo: f32, hi: f32, fit_lo: f32, fit_hi: f32, seen: bool, a: *f32, z: *f32) bool {
     if (lo != hi) {
         @a = lo;
         @z = hi;
         ret false;
     }
+
+    # 0 to 1 until data arrives, widened when it is one value
     @a = 0.0;
     @z = 1.0;
     if (seen) {
@@ -146,22 +226,38 @@ fun range(lo: f32, hi: f32, fit_lo: f32, fit_hi: f32, seen: bool, a: *f32, z: *f
         @a = @a - 0.5;
         @z = @z + 0.5;
     }
+
     ret true;
 }
 
 # the screen point of a data point in an open plot
+# ---
+# p:   the plot
+# v:   the data point
+# ret: where it lands on screen
 pub fun to_screen(p: *Plot, v: geom.Vec2) geom.Vec2 {
     val a: geom.Rect = p.area;
-    ret geom.Vec2{x: a.x + (v.x - p.x0) / (p.x1 - p.x0) * a.w, y: a.y + a.h - (v.y - p.y0) / (p.y1 - p.y0) * a.h};
+    val x: f32       = a.x + (v.x - p.x0) / (p.x1 - p.x0) * a.w;
+    val y: f32       = a.y + a.h - (v.y - p.y0) / (p.y1 - p.y0) * a.h;
+
+    ret geom.Vec2{x: x, y: y};
 }
 
 # open a plot across the frame h tall and draw its axes. marks follow, then end
+# ---
+# u:    the ui to draw into
+# key:  the plot's id
+# h:    the plot's height
+# axes: the ranges and grid
+# ret:  the open plot, clipped to its data area
 pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
     var p: Plot;
     val r: geom.Rect = layout.next(u, layout.fill(), h);
     val k: *Kept     = ui.get[Kept](u, ui.id(u, key));
     p.id   = ui.id(u, key);
     p.rect = r;
+
+    # ranges, a fitted y snapped out to whole ticks
     range(axes.x_lo, axes.x_hi, k.lo.x, k.hi.x, k.seen, ?p.x0, ?p.x1);
     val fy: bool = range(axes.y_lo, axes.y_hi, k.lo.y, k.hi.y, k.seen, ?p.y0, ?p.y1);
     val lh: f32  = ui.line_height(u);
@@ -171,59 +267,89 @@ pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
         p.y1 = geom.ceil(p.y1 / p.ys) * p.ys;
         if (p.y1 <= p.y0) { p.y1 = p.y0 + p.ys; }
     }
+
+    # data area, clear of the y labels on the left and x labels below
     val yp:  u8  = places(p.ys);
     var b0:  [32]u8;
     var b1:  [32]u8;
-    val lw:  f32 = geom.max(ui.text_width(u, text.number(?b0, p.y0::f64, yp)), ui.text_width(u, text.number(?b1, p.y1::f64, yp))) + u.theme.gap;
+    val w0:  f32 = ui.text_width(u, text.number(?b0, p.y0::f64, yp));
+    val w1:  f32 = ui.text_width(u, text.number(?b1, p.y1::f64, yp));
+    val lw:  f32 = geom.max(w0, w1) + u.theme.gap;
     val gap: f32 = u.theme.gap;
-    p.area = geom.Rect{x: r.x + lw, y: r.y + lh * 0.5, w: geom.max(r.w - lw - gap, 1.0), h: geom.max(r.h - lh * 1.5 - gap * 0.5, 1.0)};
+    val aw:  f32 = geom.max(r.w - lw - gap, 1.0);
+    val ah:  f32 = geom.max(r.h - lh * 1.5 - gap * 0.5, 1.0);
+    p.area = geom.Rect{x: r.x + lw, y: r.y + lh * 0.5, w: aw, h: ah};
     p.xs   = nice(p.x1 - p.x0, geom.max(p.area.w / (lw + gap * 4.0), 1.0));
+
     val xp:    u8          = places(p.xs);
     val a:     geom.Rect   = p.area;
     val faint: color.Color = color.fade(u.theme.border, 0.6);
-    var v:     f32         = geom.ceil(p.y0 / p.ys - 0.001) * p.ys;
-    var i:     usize       = 0;
+
+    # y ticks
+    var v: f32   = geom.ceil(p.y0 / p.ys - 0.001) * p.ys;
+    var i: usize = 0;
     for (v <= p.y1 + p.ys * 0.001 && i < 64) {
         val y: f32 = to_screen(?p, geom.Vec2{x: p.x0, y: v}).y;
         if (axes.grid) { draw.rect(?u.dl, geom.Rect{x: a.x, y: y, w: a.w, h: 1.0}, faint); }
+
         var buf: [32]u8;
         val s:   str = text.number(?buf, v::f64, yp);
         val tw:  f32 = ui.text_width(u, s);
         ui.label(u, s, geom.Vec2{x: a.x - gap - tw, y: y - lh * 0.5}, u.theme.muted);
+
         v = v + p.ys;
         i = i + 1;
     }
+
+    # x ticks
     v = geom.ceil(p.x0 / p.xs - 0.001) * p.xs;
     i = 0;
     for (v <= p.x1 + p.xs * 0.001 && i < 64) {
         val x: f32 = to_screen(?p, geom.Vec2{x: v, y: p.y0}).x;
         if (axes.grid) { draw.rect(?u.dl, geom.Rect{x: x, y: a.y, w: 1.0, h: a.h}, faint); }
+
         var buf: [32]u8;
         val s:   str = text.number(?buf, v::f64, xp);
         val tw:  f32 = ui.text_width(u, s);
         ui.label(u, s, geom.Vec2{x: x - tw * 0.5, y: a.y + a.h + gap * 0.5}, u.theme.muted);
+
         v = v + p.xs;
         i = i + 1;
     }
+
     draw.stroke(?u.dl, geom.expand(a, 1.0), geom.radii(0.0), u.theme.border_w, u.theme.border);
+
     p.rs      = ui.interact(u, p.id, a, ui.Sense{});
     p.hovered = ui.hovering(u, a);
     p.near    = 1.0e12;
     draw.push_clip(?u.dl, a);
+
     ret p;
 }
 
+# start a series' mark: its color, and a legend line when labelled
+# ---
+# u:   the ui whose theme gives default colors
+# p:   the plot
+# s:   the series
+# ret: the color to mark it in
 fun mark(u: *ui.Ui, p: *Plot, s: Series) color.Color {
     var c: color.Color = s.color;
     if (c.a <= 0.0) { c = th.series(?u.theme, p.count); }
     p.count = p.count + 1;
+
     if (s.label != nil && str_len(s.label) > 0 && p.nlegend < 8) {
         p.legend[p.nlegend] = Entry{label: s.label, color: c};
         p.nlegend           = p.nlegend + 1;
     }
+
     ret c;
 }
 
+# grow the reported data bounds to hold v
+# ---
+# p: the plot
+# v: the data point
 fun note(p: *Plot, v: geom.Vec2) {
     if (!p.seen) {
         p.lo   = v;
@@ -231,12 +357,21 @@ fun note(p: *Plot, v: geom.Vec2) {
         p.seen = true;
         ret;
     }
+
     p.lo = geom.Vec2{x: geom.min(p.lo.x, v.x), y: geom.min(p.lo.y, v.y)};
     p.hi = geom.Vec2{x: geom.max(p.hi.x, v.x), y: geom.max(p.hi.y, v.y)};
 }
 
+# keep the point nearest the pointer, vertical distance counting half
+# ---
+# u:  the ui holding the pointer
+# p:  the plot
+# at: the point on screen
+# v:  the point's data value
+# c:  its series' color
 fun near(u: *ui.Ui, p: *Plot, at: geom.Vec2, v: geom.Vec2, c: color.Color) {
     if (!p.hovered) { ret; }
+
     val dx: f32 = at.x - u.mouse.x;
     val dy: f32 = at.y - u.mouse.y;
     val d:  f32 = dx * dx + dy * dy * 0.25;
@@ -249,10 +384,18 @@ fun near(u: *ui.Ui, p: *Plot, at: geom.Vec2, v: geom.Vec2, c: color.Color) {
     }
 }
 
+# a line through a series' points, a dot for one point
+# ---
+# u: the ui to draw into
+# p: the plot
+# s: the series
+# c: the line's color
 fun stroke(u: *ui.Ui, p: *Plot, s: Series, c: color.Color) {
     if (s.n == 0) { ret; }
+
     val r: res[*geom.Vec2, allo.Error] = allo.allocate[geom.Vec2](u.a, s.n);
     if (sel r.err) { ret; }
+
     val pts: *geom.Vec2 = r.ok;
     var i:   usize      = 0;
     for (i < s.n) {
@@ -262,57 +405,86 @@ fun stroke(u: *ui.Ui, p: *Plot, s: Series, c: color.Color) {
         near(u, p, pts[i], v, c);
         i = i + 1;
     }
+
     if (s.n == 1) { draw.circle(?u.dl, pts[0], 2.0, c); }
     or            { draw.polyline(?u.dl, pts, s.n, false, 2.0, c); }
+
     allo.deallocate[geom.Vec2](u.a, pts, s.n);
 }
 
+# the screen y of zero, held inside the y range
+# ---
+# p:   the plot
+# ret: the baseline bars and areas grow from
 fun baseline(p: *Plot) f32 {
     ret to_screen(p, geom.Vec2{x: p.x0, y: geom.clamp(0.0, p.y0, p.y1)}).y;
 }
 
 # a line through the series' points
+# ---
+# u: the ui to draw into
+# p: the open plot
+# s: the series
 pub fun line(u: *ui.Ui, p: *Plot, s: Series) {
     stroke(u, p, s, mark(u, p, s));
 }
 
 # a line with the area under it down to zero filled
+# ---
+# u: the ui to draw into
+# p: the open plot
+# s: the series
 pub fun area(u: *ui.Ui, p: *Plot, s: Series) {
     val c: color.Color = mark(u, p, s);
+
+    # fill down to the baseline at both ends, and keep zero in range
     if (s.n >= 2) {
         val base: f32       = baseline(p);
         var pa:   path.Path = path.init(u.a);
         val v0:   geom.Vec2 = to_screen(p, s.at(s.self, 0));
         path.move(?pa, v0.x, base);
+
         var i: usize = 0;
         for (i < s.n) {
             val q: geom.Vec2 = to_screen(p, s.at(s.self, i));
             path.line(?pa, q.x, q.y);
             i = i + 1;
         }
+
         val vn: geom.Vec2 = to_screen(p, s.at(s.self, s.n - 1));
         path.line(?pa, vn.x, base);
         path.close(?pa);
         draw.fill_path(?u.dl, ?pa, geom.Vec2{}, 1.0, color.fade(c, 0.25));
         path.free(?pa);
+
         note(p, geom.Vec2{x: s.at(s.self, 0).x, y: 0.0});
     }
+
     stroke(u, p, s, c);
 }
 
 # a bar from zero to each point, sized to the spacing of the points
+# ---
+# u: the ui to draw into
+# p: the open plot
+# s: the series
 pub fun bars(u: *ui.Ui, p: *Plot, s: Series) {
     val c: color.Color = mark(u, p, s);
     if (s.n == 0) { ret; }
+
+    # mean spacing of the points
     var gap: f32 = 1.0;
     if (s.n > 1)    { gap = geom.abs(s.at(s.self, s.n - 1).x - s.at(s.self, 0).x) / (s.n - 1)::f32; }
     if (gap <= 0.0) { gap = 1.0; }
+
     val base: f32   = baseline(p);
     var i:    usize = 0;
     for (i < s.n) {
         val v: geom.Vec2 = s.at(s.self, i);
         note(p, geom.Vec2{x: v.x - gap * 0.5, y: 0.0});
         note(p, geom.Vec2{x: v.x + gap * 0.5, y: v.y});
+
+        # bars take four fifths of the spacing
         val a:    geom.Vec2   = to_screen(p, geom.Vec2{x: v.x - gap * 0.4, y: v.y});
         val z:    geom.Vec2   = to_screen(p, geom.Vec2{x: v.x + gap * 0.4, y: v.y});
         val top:  f32         = geom.min(a.y, base);
@@ -321,11 +493,16 @@ pub fun bars(u: *ui.Ui, p: *Plot, s: Series) {
         if (p.hovered && geom.contains(bar, u.mouse)) { face = th.hover(?u.theme, c); }
         draw.rect(?u.dl, bar, face);
         near(u, p, geom.Vec2{x: a.x + bar.w * 0.5, y: a.y}, v, c);
+
         i = i + 1;
     }
 }
 
 # a dot at each point
+# ---
+# u: the ui to draw into
+# p: the open plot
+# s: the series
 pub fun scatter(u: *ui.Ui, p: *Plot, s: Series) {
     val c: color.Color = mark(u, p, s);
     var i: usize       = 0;
@@ -339,6 +516,12 @@ pub fun scatter(u: *ui.Ui, p: *Plot, s: Series) {
     }
 }
 
+# copy s onto out from at, cut to fit and NUL terminated
+# ---
+# out: the buffer
+# at:  where to start writing
+# s:   the text to append
+# ret: the new end of the text
 fun append(out: *[64]u8, at: usize, s: str) usize {
     var i: usize = at;
     var j: usize = 0;
@@ -348,26 +531,37 @@ fun append(out: *[64]u8, at: usize, s: str) usize {
         j         = j + 1;
     }
     out[0][i] = 0;
+
     ret i;
 }
 
 # close a plot, showing the nearest point and the legend
+# ---
+# u:   the ui the plot is in
+# p:   the open plot
+# ret: the data area's response
 pub fun end(u: *ui.Ui, p: *Plot) ui.Response {
     draw.pop_clip(?u.dl);
+
     val k: *Kept = ui.get[Kept](u, p.id);
     k.lo   = p.lo;
     k.hi   = p.hi;
     k.seen = p.seen;
+
     val lh:  f32 = ui.line_height(u);
     val gap: f32 = u.theme.gap;
+
+    # nearest point, ringed with an x, y tip
     if (p.has) {
         draw.ring(?u.dl, p.near_at, 5.0, 2.0, p.near_c);
+
         var tip: [64]u8;
         var xb:  [32]u8;
         var yb:  [32]u8;
         var n:   usize = append(?tip, 0, text.number(?xb, p.near_val.x::f64, places(p.xs) + 1));
         n = append(?tip, n, ", ");
         n = append(?tip, n, text.number(?yb, p.near_val.y::f64, places(p.ys) + 1));
+
         val tw:  f32       = ui.text_width(u, ?tip[0]);
         var box: geom.Rect = geom.Rect{x: p.near_at.x + 8.0, y: p.near_at.y - lh - 12.0, w: tw + gap * 2.0, h: lh + gap};
         box = geom.keep_inside(box, p.rect);
@@ -375,6 +569,8 @@ pub fun end(u: *ui.Ui, p: *Plot) ui.Response {
         draw.stroke(?u.dl, box, geom.radii(u.theme.radius), u.theme.border_w, u.theme.border);
         ui.label(u, ?tip[0], geom.Vec2{x: box.x + gap, y: box.y + gap * 0.5}, u.theme.text);
     }
+
+    # legend in the top right of the data area
     if (p.nlegend > 0) {
         var w: f32   = 0.0;
         var i: usize = 0;
@@ -382,25 +578,38 @@ pub fun end(u: *ui.Ui, p: *Plot) ui.Response {
             w = geom.max(w, ui.text_width(u, p.legend[i].label));
             i = i + 1;
         }
+
         val sw:  f32       = lh * 0.6;
-        val box: geom.Rect = geom.Rect{x: p.area.x + p.area.w - w - sw - gap * 3.0, y: p.area.y + gap, w: w + sw + gap * 2.0 + gap, h: lh * p.nlegend::f32 + gap};
+        val bx:  f32       = p.area.x + p.area.w - w - sw - gap * 3.0;
+        val bw:  f32       = w + sw + gap * 2.0 + gap;
+        val box: geom.Rect = geom.Rect{x: bx, y: p.area.y + gap, w: bw, h: lh * p.nlegend::f32 + gap};
         draw.round(?u.dl, box, geom.radii(u.theme.radius), color.fade(u.theme.overlay, 0.9));
+
         i = 0;
         for (i < p.nlegend) {
-            val y: f32 = box.y + gap * 0.5 + lh * i::f32;
-            draw.round(?u.dl, geom.Rect{x: box.x + gap, y: y + (lh - sw) * 0.5, w: sw, h: sw}, geom.radii(2.0), p.legend[i].color);
+            val y:  f32       = box.y + gap * 0.5 + lh * i::f32;
+            val ch: geom.Rect = geom.Rect{x: box.x + gap, y: y + (lh - sw) * 0.5, w: sw, h: sw};
+            draw.round(?u.dl, ch, geom.radii(2.0), p.legend[i].color);
             ui.label(u, p.legend[i].label, geom.Vec2{x: box.x + gap * 2.0 + sw, y: y}, u.theme.text);
             i = i + 1;
         }
     }
+
     ret p.rs;
 }
 
 # a bare line of n values across the frame h tall, scaled to their range
+# ---
+# u:   the ui to draw into
+# xs:  the values, their address also the line's id
+# n:   how many
+# h:   the line's height
+# ret: the line's response this frame
 pub fun sparkline(u: *ui.Ui, xs: *f32, n: usize, h: f32) ui.Response {
     val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(h));
     val rs: ui.Response = ui.interact(u, ui.id_int(u, xs::usize::u64), r, ui.Sense{});
     if (n < 2) { ret rs; }
+
     var lo: f32   = xs[0];
     var hi: f32   = xs[0];
     var i:  usize = 1;
@@ -410,27 +619,37 @@ pub fun sparkline(u: *ui.Ui, xs: *f32, n: usize, h: f32) ui.Response {
         i  = i + 1;
     }
     if (hi <= lo) { hi = lo + 1.0; }
+
     val got: res[*geom.Vec2, allo.Error] = allo.allocate[geom.Vec2](u.a, n);
     if (sel got.err) { ret rs; }
+
     val pts: *geom.Vec2 = got.ok;
     val in:  geom.Rect  = geom.inset(r, 1.5);
     i = 0;
     for (i < n) {
-        pts[i] = geom.Vec2{x: in.x + in.w * i::f32 / (n - 1)::f32, y: in.y + in.h - (xs[i] - lo) / (hi - lo) * in.h};
+        val x: f32 = in.x + in.w * i::f32 / (n - 1)::f32;
+        val y: f32 = in.y + in.h - (xs[i] - lo) / (hi - lo) * in.h;
+        pts[i] = geom.Vec2{x: x, y: y};
         i      = i + 1;
     }
+
     draw.polyline(?u.dl, pts, n, false, 1.5, u.theme.primary);
     allo.deallocate[geom.Vec2](u.a, pts, n);
+
     ret rs;
 }
 
+# one frame of a fitted line plot of three values
 #[testing]
 fun frame(u: *ui.Ui, t: f64, xs: *f32) Plot {
     probe.begin(u, t, probe.at(1.0, 1.0));
+
     var p: Plot = begin(u, "p", layout.px(200.0), Axes{});
     line(u, ?p, f32s(xs, 3));
     end(u, ?p);
+
     ui.end(u);
+
     ret p;
 }
 
@@ -438,15 +657,20 @@ test plot__fits_its_range_to_the_data {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
+
     var xs: [3]f32;
     xs[0] = 1.0;
     xs[1] = 5.0;
     xs[2] = 3.0;
+
+    # no data seen on the first frame
     val p0: Plot = frame(?u, 0.0, ?xs[0]);
     if (p0.x0 != 0.0 || p0.x1 != 1.0) { ret 2; }
+
     val p1: Plot = frame(?u, 0.1, ?xs[0]);
     if (p1.x0 != 0.0 || p1.x1 != 2.0)                      { ret 3; }
     if (p1.y0 > 1.0 || p1.y1 < 5.0 || p1.y1 - p1.y0 > 8.0) { ret 4; }
+
     val s: geom.Vec2 = to_screen(?p1, geom.Vec2{x: 2.0, y: p1.y1});
     if (s.x != p1.area.x + p1.area.w || s.y != p1.area.y) { ret 5; }
 }
@@ -455,11 +679,13 @@ test plot__every_mark_draws_with_legend_and_hover {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
+
     var xs: [4]f32;
     xs[0] = -1.0;
     xs[1] = 2.0;
     xs[2] = 4.0;
     xs[3] = 3.0;
+
     var k: usize = 0;
     var p: Plot;
     for (k < 3) {
@@ -475,6 +701,7 @@ test plot__every_mark_draws_with_legend_and_hover {
         ui.end(?u);
         k = k + 1;
     }
+
     if (p.nlegend != 2 || p.count != 3)           { ret 2; }
     if (!p.has)                                   { ret 3; }
     if (p.x0 > -0.5 || p.y0 > -1.0 || p.y1 < 4.0) { ret 4; }

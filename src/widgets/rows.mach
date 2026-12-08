@@ -60,33 +60,58 @@ pub rec Rows {
     applied: bool;
 }
 
+# what a rows view keeps between frames
+# ---
+# off: the scroll offset
 rec Kept {
     off: f64;
 }
 
+# the furthest the view can scroll
+# ---
+# r:   the view
+# ret: the offset that shows the last row at the bottom, 0 when all fit
 fun most(r: *Rows) f64 {
     val m: f64 = r.count::f64 * r.row_h::f64 - r.area.h::f64;
     if (m < 0.0) { ret 0.0; }
+
     ret m;
 }
 
+# v held between lo and hi
+# ---
+# v:   the value
+# lo:  the floor
+# hi:  the ceiling
+# ret: v clamped
 fun clamp64(v: f64, lo: f64, hi: f64) f64 {
     if (v < lo) { ret lo; }
     if (v > hi) { ret hi; }
+
     ret v;
 }
 
 # open a view of count rows row_h tall in a viewport h tall, row_h 0 for the theme's row
+# ---
+# u:     the ui to draw into
+# key:   the view's id
+# count: rows in all
+# row_h: height of one row, 0 for the theme's unit
+# h:     the viewport's height
+# ret:   the open view, before its first row
 pub fun begin(u: *ui.Ui, key: str, count: usize, row_h: f32, h: ui.Size) Rows {
     var r: Rows;
     r.id    = ui.id(u, key);
     r.count = count;
     r.row_h = row_h;
     if (r.row_h <= 0.0) { r.row_h = u.theme.unit; }
+
     r.area = layout.next(u, layout.fill(), h);
     val rs: ui.Response = ui.interact(u, r.id, r.area, ui.Sense{key: true});
     r.focused = rs.focused;
     paint.surface(u, r.area);
+
+    # wheel, three lines a notch
     val k:  *Kept     = ui.get[Kept](u, r.id);
     val w:  geom.Vec2 = ui.take_wheel(u, r.area);
     val mx: f64       = most(?r);
@@ -94,6 +119,8 @@ pub fun begin(u: *ui.Ui, key: str, count: usize, row_h: f32, h: ui.Size) Rows {
     r.off  = k.off;
     r.view = r.area;
     if (mx > 0.0) { r.view.w = geom.max(r.area.w - u.theme.bar - 2.0, 0.0); }
+
+    # keys, applied by the first select
     if (r.focused) {
         var page: i64 = (r.area.h / r.row_h)::i64;
         if (page < 1)                    { page = 1; }
@@ -104,64 +131,99 @@ pub fun begin(u: *ui.Ui, key: str, count: usize, row_h: f32, h: ui.Size) Rows {
         if (ui.key(u, io.KEY_HOME))      { r.jump = 1; }
         if (ui.key(u, io.KEY_END))       { r.jump = 2; }
     }
+
+    # visible span
     val rh: f64 = r.row_h::f64;
     r.first = (r.off / rh)::usize;
     r.last  = ((r.off + r.area.h::f64) / rh)::usize + 1;
     if (r.last > count)   { r.last = count; }
     if (r.first > r.last) { r.first = r.last; }
     r.index = r.first;
+
     draw.push_clip(?u.dl, r.area);
     layout.push(u, r.view, ui.Axis.column{}, 0.0);
     ui.push_scope(u, r.id);
+
     ret r;
 }
 
 # the top of row i relative to the viewport top
+# ---
+# r:   the view
+# i:   the row
+# ret: the row's top in logical pixels
 fun row_y(r: *Rows, i: usize) f32 {
     ret (i::f64 * r.row_h::f64 - r.off)::f32;
 }
 
 # move to the next visible row, pinning its rect in the layout, false when none remain
+# ---
+# u:   the ui the view is in
+# r:   the view
+# ret: whether there is a row to draw
 pub fun next(u: *ui.Ui, r: *Rows) bool {
     if (r.started) { r.index = r.index + 1; }
     r.started = true;
     if (r.index >= r.last) { ret false; }
+
     r.rect = geom.Rect{x: r.view.x, y: r.area.y + row_y(r, r.index), w: r.view.w, h: r.row_h};
     layout.put(u, r.rect);
+
     ret true;
 }
 
 # scroll so row i is inside the viewport, from the next frame
+# ---
+# u: the ui the view is in
+# r: the view
+# i: the row to show
 pub fun reveal(u: *ui.Ui, r: *Rows, i: usize) {
     val k:   *Kept = ui.get[Kept](u, r.id);
     val top: f64   = i::f64 * r.row_h::f64;
     if (top < k.off)                                { k.off = top; }
     if (top + r.row_h::f64 > k.off + r.area.h::f64) { k.off = top + r.row_h::f64 - r.area.h::f64; }
+
     ui.redraw(u);
 }
 
+# move the selection by this frame's keys, once per frame
+# ---
+# u:        the ui the view is in
+# r:        the view holding the keys
+# selected: the selection, count or more for none
+# ret:      whether the selection moved
 fun apply_keys(u: *ui.Ui, r: *Rows, selected: *usize) bool {
     if (r.applied) { ret false; }
     r.applied = true;
     if (r.count == 0 || (r.step == 0 && r.jump == 0)) { ret false; }
+
+    # from none, up enters at the bottom and down at the top
     val n:   i64 = r.count::i64;
     var cur: i64 = (@selected)::i64;
     if (@selected >= r.count) {
         if (r.step < 0) { cur = n; }
         or              { cur = -1; }
     }
+
     var nv: i64 = cur + r.step;
     if (r.jump == 1)            { nv = 0; }
     if (r.jump == 2)            { nv = n - 1; }
     if (nv < 0)                 { nv = 0; }
     if (nv >= n)                { nv = n - 1; }
     if (nv::usize == @selected) { ret false; }
+
     @selected = nv::usize;
     reveal(u, r, nv::usize);
+
     ret true;
 }
 
 # claim the current row for the selection held in @selected, n or more for none
+# ---
+# u:        the ui the view is in
+# r:        the view, on the row to claim
+# selected: the selection
+# ret:      the row's response, changed when the selection moved
 pub fun select(u: *ui.Ui, r: *Rows, selected: *usize) ui.Response {
     val moved: bool        = apply_keys(u, r, selected);
     var rs:    ui.Response = ui.interact(u, ui.id_int(u, r.index::u64), r.rect, ui.Sense{click: true});
@@ -171,19 +233,28 @@ pub fun select(u: *ui.Ui, r: *Rows, selected: *usize) ui.Response {
         rs.changed = true;
     }
     rs.changed = rs.changed || moved;
+
     if (@selected == r.index) { draw.rect(?u.dl, r.rect, u.theme.primary); }
     or (rs.hovered)           { draw.rect(?u.dl, r.rect, th.hover(?u.theme, u.theme.surface)); }
+
     rs.focused = r.focused && @selected == r.index;
+
     ret rs;
 }
 
 # close the view and draw its scroll bar
+# ---
+# u: the ui the view is in
+# r: the view
 pub fun end(u: *ui.Ui, r: *Rows) {
     ui.pop_id(u);
     val used: geom.Vec2 = layout.pop(u).used;
     draw.pop_clip(?u.dl);
+
     val mx: f64 = most(r);
     if (mx <= 0.0) { ret; }
+
+    # thumb drag
     val k:    *Kept       = ui.get[Kept](u, r.id);
     val a:    geom.Rect   = r.area;
     val bw:   f32         = u.theme.bar;
@@ -193,11 +264,13 @@ pub fun end(u: *ui.Ui, r: *Rows) {
     val room: f32         = a.h - th_h;
     val rs:   ui.Response = ui.interact(u, ui.id_int(u, r.id), bar, ui.Sense{click: true, drag: true});
     if (rs.held && room > 0.0) { k.off = clamp64(k.off + rs.drag.y::f64 * mx / room::f64, 0.0, mx); }
+
     val thumb: geom.Rect = geom.Rect{x: bar.x, y: bar.y + (room::f64 * k.off / mx)::f32, w: bw, h: th_h};
     draw.rect(?u.dl, bar, u.theme.background);
     draw.round(?u.dl, thumb, paint.corner(u, thumb), th.shade(?u.theme, u.theme.border, rs.hovered, rs.held));
 }
 
+# one frame of a million row view, counting the rows visited
 #[testing]
 fun visit(u: *ui.Ui, first: *usize) usize {
     var r: Rows  = begin(u, "big", 1000000, 20.0, layout.px(100.0));
@@ -207,6 +280,7 @@ fun visit(u: *ui.Ui, first: *usize) usize {
         n = n + 1;
     }
     end(u, ?r);
+
     ret n;
 }
 
@@ -214,11 +288,13 @@ test rows__visits_only_visible_and_wheel_scrolls {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
+
     var first: usize = 99;
     probe.begin(?u, 0.0, probe.at(50.0, 50.0));
     val n0: usize = visit(?u, ?first);
     ui.end(?u);
     if (n0 == 0 || n0 > 6 || first != 0) { ret 2; }
+
     probe.begin(?u, 0.1, probe.at(50.0, 50.0));
     u.wheel = geom.Vec2{x: 0.0, y: 10.0};
     val n1: usize = visit(?u, ?first);
