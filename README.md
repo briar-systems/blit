@@ -218,7 +218,7 @@ scrolling kind, and `select`, `menu` and `tooltip` are all built on `popup`.
 | `tooltip` | `show(u, rs, s)`, or `begin`/`end` for custom content |
 | `modal` | `begin(u, title, *bool)`, `end`, and `confirm` |
 | `toast` | `post(*Toasts, s, seconds, now)`, `show(u, *Toasts)` |
-| `window` | `begin(u, title, Window)`, `end`, moved, resized and collapsed by the user, `state_of` to pin, lock, collapse or place one from code |
+| `window` | `begin(u, title, Window)`, `end`, moved, resized from any edge (unless `fixed`) and collapsed by the user, `state_of` to pin, lock, collapse or place one from code |
 | `persist` | `save(u, *bytes)` and `load(u, bytes, n)` for window and dock layout, `save_kinds`/`load_kinds` to add kinds of your own |
 
 ```mach

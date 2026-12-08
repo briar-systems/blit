@@ -1090,7 +1090,7 @@ test dock__torn_tab_floats_and_its_title_bar_docks_it_back {
     if (b.w != probe.W || b.y != 250.0 - 14.0) { ret 4; }
     # drag B by its title bar onto the centre zone
     val tx: f32 = 20.0;
-    val ty: f32 = b.y + 5.0;
+    val ty: f32 = b.y + 14.0;
     frame(?u, 0.8, probe.at(tx, ty), ?a, ?b);
     frame(?u, 0.9, probe.press(tx, ty), ?a, ?b);
     val cx: f32 = probe.W * 0.5;
