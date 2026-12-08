@@ -10,4 +10,4 @@ fwd blit.core;
 fwd blit.widgets;
 
 # the library version
-pub val VERSION: str = "0.16.0";
+pub val VERSION: str = $mach.project.version;
