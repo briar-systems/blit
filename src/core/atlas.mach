@@ -79,7 +79,7 @@ pub rec Page {
 # frame: frame counter, advanced by tick
 pub rec Atlas {
     a:     *allo.Allocator;
-    pages: [16]Page;
+    pages: [PAGE_MAX]Page;
     count: usize;
     open:  usize;
     frame: u64;

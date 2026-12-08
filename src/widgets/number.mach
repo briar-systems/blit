@@ -31,7 +31,7 @@ use std.memory;
 use std.text.parse;
 
 # bytes a typed value holds, the terminator included, as text.number writes at most
-val TYPED: usize = 32;
+val TYPED: usize = text.NUMBER;
 
 # what a number keeps across frames
 # ---
@@ -68,7 +68,7 @@ fun per_pixel(rg: slider.Range) f32 {
 # v:      the value to show
 # places: decimal places to show
 fun begin_typing(u: *ui.Ui, k: *Kept, id: u64, v: f32, places: u8) {
-    var shown: [32]u8;
+    var shown: [text.NUMBER]u8;
     val s:     str   = text.number(?shown, v::f64, places);
     val n:     usize = str_len(s);
     memory.copy[u8](?k.bytes[0], s, n + 1);
@@ -212,7 +212,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
     if (rs.hovered || rs.held) { ui.set_cursor(u, io.Cursor.resize_h{}); }
     paint.control(u, box, rs);
 
-    var buf: [32]u8;
+    var buf: [text.NUMBER]u8;
     ui.label_center(u, text.number(?buf, (@v)::f64, rg.places), box, u.theme.text);
 
     ret rs;

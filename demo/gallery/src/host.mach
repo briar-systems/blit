@@ -49,9 +49,9 @@ val MAX_PAGES: usize = 16;
 # npages:   how many of pages hold
 pub rec Host {
     win:      glfw.Window;
-    keys:     [64]core.io.Key;
+    keys:     [MAX_KEYS]core.io.Key;
     nkeys:    usize;
-    text:     [256]u8;
+    text:     [MAX_TEXT]u8;
     ntext:    usize;
     pressed:  u8;
     released: u8;
@@ -63,7 +63,7 @@ pub rec Host {
     vbo:      u32;
     ibo:      u32;
     screen:   i32;
-    pages:    [16]u32;
+    pages:    [MAX_PAGES]u32;
     npages:   usize;
 }
 

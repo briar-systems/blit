@@ -76,7 +76,7 @@ pub val HISTORY: usize = 960;
 # redo:   bytes of redo steps at the back
 # typing: the last edit was typing, so more typing joins its step
 pub rec History {
-    pool:   [960]u8;
+    pool:   [HISTORY]u8;
     undo:   usize;
     redo:   usize;
     typing: bool;
@@ -204,7 +204,7 @@ pub fun undo(h: *History, b: *Buffer, e: *Edit) bool {
     val n:    usize = get16(?pool[h.undo - 4]);
     val c:    usize = get16(?pool[h.undo - 2]);
     val at:   usize = h.undo - 6 - n;
-    var keep: [960]u8;
+    var keep: [HISTORY]u8;
     memory.copy[u8](?keep[0], ?pool[at + 2], n);
     h.undo = at;
 
@@ -230,7 +230,7 @@ pub fun redo(h: *History, b: *Buffer, e: *Edit) bool {
     val n:    usize = get16(?pool[at]);
     val c:    usize = get16(?pool[at + 2]);
     h.redo = h.redo - (n + 4);
-    var keep: [960]u8;
+    var keep: [HISTORY]u8;
     memory.copy[u8](?keep[0], ?pool[at + 4], n);
 
     push_undo(h, b, e.caret);

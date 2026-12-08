@@ -270,8 +270,8 @@ pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
 
     # data area, clear of the y labels on the left and x labels below
     val yp:  u8  = places(p.ys);
-    var b0:  [32]u8;
-    var b1:  [32]u8;
+    var b0:  [text.NUMBER]u8;
+    var b1:  [text.NUMBER]u8;
     val w0:  f32 = ui.text_width(u, text.number(?b0, p.y0::f64, yp));
     val w1:  f32 = ui.text_width(u, text.number(?b1, p.y1::f64, yp));
     val lw:  f32 = geom.max(w0, w1) + u.theme.gap;
@@ -292,7 +292,7 @@ pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
         val y: f32 = to_screen(?p, geom.Vec2{x: p.x0, y: v}).y;
         if (axes.grid) { draw.rect(?u.dl, geom.Rect{x: a.x, y: y, w: a.w, h: 1.0}, faint); }
 
-        var buf: [32]u8;
+        var buf: [text.NUMBER]u8;
         val s:   str = text.number(?buf, v::f64, yp);
         val tw:  f32 = ui.text_width(u, s);
         ui.label(u, s, geom.Vec2{x: a.x - gap - tw, y: y - lh * 0.5}, u.theme.muted);
@@ -308,7 +308,7 @@ pub fun begin(u: *ui.Ui, key: str, h: ui.Size, axes: Axes) Plot {
         val x: f32 = to_screen(?p, geom.Vec2{x: v, y: p.y0}).x;
         if (axes.grid) { draw.rect(?u.dl, geom.Rect{x: x, y: a.y, w: 1.0, h: a.h}, faint); }
 
-        var buf: [32]u8;
+        var buf: [text.NUMBER]u8;
         val s:   str = text.number(?buf, v::f64, xp);
         val tw:  f32 = ui.text_width(u, s);
         ui.label(u, s, geom.Vec2{x: x - tw * 0.5, y: a.y + a.h + gap * 0.5}, u.theme.muted);
@@ -556,8 +556,8 @@ pub fun end(u: *ui.Ui, p: *Plot) ui.Response {
         draw.ring(?u.dl, p.near_at, 5.0, 2.0, p.near_c);
 
         var tip: [64]u8;
-        var xb:  [32]u8;
-        var yb:  [32]u8;
+        var xb:  [text.NUMBER]u8;
+        var yb:  [text.NUMBER]u8;
         var n:   usize = append(?tip, 0, text.number(?xb, p.near_val.x::f64, places(p.xs) + 1));
         n = append(?tip, n, ", ");
         n = append(?tip, n, text.number(?yb, p.near_val.y::f64, places(p.ys) + 1));

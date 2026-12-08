@@ -79,7 +79,7 @@ pub fun slider(u: *ui.Ui, s: str, v: *f32, rg: Range) ui.Response {
     paint.control(u, tr, rs);
     paint.grab(u, tr, tr.x + m + run * t, paint.lit(u, rs));
 
-    var buf: [32]u8;
+    var buf: [text.NUMBER]u8;
     ui.label_center(u, text.number(?buf, (@v)::f64, rg.places), tr, u.theme.text);
 
     ret rs;

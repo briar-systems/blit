@@ -123,7 +123,7 @@ rec Hot {
 # oom:     1 once an allocation failed
 pub rec Text {
     a:       *allo.Allocator;
-    srcs:    [16]glyph.Source;
+    srcs:    [SOURCE_MAX]glyph.Source;
     nsrc:    usize;
     atlas:   atlas.Atlas;
     cache:   gmap.Map[Key, Entry];
@@ -1216,13 +1216,16 @@ test wrap__breaks_after_spaces {
     if (sel fe.err) { ret 1; }
 }
 
+# bytes text.number writes at most, the terminator included
+pub val NUMBER: usize = 32;
+
 # write v with a fixed number of decimal places into out, NUL-terminated
 # ---
 # out:    the buffer to write into
 # v:      the number
 # places: the decimal places, at most 9
 # ret:    out as a string
-pub fun number(out: *[32]u8, v: f64, places: u8) str {
+pub fun number(out: *[NUMBER]u8, v: f64, places: u8) str {
     var p: u8 = places;
     if (p > 9) { p = 9; }
 
@@ -1293,7 +1296,7 @@ pub fun number(out: *[32]u8, v: f64, places: u8) str {
 }
 
 test number__fixed_places_and_sign {
-    var b: [32]u8;
+    var b: [NUMBER]u8;
 
     if (!str_equals(number(?b, 3.14159, 2), "3.14")) { ret 1; }
     if (!str_equals(number(?b, -0.5, 1), "-0.5"))    { ret 2; }
@@ -1303,7 +1306,7 @@ test number__fixed_places_and_sign {
 }
 
 test number__large_values_with_many_places_stay_in_range {
-    var out: [32]u8;
+    var out: [NUMBER]u8;
     val s9:  str = number(?out, 1.0e30, 9);
     if (str_len(s9) == 0 || s9[0] != '1') { ret 1; }
 

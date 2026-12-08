@@ -78,9 +78,9 @@ rec Session {
     frame:   u64;
     origin:  geom.Vec2;
     n:       usize;
-    kind:    [32]u8;
-    preview: [64]u8;
-    data:    [512]u8;
+    kind:    [KIND_MAX]u8;
+    preview: [PREVIEW_MAX]u8;
+    data:    [PAYLOAD_MAX]u8;
 }
 
 # the ui's drag, advanced once per frame

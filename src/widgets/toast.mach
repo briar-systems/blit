@@ -41,7 +41,7 @@ pub val WIDTH: f32 = 320.0;
 # until: when it expires
 # live:  it is showing
 rec Toast {
-    text:  [128]u8;
+    text:  [TEXT]u8;
     len:   usize;
     start: f64;
     until: f64;
@@ -52,7 +52,7 @@ rec Toast {
 # ---
 # items: every slot, live or not
 pub rec Toasts {
-    items: [8]Toast;
+    items: [COUNT]Toast;
 }
 
 # post s for seconds from now, replacing the oldest toast when all are live

@@ -337,7 +337,7 @@ fun floating(u: *core.Ui, s: *App) {
 # u: the ui
 # s: the gallery's state
 fun inspector(u: *core.Ui, s: *App) {
-    var buf: [32]u8;
+    var buf: [core.text.NUMBER]u8;
     fact(u, "frame", core.text.number(?buf, u.frame::f64, 0));
     fact(u, "pointer x", core.text.number(?buf, u.mouse.x::f64, 0));
     fact(u, "pointer y", core.text.number(?buf, u.mouse.y::f64, 0));

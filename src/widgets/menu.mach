@@ -74,6 +74,9 @@ pub fun keys(key: u32, mods: u8) Shortcut {
     ret Shortcut{key: key, mods: mods};
 }
 
+# bytes a shortcut's shown text takes at most, the terminator included
+pub val SHORTCUT_TEXT: usize = 32;
+
 # deepest a chain of menus opens, menus nested deeper stay closed
 val DEPTH: usize = 8;
 
@@ -249,10 +252,10 @@ pub fun struck(u: *ui.Ui, sc: Shortcut) bool {
 # n:   its length so far
 # s:   the text to append
 # ret: its new length
-fun put(buf: *[32]u8, n: usize, s: str) usize {
+fun put(buf: *[SHORTCUT_TEXT]u8, n: usize, s: str) usize {
     var i: usize = 0;
     var m: usize = n;
-    for (s[i] != 0 && m < 31) {
+    for (s[i] != 0 && m + 1 < SHORTCUT_TEXT) {
         buf[0][m] = s[i];
         m         = m + 1;
         i         = i + 1;
@@ -267,7 +270,7 @@ fun put(buf: *[32]u8, n: usize, s: str) usize {
 # sc:  the shortcut
 # buf: where the text goes
 # ret: its length, 0 for none
-pub fun text_of(sc: Shortcut, buf: *[32]u8) usize {
+pub fun text_of(sc: Shortcut, buf: *[SHORTCUT_TEXT]u8) usize {
     buf[0][0] = 0;
     if (sc.key == 0) { ret 0; }
 
@@ -498,7 +501,7 @@ pub fun item(u: *ui.Ui, label: str, sc: Shortcut) ui.Response {
     # shortcut text on the right
     val po: *Open = ui.get[Open](u, lv.id);
     val m:  f32   = paint.margin(u);
-    var tb: [32]u8;
+    var tb: [SHORTCUT_TEXT]u8;
     val tn: usize = text_of(sc, ?tb);
     var sw: f32   = 0.0;
     if (tn > 0) { sw = geom.ceil(ui.text_width(u, ?tb[0])); }
