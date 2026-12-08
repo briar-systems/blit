@@ -186,6 +186,7 @@ pub rec Claim {
 # theme:    the theme drawn with now
 # store:    state kept by id
 # themes:   the themes push_theme replaced
+# runs:     one per open push_disabled, whether it disabled
 # ids:      the id scope stack
 # frames:   the layout frame stack
 # layers:   the open floating layers
@@ -214,7 +215,7 @@ pub rec Claim {
 # ordinal:  claims made this frame
 # seq:      layers opened this frame
 # z_top:    the highest window z given out
-# disabled: one bit per push_disabled, set where it disabled
+# disabled: open push_disabled runs that disabled
 # faded:    the alpha before disabling, restored by the last pop
 # open:     the OPEN_ bits the last frame left
 # aligned:  aligned frames opened this frame
@@ -228,6 +229,7 @@ pub rec Ui {
     theme:    th.Theme;
     store:    state.Store;
     themes:   vec.Vector[th.Theme];
+    runs:     vec.Vector[bool];
     ids:      vec.Vector[u64];
     frames:   vec.Vector[Frame];
     layers:   vec.Vector[Open];
@@ -281,6 +283,7 @@ pub fun init(ui: *Ui, a: *allo.Allocator) err[allo.Error] {
     state.init(?ui.store, a);
 
     ui.themes = vec.init[th.Theme](a);
+    ui.runs   = vec.init[bool](a);
     ui.ids    = vec.init[u64](a);
     ui.frames = vec.init[Frame](a);
     ui.layers = vec.init[Open](a);
@@ -311,6 +314,7 @@ pub fun free(ui: *Ui) err[allo.Error] {
     keep(?first, text.free(?ui.text));
     keep(?first, state.free(?ui.store));
     keep(?first, vec.dnit[th.Theme](?ui.themes));
+    keep(?first, vec.dnit[bool](?ui.runs));
     keep(?first, vec.dnit[u64](?ui.ids));
     keep(?first, vec.dnit[Frame](?ui.frames));
     keep(?first, vec.dnit[Open](?ui.layers));
@@ -465,6 +469,7 @@ pub fun begin(ui: *Ui, in: io.Input, w: f32, h: f32) {
     vec.clear[Frame](?ui.frames);
     vec.clear[Open](?ui.layers);
     vec.clear[th.Theme](?ui.themes);
+    vec.clear[bool](?ui.runs);
     push[u64](ui, ?ui.ids, bid.ROOT);
     push[Frame](ui, ?ui.frames, frame_of(ui.screen, Axis.column{}, ui.theme.gap, 0));
 
@@ -513,7 +518,7 @@ fun balance(ui: *Ui) {
     if (ui.ids.len != 1)      { o = o | io.OPEN_ID; }
     if (ui.layers.len != 0)   { o = o | io.OPEN_LAYER; }
     if (ui.themes.len != 0)   { o = o | io.OPEN_THEME; }
-    if (ui.disabled != 0)     { o = o | io.OPEN_DISABLED; }
+    if (ui.runs.len != 0)     { o = o | io.OPEN_DISABLED; }
     if (ui.dl.clips.len != 0) { o = o | io.OPEN_CLIP; }
 
     $if ($mach.build.mode == $mach.mode.debug) {
@@ -829,22 +834,27 @@ pub fun pop_theme(ui: *Ui) {
 # ui: the ui
 # on: disable, or leave as is
 pub fun push_disabled(ui: *Ui, on: bool) {
-    val was: bool = ui.disabled != 0;
-    ui.disabled = (ui.disabled << 1) | on::u64;
+    val had: usize = ui.runs.len;
+    push[bool](ui, ?ui.runs, on);
+    if (!on || ui.runs.len == had) { ret; }
 
     # fade on entering
-    if (on && !was) { ui.faded = draw.set_alpha(?ui.dl, ui.dl.alpha * 0.5); }
+    if (ui.disabled == 0) { ui.faded = draw.set_alpha(?ui.dl, ui.dl.alpha * 0.5); }
+    ui.disabled = ui.disabled + 1;
 }
 
 # close the run push_disabled opened
 # ---
 # ui: the ui
 pub fun pop_disabled(ui: *Ui) {
-    val was: bool = ui.disabled != 0;
-    ui.disabled = ui.disabled >> 1;
+    if (ui.runs.len == 0) { ret; }
+
+    ui.runs.len = ui.runs.len - 1;
+    if (!ui.runs.data[ui.runs.len]) { ret; }
 
     # unfade on leaving
-    if (was && ui.disabled == 0) { val a: f32 = draw.set_alpha(?ui.dl, ui.faded); }
+    ui.disabled = ui.disabled - 1;
+    if (ui.disabled == 0) { draw.set_alpha(?ui.dl, ui.faded); }
 }
 
 # whether the widgets drawn now are disabled
@@ -1078,4 +1088,44 @@ test id__hashes_hide_and_triple_hashes_keep_the_id {
     end(?ui);
 
     free(?ui);
+}
+
+test disabled__nests_past_sixty_four_and_reports_an_open_run {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    var u:  Ui;
+    val ie: err[allo.Error] = init(?u, ?a);
+    if (sel ie.err) { ret 1; }
+
+    # seventy runs deep, the outermost one still disables
+    var in: io.Input;
+    begin(?u, in, 100.0, 100.0);
+    push_disabled(?u, true);
+    var i: u64 = 0;
+    for (i < 70) {
+        push_disabled(?u, false);
+        i = i + 1;
+    }
+    i = 0;
+    for (i < 70) {
+        pop_disabled(?u);
+        i = i + 1;
+    }
+    if (!disabled(?u)) { ret 2; }
+
+    pop_disabled(?u);
+    if (disabled(?u)) { ret 3; }
+
+    val o: io.Output = end(?u);
+    if (o.open != 0) { ret 4; }
+
+    # a run that disabled nothing still has to be closed
+    begin(?u, in, 100.0, 100.0);
+    push_disabled(?u, false);
+    val left: io.Output = end(?u);
+    if (left.open != io.OPEN_DISABLED) { ret 5; }
+
+    free(?u);
 }
