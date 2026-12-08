@@ -12,11 +12,13 @@ use std.types.size.usize;
 
 use blit.core.glyph;
 
+# cell width, height and ascent in native pixels, and the glyph count
 val W:      usize = 7;
 val H:      usize = 13;
 val ASCENT: usize = 11;
 val COUNT:  usize = 192;
 
+# 13 row bytes per glyph in index order, bit 0 leftmost
 val FONT: [2496]u8 = [2496]u8{
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x00, 0x08, 0x00, 0x00,
@@ -213,41 +215,74 @@ val FONT: [2496]u8 = [2496]u8{
 };
 
 # the face as a glyph source
+# ---
+# ret: a stateless source with no kerning or shaping
 pub fun source() glyph.Source {
     ret glyph.Source{self: nil, line: line, glyph: shape_of, kern: nil, raster: raster, shape: nil};
 }
 
 # the whole multiple of the native size nearest px, at least 1
+# ---
+# px:  requested pixel size
+# ret: the scale factor
 fun times(px: f32) usize {
     val n: f32 = px / H::f32 + 0.5;
     if (n < 1.0) { ret 1; }
+
     ret n::usize;
 }
 
+# the glyph index of a codepoint
+# ---
+# cp:  the codepoint
+# out: receives the index into FONT, in glyphs
+# ret: whether the face has the codepoint
 fun index(cp: u32, out: *usize) bool {
+    # printable ascii
     if (cp >= 32 && cp <= 126) {
         @out = (cp - 32)::usize;
         ret true;
     }
+
+    # latin-1 after the 95 ascii glyphs
     if (cp >= 160 && cp <= 255) {
         @out = (cp - 160)::usize + 95;
         ret true;
     }
+
+    # replacement character, the last glyph
     if (cp == 0xFFFD) {
         @out = COUNT - 1;
         ret true;
     }
+
     ret false;
 }
 
+# line metrics at the scale nearest px
+# ---
+# self: unused source state
+# px:   requested pixel size
+# ret:  ascent and descent scaled, with no gap
 fun line(self: ptr, px: f32) glyph.LineMetrics {
-    val k: f32 = times(px)::f32;
-    ret glyph.LineMetrics{ascent: ASCENT::f32 * k, descent: (H - ASCENT)::f32 * k, gap: 0.0};
+    val k:       f32 = times(px)::f32;
+    val ascent:  f32 = ASCENT::f32 * k;
+    val descent: f32 = (H - ASCENT)::f32 * k;
+
+    ret glyph.LineMetrics{ascent: ascent, descent: descent, gap: 0.0};
 }
 
+# one glyph's metrics at the scale nearest px
+# ---
+# self: unused source state
+# cp:   the codepoint, which is the glyph id
+# px:   requested pixel size
+# out:  receives the metrics, with w and h zero for a blank glyph
+# ret:  whether the face has the codepoint
 fun shape_of(self: ptr, cp: u32, px: f32, out: *glyph.Glyph) bool {
     var idx: usize = 0;
     if (!index(cp, ?idx)) { ret false; }
+
     val k: usize = times(px);
     out.advance = (W * k)::f32;
     out.x0      = 0.0;
@@ -256,6 +291,8 @@ fun shape_of(self: ptr, cp: u32, px: f32, out: *glyph.Glyph) bool {
     out.y1      = ((H - ASCENT) * k)::f32;
     out.w       = 0;
     out.h       = 0;
+
+    # a bitmap only when some row is lit
     var r: usize = 0;
     for (r < H) {
         if (FONT[idx * H + r] != 0) {
@@ -265,12 +302,23 @@ fun shape_of(self: ptr, cp: u32, px: f32, out: *glyph.Glyph) bool {
         }
         r = r + 1;
     }
+
     ret true;
 }
 
+# write one glyph's coverage at the scale nearest px
+# ---
+# self:   unused source state
+# cp:     the codepoint, which is the glyph id
+# px:     requested pixel size
+# cov:    receives the coverage, 0 or 255 per texel
+# stride: bytes between rows of cov
+# ret:    whether the face has the codepoint
 fun raster(self: ptr, cp: u32, px: f32, cov: *u8, stride: usize) bool {
     var idx: usize = 0;
     if (!index(cp, ?idx)) { ret false; }
+
+    # each native pixel becomes a k by k block
     val k:  usize = times(px);
     var ty: usize = 0;
     for (ty < H * k) {
@@ -284,12 +332,14 @@ fun raster(self: ptr, cp: u32, px: f32, cov: *u8, stride: usize) bool {
         }
         ty = ty + 1;
     }
+
     ret true;
 }
 
 test source__draws_whole_multiples_crisply {
     val src: glyph.Source = source();
     var g:   glyph.Glyph;
+
     if (!src.glyph(src.self, 'A', 13.0, ?g))              { ret 1; }
     if (g.advance != 7.0 || g.w != 7 || g.h != 13)        { ret 2; }
     if (g.y0 != -11.0 || g.y1 != 2.0)                     { ret 3; }
@@ -297,8 +347,10 @@ test source__draws_whole_multiples_crisply {
     if (src.glyph(src.self, 0x4E00, 13.0, ?g))            { ret 5; }
     if (!src.glyph(src.self, ' ', 13.0, ?g) || g.w != 0)  { ret 6; }
     if (!src.glyph(src.self, '_', 26.0, ?g) || g.w != 14) { ret 7; }
+
     var cov: [364]u8;
     if (!src.raster(src.self, '_', 26.0, ?cov[0], 14)) { ret 8; }
+
     var lit: usize = 0;
     var i:   usize = 0;
     for (i < 364) {
@@ -307,5 +359,6 @@ test source__draws_whole_multiples_crisply {
         i = i + 1;
     }
     if (lit == 0 || lit % 4 != 0) { ret 10; }
+
     ret 0;
 }
