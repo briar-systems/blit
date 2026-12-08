@@ -162,13 +162,53 @@ pub fun init(f: *Text, a: *allo.Allocator) err[allo.Error] {
     f.hot = h.ok;
     forget(f);
 
+    # the atlas's refusal is the one reported, what was made is let go
     val at: err[allo.Error] = atlas.init(?f.atlas, a);
-    if (sel at.err) {
-        allo.deallocate[Hot](a, f.hot, HOT_SLOTS::usize);
+    if (sel at.err) { release(f); }
+
+    ret at;
+}
+
+# keep the first refusal seen
+# ---
+# first: the first refusal so far, ok while none
+# e:     the next result
+fun keep(first: *err[allo.Error], e: err[allo.Error]) {
+    if (sel e.err && sel first.ok) { @first = e; }
+}
+
+# release everything but the atlas, carrying on past a refusal
+# ---
+# f:   the text
+# ret: ok, or the first refusal
+fun release(f: *Text) err[allo.Error] {
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, gmap.dnit[Key, Entry](?f.cache));
+
+    if (f.scratch != nil) {
+        keep(?first, allo.deallocate[u8](f.a, f.scratch, f.cap));
+        f.scratch = nil;
+        f.cap     = 0;
+    }
+
+    if (f.cps != nil) {
+        keep(?first, allo.deallocate[u32](f.a, f.cps, f.cps_cap));
+        f.cps     = nil;
+        f.cps_cap = 0;
+    }
+
+    if (f.run != nil) {
+        keep(?first, allo.deallocate[glyph.Shaped](f.a, f.run, f.run_cap));
+        f.run     = nil;
+        f.run_cap = 0;
+    }
+
+    if (f.hot != nil) {
+        keep(?first, allo.deallocate[Hot](f.a, f.hot, HOT_SLOTS::usize));
         f.hot = nil;
     }
 
-    ret at;
+    ret first;
 }
 
 # release the cache and atlas
@@ -176,37 +216,10 @@ pub fun init(f: *Text, a: *allo.Allocator) err[allo.Error] {
 # f:   the text
 # ret: ok, or the first refusal
 pub fun free(f: *Text) err[allo.Error] {
-    val c: err[allo.Error] = gmap.dnit[Key, Entry](?f.cache);
-    if (sel c.err) { ret c; }
+    var first: err[allo.Error] = release(f);
+    keep(?first, atlas.free(?f.atlas));
 
-    if (f.scratch != nil) {
-        val s: err[allo.Error] = allo.deallocate[u8](f.a, f.scratch, f.cap);
-        if (sel s.err) { ret s; }
-        f.scratch = nil;
-        f.cap     = 0;
-    }
-
-    if (f.cps != nil) {
-        val p: err[allo.Error] = allo.deallocate[u32](f.a, f.cps, f.cps_cap);
-        if (sel p.err) { ret p; }
-        f.cps     = nil;
-        f.cps_cap = 0;
-    }
-
-    if (f.run != nil) {
-        val r: err[allo.Error] = allo.deallocate[glyph.Shaped](f.a, f.run, f.run_cap);
-        if (sel r.err) { ret r; }
-        f.run     = nil;
-        f.run_cap = 0;
-    }
-
-    if (f.hot != nil) {
-        val h: err[allo.Error] = allo.deallocate[Hot](f.a, f.hot, HOT_SLOTS::usize);
-        if (sel h.err) { ret h; }
-        f.hot = nil;
-    }
-
-    ret atlas.free(?f.atlas);
+    ret first;
 }
 
 # replace face 0, the default every font starts on, dropping cached glyphs
