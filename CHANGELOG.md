@@ -8,9 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `draw.area` fills between a polyline whose x never falls and a horizontal line, and `draw.trace` draws a thin line as one feathered quad a segment. Both cost one pass over their points whatever the shape (#228).
+- `draw.run` and `draw.run_quad` draw a run of atlas quads in one color, the glyphs of a line, with the room reserved, the color premultiplied and the clip tested once (#228).
+- `ui.points` lends a grow-only buffer of points the ui owns, for a widget that fills points and draws them before it returns (#228).
 - A window's header response (#232): `Win.header` is the title bar's `Response` after the window took its own drag and collapse, so an app sees a right click, a double click or a hover on the title bar, for a context menu or a tooltip of its own. A press that moves past `dnd.THRESHOLD` is a drag and reports no click on its release.
 - Window opacity (#233): `Window.fade` fades a window's chrome and content for a frame and `State.fade` keeps a fade the app may change at run time. Each runs from 0 for opaque to 1 for unseen, so the zeroed `Window` draws opaque, and the two multiply each other and any outer `draw.set_alpha`.
 - Title bar items on windows (#231): `Window.items` and `Window.count` add the app's own `Item`s to a window's title bar, laid out right to left beside the built-in controls. An item shows an `Icon` (a short label, a cross, a pin, a chevron or the app's own `Painter`), has a tooltip, and is a button or, with `on` set, a toggle of that flag. `begin` writes each item's response back into it, so the app reads its click, and `menu.begin_under` hangs a menu under it, opened and closed by its press. Items that do not fit beside one unit of title hide. The collapse chevron, the close button and the new pin toggle, shown by `Window.pin` and bound to `State.pinned`, are items too.
+
+### Changed
+- `plot.area`, `plot.line` and `sparkline` draw with `draw.area` and `draw.trace` and allocate nothing per frame. A filled area of 300 points cost about a millisecond a frame through the path filler and now costs a few microseconds. A series whose x never falls is thinned to the lowest and highest point of each device pixel column it crowds (#228).
+- Text and solid quads are cheaper to draw. Glyph and rect quads are written in one color without a gradient brush, a line's glyphs draw as one run, and a line measured and then drawn in the same frame is shaped once. A 30-widget panel builds in about half the time (#228).
 
 ## [0.15.0] - 2026-12-08
 
