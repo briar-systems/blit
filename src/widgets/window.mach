@@ -1,10 +1,14 @@
 # windows: floating, moved by the title bar, resized from the corner, raised
-# by a press, or docked into a dock space
+# by a press, collapsed to the title bar, or docked into a dock space
 #
-# a window keeps its rect in the state store, seeded from Window.rect the
-# first time, and its title bar always stays reachable on screen. a close
-# button shows when the options carry an open flag, and clears it. draw the
-# content only while the window is open, and call end either way.
+# a floating window keeps a State in the store under its id, seeded from
+# Window.rect the first time and pinned, so it outlives frames the window is
+# closed in and saves with blit.widgets.persist. its title bar always stays
+# reachable on screen. the chevron or a double click on the title collapses
+# it, a pinned window stays above every unpinned one and a locked one neither
+# moves, resizes nor docks. a close button shows when the options carry an
+# open flag, and clears it. draw the content only while the window is open,
+# and call end either way.
 #
 # the title bar is a drag source of KIND carrying the window's id, which a
 # dock space takes to dock the window. a docked window keeps a Docked under
@@ -91,24 +95,54 @@ pub rec Window {
 
 # an open window
 # ---
-# id:     its id
-# open:   its content draws this frame
-# docked: it draws in its dock's rect
-# rect:   the whole window
-# body:   below its title bar
-# layer:  the layer it draws in
+# id:        its id
+# open:      its content draws this frame
+# docked:    it draws in its dock's rect
+# collapsed: only its title bar draws this frame
+# rect:      the whole window
+# body:      below its title bar
+# layer:     the layer it draws in
 pub rec Win {
-    id:     u64;
-    open:   bool;
-    docked: bool;
-    rect:   geom.Rect;
-    body:   geom.Rect;
-    layer:  layer.Layer;
+    id:        u64;
+    open:      bool;
+    docked:    bool;
+    collapsed: bool;
+    rect:      geom.Rect;
+    body:      geom.Rect;
+    layer:     layer.Layer;
 }
 
-rec Kept {
-    r:   geom.Rect;
-    set: bool;
+# what a floating window keeps under its id, plain data that saves and loads
+# ---
+# rect:      where it floats, title bar included
+# set:       rect holds, so Window.rect no longer seeds it
+# collapsed: only its title bar shows
+# pinned:    it stays above every unpinned window
+# locked:    it neither moves, resizes nor docks
+pub rec State {
+    rect:      geom.Rect;
+    set:       bool;
+    collapsed: bool;
+    pinned:    bool;
+    locked:    bool;
+}
+
+fun kept(u: *ui.Ui, id: u64) *State {
+    val have: *State = state.find_of[State](?u.store, id);
+    if (have != nil) { ret have; }
+    val k: *State = ui.get[State](u, id);
+    state.pin[State](?u.store, id, true);
+    ret k;
+}
+
+# the state of the window titled title under the current scope, to collapse, pin, lock or place it from code
+pub fun state_of(u: *ui.Ui, title: str) *State {
+    ret kept(u, ui.id(u, title));
+}
+
+# forget a window's state, so it opens at Window.rect again
+pub fun forget(u: *ui.Ui, title: str) {
+    state.drop[State](?u.store, ui.id(u, title));
 }
 
 fun reachable(u: *ui.Ui, r: geom.Rect) geom.Rect {
@@ -121,13 +155,13 @@ fun reachable(u: *ui.Ui, r: geom.Rect) geom.Rect {
 
 # float a window again with its title bar under p, at size when it never floated
 pub fun float(u: *ui.Ui, id: u64, p: geom.Vec2, size: geom.Vec2) {
-    val k: *Kept = ui.get[Kept](u, id);
+    val k: *State = kept(u, id);
     if (!k.set) {
-        k.r   = geom.Rect{x: 0.0, y: 0.0, w: geom.max(size.x, MIN_W), h: geom.max(size.y, MIN_H)};
-        k.set = true;
+        k.rect = geom.Rect{x: 0.0, y: 0.0, w: geom.max(size.x, MIN_W), h: geom.max(size.y, MIN_H)};
+        k.set  = true;
     }
-    k.r.x = p.x - k.r.w * 0.5;
-    k.r.y = p.y - u.theme.unit * 0.5;
+    k.rect.x = p.x - k.rect.w * 0.5;
+    k.rect.y = p.y - u.theme.unit * 0.5;
     layer.raise(u, id);
     ui.redraw(u);
 }
@@ -178,64 +212,95 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     }
     if (w.open != nil && !@w.open) { ret win; }
     if (dk != nil && dk.node != 0) { ret docked(u, title, w, win, dk); }
-    val k: *Kept = ui.get[Kept](u, id);
+    val k: *State = kept(u, id);
     if (!k.set) {
-        k.r   = w.rect;
-        k.set = true;
+        k.rect = w.rect;
+        k.set  = true;
     }
+    val row: f32 = u.theme.unit;
     # the kept rect stays where it was put, and only the shown one is kept reachable,
     # so a screen that is small for a frame moves nothing for good
-    var r:   geom.Rect   = reachable(u, k.r);
-    val l:   layer.Layer = layer.begin(u, id, layer.Order.window{}, r);
-    val row: f32         = u.theme.unit;
+    var r: geom.Rect = reachable(u, k.rect);
+    if (k.collapsed) { r.h = row; }
+    var order: layer.Order = layer.Order.window{};
+    if (k.pinned) { order = layer.Order.pinned{}; }
+    val l: layer.Layer = layer.begin(u, id, order, r);
     ui.push_scope(u, id);
-    var head: geom.Rect = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
-    var xw:   f32       = 0.0;
+    var xw: f32 = 0.0;
     if (w.open != nil) { xw = row; }
-    val hs: ui.Response = ui.interact(u, ui.id(u, "#title"), geom.Rect{x: head.x, y: head.y, w: head.w - xw, h: row}, ui.Sense{drag: true});
-    if (hs.held) {
-        k.r.x = r.x + hs.drag.x;
-        k.r.y = r.y + hs.drag.y;
-        r     = reachable(u, k.r);
+    val cr: geom.Rect   = geom.Rect{x: r.x, y: r.y, w: row, h: row};
+    val cs: ui.Response = ui.interact(u, ui.id(u, "#collapse"), cr, ui.Sense{click: true});
+    val hs: ui.Response = ui.interact(u, ui.id(u, "#title"), geom.Rect{x: r.x + row, y: r.y, w: geom.max(r.w - row - xw, 0.0), h: row}, ui.Sense{click: true, drag: !k.locked});
+    if (cs.clicked || hs.double) {
+        k.collapsed = !k.collapsed;
+        r.h         = row;
+        if (!k.collapsed) { r.h = reachable(u, k.rect).h; }
+    }
+    if (hs.held && !k.locked) {
+        k.rect.x = r.x + hs.drag.x;
+        k.rect.y = r.y + hs.drag.y;
+        val h: f32 = r.h;
+        r   = reachable(u, k.rect);
+        r.h = h;
         ui.set_cursor(u, io.Cursor.move{});
     }
-    dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil);
-    head = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
+    if (!k.locked) { dnd.source(u, hs, KIND, (?id)::ptr, $size_of(u64), nil); }
     paint.overlay(u, r);
-    paint.title(u, r, title, xw);
+    paint.title(u, r, title, row, xw);
+    var dir: paint.Dir = paint.Dir.down{};
+    if (k.collapsed) { dir = paint.Dir.right{}; }
+    if (cs.hovered || cs.held) {
+        val m: geom.Rect = paint.mark(u, cr);
+        draw.round(?u.dl, m, paint.corner(u, m), th.shade(?u.theme, u.theme.raised, true, cs.held));
+    }
+    paint.chevron(u, geom.center(cr), paint.margin(u) * 2.0, dir, u.theme.text);
     if (w.open != nil) {
-        val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
+        val xr: geom.Rect   = geom.Rect{x: r.x + r.w - row, y: r.y, w: row, h: row};
         val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
         paint.close(u, xr, xs);
         if (xs.clicked) { @w.open = false; }
     }
+    win.rect  = r;
+    win.layer = l;
+    if (k.collapsed) {
+        win.collapsed = true;
+        ret win;
+    }
     val body: geom.Rect = geom.Rect{x: r.x, y: r.y + row, w: r.w, h: geom.max(r.h - row, 0.0)};
     draw.push_clip(?u.dl, body);
     layout.push(u, geom.pad(body, geom.edges(u.theme.pad)), ui.Axis.column{}, u.theme.gap);
-    win.open  = true;
-    win.rect  = r;
-    win.body  = body;
-    win.layer = l;
+    win.open = true;
+    win.body = body;
     ret win;
 }
 
 pub fun end(u: *ui.Ui, win: Win) {
+    if (win.collapsed) {
+        ui.pop_id(u);
+        layer.end(u, win.layer);
+        ret;
+    }
     if (!win.open) { ret; }
-    val used: geom.Vec2 = layout.pop(u).used;
+    layout.pop(u);
     draw.pop_clip(?u.dl);
     if (win.docked) {
         ui.pop_id(u);
         layer.end(u, win.layer);
         ret;
     }
-    val k:  *Kept       = ui.get[Kept](u, win.id);
+    val k: *State = kept(u, win.id);
+    if (k.locked) {
+        ui.pop_id(u);
+        layer.end(u, win.layer);
+        ret;
+    }
     val g:  f32         = u.theme.unit * 0.75;
     val gr: geom.Rect   = geom.Rect{x: win.rect.x + win.rect.w - g, y: win.rect.y + win.rect.h - g, w: g, h: g};
     val gs: ui.Response = ui.interact(u, ui.id(u, "#grip"), gr, ui.Sense{drag: true});
     if (gs.hovered || gs.held) { ui.set_cursor(u, io.Cursor.resize_nwse{}); }
     if (gs.held) {
-        k.r.w = geom.max(k.r.w + gs.drag.x, MIN_W);
-        k.r.h = geom.max(k.r.h + gs.drag.y, MIN_H);
+        k.rect.w = geom.max(k.rect.w + gs.drag.x, MIN_W);
+        k.rect.h = geom.max(k.rect.h + gs.drag.y, MIN_H);
     }
     val e: f32 = u.theme.border_w;
     draw.triangle(?u.dl, geom.Vec2{x: gr.x + g - e, y: gr.y}, geom.Vec2{x: gr.x + g - e, y: gr.y + g - e}, geom.Vec2{x: gr.x, y: gr.y + g - e}, th.shade(?u.theme, u.theme.raised, gs.hovered, gs.held));
@@ -262,10 +327,10 @@ test window__title_drag_moves_and_grip_resizes {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
-    step(?u, 0.0, probe.at(60.0, 60.0));
-    step(?u, 0.1, probe.press(60.0, 60.0));
-    step(?u, 0.2, probe.Step{x: 90.0, y: 70.0, down: io.BUTTON_LEFT});
-    val r3: geom.Rect = step(?u, 0.3, probe.release(90.0, 70.0));
+    step(?u, 0.0, probe.at(100.0, 60.0));
+    step(?u, 0.1, probe.press(100.0, 60.0));
+    step(?u, 0.2, probe.Step{x: 130.0, y: 70.0, down: io.BUTTON_LEFT});
+    val r3: geom.Rect = step(?u, 0.3, probe.release(130.0, 70.0));
     if (r3.x != 80.0 || r3.y != 60.0) { ret 2; }
     val gx: f32 = r3.x + r3.w - 4.0;
     val gy: f32 = r3.y + r3.h - 4.0;
@@ -296,4 +361,23 @@ test window__close_button_clears_open {
         i = i + 1;
     }
     if (open) { ret 2; }
+}
+
+test window__chevron_collapses_and_a_locked_window_stays_put {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    step(?u, 0.0, probe.at(60.0, 60.0));
+    step(?u, 0.1, probe.press(60.0, 60.0));
+    val r2: geom.Rect = step(?u, 0.2, probe.release(60.0, 60.0));
+    if (r2.h != 28.0) { ret 2; }
+    val st: *State = state_of(?u, "Tools");
+    if (!st.collapsed) { ret 3; }
+    st.collapsed = false;
+    st.locked    = true;
+    step(?u, 0.3, probe.at(100.0, 60.0));
+    step(?u, 0.4, probe.press(100.0, 60.0));
+    step(?u, 0.5, probe.Step{x: 130.0, y: 70.0, down: io.BUTTON_LEFT});
+    val r6: geom.Rect = step(?u, 0.6, probe.release(130.0, 70.0));
+    if (r6.x != 50.0 || r6.h != 150.0) { ret 4; }
 }

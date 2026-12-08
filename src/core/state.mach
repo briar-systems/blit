@@ -205,7 +205,31 @@ pub fun next[T](s: *Store, cursor: *usize) *T {
 
 # keep the T an id keeps even while no frame reaches it
 pub fun pin[T](s: *Store, id: u64, on: bool) {
-    val at: usize = find(s, id, $type_id(T));
+    pin_raw(s, id, $type_id(T), on);
+}
+
+# the block of size bytes an id keeps for kind, a type id, made zeroed when missing, or nil when the allocator refuses
+#
+# get[T] is the typed form. this one serves code that handles kinds as data, as saving does.
+pub fun raw(s: *Store, id: u64, kind: u64, size: usize, align: usize) ptr {
+    ret slot(s, id, kind, size, align);
+}
+
+# the next block of kind kept after cursor with its id in id, or nil past the last
+pub fun next_raw(s: *Store, kind: u64, cursor: *usize, id: *u64) ptr {
+    for (@cursor < s.cap) {
+        val i: usize = @cursor;
+        @cursor = i + 1;
+        if (s.slots[i].used && s.slots[i].kind == kind) {
+            @id = s.slots[i].id;
+            ret s.slots[i].data;
+        }
+    }
+    ret nil;
+}
+
+pub fun pin_raw(s: *Store, id: u64, kind: u64, on: bool) {
+    val at: usize = find(s, id, kind);
     if (at < s.cap) { s.slots[at].pinned = on; }
 }
 

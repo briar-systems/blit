@@ -51,3 +51,4 @@ fwd blit.widgets.menu;
 fwd blit.widgets.modal;
 fwd blit.widgets.toast;
 fwd blit.widgets.window;
+fwd blit.widgets.persist;

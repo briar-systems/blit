@@ -210,14 +210,15 @@ scrolling kind, and `select`, `menu` and `tooltip` are all built on `popup`.
 | `plot` | `begin`, `line`, `area`, `bars`, `scatter`, `end`, and `sparkline` |
 | `color` | `swatch`, `picker`, hsv and hex helpers |
 | `tabs` | `begin`, `tab`, `end`, with closing and reordering |
-| `dock` | `begin`, `begin_pane`, `end_pane`, `end`, panes split by dragging tabs |
+| `dock` | `space(u, key, rect)` docks windows dragged onto it by their title bar or a tab, `root`, `split`, `add` build a layout from code |
 | `dnd` | `source`, `target`, `dragging`, `peek` |
 | `popup` | `begin(u, key, anchor, *bool)`, `end` |
 | `menu` | `begin_bar`, `begin`, `item`, `separator`, `end`, `end_bar`, `begin_context` |
 | `tooltip` | `show(u, rs, s)`, or `begin`/`end` for custom content |
 | `modal` | `begin(u, title, *bool)`, `end`, and `confirm` |
 | `toast` | `post(*Toasts, s, seconds, now)`, `show(u, *Toasts)` |
-| `window` | `begin(u, title, Window)`, `end`, moved and resized by the user |
+| `window` | `begin(u, title, Window)`, `end`, moved, resized and collapsed by the user, `state_of` to pin, lock, collapse or place one from code |
+| `persist` | `save(u, *bytes)` and `load(u, bytes, n)` for window and dock layout, `save_kinds`/`load_kinds` to add kinds of your own |
 
 ```mach
 use blit.widgets.menu;

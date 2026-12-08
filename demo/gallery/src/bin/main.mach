@@ -1,14 +1,24 @@
 # the blit gallery: every widget in one window
 
 use std.types.error.err;
+use std.types.result.res;
+use std.types.string.str;
+
+use vec: std.collections.vector;
+use std.filesystem;
+use std.filesystem.FsError;
 
 use allo: std.allocator;
 use std.allocator.page;
 use std.runtime;
 
 use blit.core;
-use gallery.host;
+use blit.widgets.persist;
 use gallery.app;
+use gallery.host;
+
+# where the gallery keeps its window and dock layout between runs
+val LAYOUT: str = "out/gallery.layout";
 
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
@@ -22,6 +32,12 @@ fun main(argc: i64, argv: **u8) i64 {
     if (sel ie.err) { ret 3; }
     var st: app.App;
     app.init(?st);
+    val saved: res[vec.Vector[u8], FsError] = filesystem.read_bytes(?a, LAYOUT);
+    if (sel saved.ok) {
+        var b: vec.Vector[u8] = saved.ok;
+        persist.load(?u, b.data, b.len);
+        vec.dnit[u8](?b);
+    }
     for (host.running(?h)) {
         var w:  f32 = 0.0;
         var ht: f32 = 0.0;
@@ -35,6 +51,9 @@ fun main(argc: i64, argv: **u8) i64 {
         host.render(?h, ?u, w, ht);
         host.wait(?h, out);
     }
+    var blob: vec.Vector[u8] = vec.init[u8](?a);
+    if (persist.save(?u, ?blob)) { filesystem.write_bytes(LAYOUT, blob.data, blob.len, 0o644); }
+    vec.dnit[u8](?blob);
     host.close(?h);
     ret 0;
 }

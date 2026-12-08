@@ -60,7 +60,7 @@ pub fun begin(u: *ui.Ui, title: str, open: *bool) Modal {
     paint.overlay(u, r);
     ui.push_scope(u, id);
     val head: geom.Rect = geom.Rect{x: r.x, y: r.y, w: r.w, h: row};
-    paint.title(u, r, title, row);
+    paint.title(u, r, title, 0.0, row);
     val xr: geom.Rect   = geom.Rect{x: head.x + head.w - row, y: head.y, w: row, h: row};
     val xs: ui.Response = ui.interact(u, ui.id(u, "#close"), xr, ui.Sense{click: true});
     paint.close(u, xr, xs);

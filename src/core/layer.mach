@@ -2,10 +2,11 @@
 #
 # a layer has an order tier, base < window < popup < modal < tooltip, and a
 # layer opened inside another never sits below it, so a popup in a modal
-# stays above the modal. windows keep a z that a press inside raises, and other
-# layers stack in the order they open. a layer claims its whole rect, so the
-# pointer over it never reaches what is beneath, and reports a press outside
-# it on frames after the first, for a popup to close on.
+# stays above the modal. windows keep a z that a press inside raises, pinned
+# ones above the rest, and other layers stack in the order they open. a layer
+# claims its whole rect, so the pointer over it never reaches what is
+# beneath, and reports a press outside it on frames after the first, for a
+# popup to close on.
 
 use std.types.bool.bool;
 use std.types.bool.true;
@@ -19,9 +20,11 @@ use blit.core.ui;
 use allo: std.allocator;
 use vec:  std.collections.vector;
 
+# the tier a layer sits in. a pinned window is a window above every unpinned one
 pub tag Order: u8 {
     base;
     window;
+    pinned;
     popup;
     modal;
     tooltip;
@@ -50,9 +53,14 @@ rec Kept {
     frame: u64;
 }
 
+# the z bit that lifts a pinned window over every unpinned one, and the bits below it
+val PIN_BIT:  u64 = 0x80000000;
+val PIN_MASK: u64 = 0x7FFFFFFF;
+
 fun rank(o: Order) u64 {
     if (sel o.base)   { ret 0; }
     if (sel o.window) { ret 1; }
+    if (sel o.pinned) { ret 1; }
     if (sel o.popup)  { ret 2; }
     if (sel o.modal)  { ret 3; }
     ret 4;
@@ -70,12 +78,13 @@ pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
     val k:     *Kept = ui.get[Kept](u, id);
     val fresh: bool  = k.frame + 1 != u.frame || u.frame == 0;
     val down:  bool  = (u.in.pressed & (io.BUTTON_LEFT | io.BUTTON_RIGHT | io.BUTTON_MIDDLE)) != 0;
-    if (sel o.window) {
+    if (sel o.window || sel o.pinned) {
         if (k.z == 0 || (down && u.over == k.key && u.over != 0)) {
             u.z_top = u.z_top + 1;
             k.z     = u.z_top;
         }
-        z = k.z;
+        z = k.z & PIN_MASK;
+        if (sel o.pinned) { z = z | PIN_BIT; }
     }
     u.seq = u.seq + 1;
     val key: u64 = (tier << 56) | ((z & 0xFFFFFFFF) << 24) | (u.seq::u64 & 0xFFFFFF);

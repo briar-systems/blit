@@ -124,12 +124,13 @@ pub fun overlay(u: *ui.Ui, r: geom.Rect) {
     fill(u, r, u.theme.overlay);
 }
 
-# the title bar across the top unit of a floating surface r, inside its border, with the title at margin
-pub fun title(u: *ui.Ui, r: geom.Rect, s: str, right: f32) {
+# the title bar across the top unit of a floating surface r, inside its border, its title clear of left and right
+pub fun title(u: *ui.Ui, r: geom.Rect, s: str, left: f32, right: f32) {
     val b: f32       = u.theme.border_w;
     val h: geom.Rect = geom.Rect{x: r.x + b, y: r.y + b, w: geom.max(r.w - b * 2.0, 0.0), h: u.theme.unit - b};
     draw.rect(?u.dl, h, u.theme.raised);
-    ui.label_in(u, s, geom.Rect{x: r.x + margin(u), y: r.y, w: geom.max(r.w - margin(u) * 2.0 - right, 0.0), h: u.theme.unit}, u.theme.text);
+    val x: f32 = r.x + geom.max(left, margin(u));
+    ui.label_in(u, s, geom.Rect{x: x, y: r.y, w: geom.max(r.x + r.w - x - margin(u) - right, 0.0), h: u.theme.unit}, u.theme.text);
 }
 
 # a close mark in the unit square r, its mark lit while hot
