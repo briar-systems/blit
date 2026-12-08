@@ -38,61 +38,116 @@ pub val START:  f32 = 0.0;
 pub val CENTER: f32 = 0.5;
 pub val END:    f32 = 1.0;
 
+# a fixed size
+# ---
+# v:   logical pixels
+# ret: the size
 pub fun px(v: f32) ui.Size {
     ret ui.Size.px{v};
 }
 
+# the rest of the frame
+# ---
+# ret: the size
 pub fun fill() ui.Size {
     ret ui.Size.fill{0.0};
 }
 
 # the rest of the frame, needing at least least logical pixels
+# ---
+# least: the least its content needs
+# ret:   the size
 pub fun fill_min(least: f32) ui.Size {
     ret ui.Size.fill{least};
 }
 
 # a share of the frame from 0 to 1, so frac(0.5) twice splits a row in two
+# ---
+# f:   the share
+# ret: the size
 pub fun frac(f: f32) ui.Size {
     ret ui.Size.frac{f};
 }
 
-# what an aligned frame remembers: the length its items took
+# what an aligned frame remembers
+# ---
+# len: the length its items took
 rec Span {
     len: f32;
 }
 
 # what an item of size s needs, given the room r it was placed in
+# ---
+# s:   the item's size
+# r:   the room it took
+# ret: its need
 fun need(s: ui.Size, r: f32) f32 {
     if (sel s.fill) { ret s.fill; }
+
     ret r;
 }
 
 # a share as pixels of a frame full long with items gap apart
+# ---
+# s:    the size, left as is unless a share
+# full: the frame's length
+# gap:  space between items
+# ret:  the share in pixels, or s
 fun share(s: ui.Size, full: f32, gap: f32) ui.Size {
-    if (sel s.frac) { ret ui.Size.px{geom.max(geom.floor(s.frac * (full + gap) - gap), 0.0)}; }
+    if (sel s.frac) {
+        val w: f32 = geom.floor(s.frac * (full + gap) - gap);
+        ret ui.Size.px{geom.max(w, 0.0)};
+    }
+
     ret s;
 }
 
+# the frame items go in now
+# ---
+# u:   the ui
+# ret: the top frame
 fun top(u: *ui.Ui) *ui.Frame {
     ret ?u.frames.data[u.frames.len - 1];
 }
 
+# the length a size takes along the axis
+# ---
+# s:    the size
+# room: the length left
+# ret:  the length, never past the room or below 0
 fun along(s: ui.Size, room: f32) f32 {
     if (sel s.px) { ret geom.min(s.px, geom.max(room, 0.0)); }
+
     ret geom.max(room, 0.0);
 }
 
+# the length a size takes across the axis
+# ---
+# s:    the size
+# room: the frame's breadth
+# ret:  the length, never past the room
 fun across(s: ui.Size, room: f32) f32 {
     if (sel s.px) { ret geom.min(s.px, room); }
+
     ret room;
 }
 
 # the offset of an item len long placed by align in room
+# ---
+# room:  the length to place in
+# len:   the item's length
+# align: 0 start to 1 end
+# ret:   the offset, whole pixels
 fun slack(room: f32, len: f32, align: f32) f32 {
     ret geom.floor(geom.max(room - len, 0.0) * align);
 }
 
-# the rect for the next widget, w and h its own wants
+# the rect for the next widget
+# ---
+# u:   the ui
+# w:   the widget's own width
+# h:   the widget's own height
+# ret: where it goes
 pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
     val f: *ui.Frame = top(u);
     if (f.pinned) {
@@ -101,33 +156,45 @@ pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
         f.has_h  = false;
         ret f.put;
     }
+
+    # overrides hold once
     var ww: ui.Size = w;
     var hh: ui.Size = h;
     if (f.has_w) { ww = f.want_w; }
     if (f.has_h) { hh = f.want_h; }
     f.has_w = false;
     f.has_h = false;
+
     var r: geom.Rect;
+
+    # grid cell
     if (f.cols > 0) {
         hh = share(hh, f.area.h, f.gap);
         val n:  f32 = f.cols::f32;
         val cw: f32 = geom.max((f.area.w - f.gap * (n - 1.0)) / n, 0.0);
+
         r.x = f.area.x + f.col::f32 * (cw + f.gap);
         r.y = f.area.y + f.pen.y;
         r.w = cw;
         r.h = along(hh, f.area.h - f.pen.y);
         if (sel hh.fill) { r.h = geom.max(f.line, 0.0); }
+
+        val fit_w: f32 = need(ww, r.w) * n + f.gap * (n - 1.0);
         f.line = geom.max(f.line, r.h);
         f.col  = f.col + 1;
         f.used = geom.Vec2{x: f.area.w, y: geom.max(f.used.y, f.pen.y + f.line)};
-        f.fit  = geom.Vec2{x: geom.max(f.fit.x, need(ww, r.w) * n + f.gap * (n - 1.0)), y: f.used.y};
+        f.fit  = geom.Vec2{x: geom.max(f.fit.x, fit_w), y: f.used.y};
+
+        # wrap to the next grid row
         if (f.col >= f.cols) {
             f.col   = 0;
             f.pen.y = f.pen.y + f.line + f.gap;
             f.line  = 0.0;
         }
+
         ret r;
     }
+
     if (sel f.axis.row) {
         ww  = share(ww, f.area.w, f.gap);
         hh  = share(hh, f.area.h, 0.0);
@@ -135,26 +202,39 @@ pub fun next(u: *ui.Ui, w: ui.Size, h: ui.Size) geom.Rect {
         r.h = across(hh, f.area.h);
         r.x = f.area.x + f.pen.x;
         r.y = f.area.y + slack(f.area.h, r.h, f.across);
+
+        # no gap before the first item
         var lead: f32 = 0.0;
         if (f.pen.x > f.off) { lead = f.gap; }
+
+        val fit_w: f32 = f.fit.x + lead + need(ww, r.w);
+        val fit_h: f32 = geom.max(f.fit.y, need(hh, r.h));
         f.used  = geom.Vec2{x: f.pen.x + r.w, y: geom.max(f.used.y, r.h)};
-        f.fit   = geom.Vec2{x: f.fit.x + lead + need(ww, r.w), y: geom.max(f.fit.y, need(hh, r.h))};
+        f.fit   = geom.Vec2{x: fit_w, y: fit_h};
         f.pen.x = f.pen.x + r.w + f.gap;
+
         ret r;
     }
-    ww      = share(ww, f.area.w, 0.0);
-    hh      = share(hh, f.area.h, f.gap);
-    r.w     = across(ww, f.area.w);
-    r.h     = along(hh, f.area.h - f.pen.y);
-    r.x     = f.area.x + slack(f.area.w, r.w, f.across);
-    r.y     = f.area.y + f.pen.y;
+
+    ww  = share(ww, f.area.w, 0.0);
+    hh  = share(hh, f.area.h, f.gap);
+    r.w = across(ww, f.area.w);
+    r.h = along(hh, f.area.h - f.pen.y);
+    r.x = f.area.x + slack(f.area.w, r.w, f.across);
+    r.y = f.area.y + f.pen.y;
+
+    val fit_w: f32 = geom.max(f.fit.x, need(ww, r.w));
     f.used  = geom.Vec2{x: geom.max(f.used.x, r.w), y: f.pen.y + r.h};
-    f.fit   = geom.Vec2{x: geom.max(f.fit.x, need(ww, r.w)), y: f.pen.y - f.off + r.h};
+    f.fit   = geom.Vec2{x: fit_w, y: f.pen.y - f.off + r.h};
     f.pen.y = f.pen.y + r.h + f.gap;
+
     ret r;
 }
 
 # pin the rect the next widget takes, outside the flow
+# ---
+# u: the ui
+# r: the rect
 pub fun put(u: *ui.Ui, r: geom.Rect) {
     val f: *ui.Frame = top(u);
     f.put    = r;
@@ -162,6 +242,10 @@ pub fun put(u: *ui.Ui, r: geom.Rect) {
 }
 
 # override the next widget's own sizes
+# ---
+# u: the ui
+# w: the width to take
+# h: the height to take
 pub fun size(u: *ui.Ui, w: ui.Size, h: ui.Size) {
     val f: *ui.Frame = top(u);
     f.want_w = w;
@@ -171,6 +255,9 @@ pub fun size(u: *ui.Ui, w: ui.Size, h: ui.Size) {
 }
 
 # override the next widget's own width, keeping its height
+# ---
+# u: the ui
+# w: the width to take
 pub fun width(u: *ui.Ui, w: ui.Size) {
     val f: *ui.Frame = top(u);
     f.want_w = w;
@@ -178,13 +265,25 @@ pub fun width(u: *ui.Ui, w: ui.Size) {
 }
 
 # the space left in the current frame
+# ---
+# u:   the ui
+# ret: the rect from the pen to the frame's end
 pub fun avail(u: *ui.Ui) geom.Rect {
     val f: *ui.Frame = top(u);
-    if (f.cols == 0 && sel f.axis.row) { ret geom.Rect{x: f.area.x + f.pen.x, y: f.area.y, w: geom.max(f.area.w - f.pen.x, 0.0), h: f.area.h}; }
-    ret geom.Rect{x: f.area.x, y: f.area.y + f.pen.y, w: f.area.w, h: geom.max(f.area.h - f.pen.y, 0.0)};
+    if (f.cols == 0 && sel f.axis.row) {
+        val w: f32 = geom.max(f.area.w - f.pen.x, 0.0);
+        ret geom.Rect{x: f.area.x + f.pen.x, y: f.area.y, w: w, h: f.area.h};
+    }
+
+    val h: f32 = geom.max(f.area.h - f.pen.y, 0.0);
+
+    ret geom.Rect{x: f.area.x, y: f.area.y + f.pen.y, w: f.area.w, h: h};
 }
 
 # leave d logical pixels of space along the current axis
+# ---
+# u: the ui
+# d: the space
 pub fun space(u: *ui.Ui, d: f32) {
     val f: *ui.Frame = top(u);
     if (f.cols == 0 && sel f.axis.row) { f.pen.x = f.pen.x + d; }
@@ -192,16 +291,27 @@ pub fun space(u: *ui.Ui, d: f32) {
 }
 
 # open a frame over r, as a container does over its content box
+# ---
+# u:    the ui
+# r:    the content box
+# axis: the direction items advance in
+# gap:  space between items
 pub fun push(u: *ui.Ui, r: geom.Rect, axis: ui.Axis, gap: f32) {
     val e: res[usize, allo.Error] = vec.push[ui.Frame](?u.frames, ui.frame_of(r, axis, gap, 0));
     if (sel e.err) { u.store.oom = true; }
 }
 
-# close a frame opened by push, returning what its items covered and need
+# close a frame opened by push
+# ---
+# u:   the ui
+# ret: what its items covered and need
 pub fun pop(u: *ui.Ui) ui.Extent {
     if (u.frames.len <= 1) { ret ui.Extent{}; }
+
     u.frames.len = u.frames.len - 1;
     val f: *ui.Frame = ?u.frames.data[u.frames.len];
+
+    # an aligned frame remembers its length for the next frame
     if (f.key != 0) {
         val sp:  *Span = ui.get[Span](u, f.key);
         var len: f32   = f.used.y - f.off;
@@ -212,16 +322,28 @@ pub fun pop(u: *ui.Ui) ui.Extent {
             ui.redraw(u);
         }
     }
+
     ret ui.Extent{used: f.used, fit: f.fit};
 }
 
+# open a frame over the space left
+# ---
+# u:      the ui
+# axis:   the direction items advance in
+# cols:   columns of a grid, 0 for a line of items
+# along:  where the items sit along it, START for unaligned
+# across: where a shorter item sits across it
 fun open(u: *ui.Ui, axis: ui.Axis, cols: u32, along: f32, across: f32) {
     var f: ui.Frame = ui.frame_of(avail(u), axis, u.theme.gap, cols);
     f.across = across;
+
+    # aligned, placed from last frame's length
     if (cols == 0 && along > 0.0) {
+        # "align" in ascii, plus a count per frame
         f.key     = ui.id_int(u, 0x616c69676e00 + u.aligned);
         u.aligned = u.aligned + 1;
         f.along   = along;
+
         val sp: *Span = ui.get[Span](u, f.key);
         if (sel axis.row) {
             f.off   = slack(f.area.w, sp.len, along);
@@ -232,38 +354,57 @@ fun open(u: *ui.Ui, axis: ui.Axis, cols: u32, along: f32, across: f32) {
             f.pen.y = f.off;
         }
     }
+
     val e: res[usize, allo.Error] = vec.push[ui.Frame](?u.frames, f);
     if (sel e.err) { u.store.oom = true; }
 }
 
 # place the items until end side by side
+# ---
+# u: the ui
 pub fun row(u: *ui.Ui) {
     open(u, ui.Axis.row{}, 0, START, START);
 }
 
 # place the items until end one under another
+# ---
+# u: the ui
 pub fun column(u: *ui.Ui) {
     open(u, ui.Axis.column{}, 0, START, START);
 }
 
-# a row with its items at along (START, CENTER, END) and each shorter item at across down it
+# a row with its items aligned along it and each shorter item aligned down it
+# ---
+# u:      the ui
+# along:  START, CENTER or END along the row
+# across: START, CENTER or END down it
 pub fun row_at(u: *ui.Ui, along: f32, across: f32) {
     open(u, ui.Axis.row{}, 0, along, across);
 }
 
-# a column with its items at along down it and each narrower item at across it
+# a column with its items aligned down it and each narrower item aligned across it
+# ---
+# u:      the ui
+# along:  START, CENTER or END down the column
+# across: START, CENTER or END across it
 pub fun column_at(u: *ui.Ui, along: f32, across: f32) {
     open(u, ui.Axis.column{}, 0, along, across);
 }
 
 # place the items until end in cols equal columns, wrapping into rows
+# ---
+# u:    the ui
+# cols: the column count, 0 taken as 1
 pub fun grid(u: *ui.Ui, cols: u32) {
     var n: u32 = cols;
     if (n == 0) { n = 1; }
+
     open(u, ui.Axis.column{}, n, START, START);
 }
 
 # close a row, column or grid and advance the parent past what it used
+# ---
+# u: the ui
 pub fun end(u: *ui.Ui) {
     val e: ui.Extent = pop(u);
     val f: *ui.Frame = top(u);
@@ -271,45 +412,58 @@ pub fun end(u: *ui.Ui) {
         next(u, ui.Size.px{e.used.x}, ui.Size.px{e.used.y});
         ret;
     }
+
     next(u, ui.Size.fill{e.fit.x}, ui.Size.px{e.used.y});
 }
 
+# set up a ui on a page allocator with a gap of 10
 #[testing]
 fun opened(u: *ui.Ui, a: *allo.Allocator) bool {
     val made: err[allo.Error] = page.make(a);
     if (sel made.err) { ret false; }
+
     val e: err[allo.Error] = ui.init(u, a);
     if (sel e.err) { ret false; }
+
     u.theme.gap = 10.0;
+
     ret true;
 }
 
+# shares split a row exactly and a width override holds once
 test next__shares_split_a_row_exactly_and_width_overrides_once {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!opened(?u, ?a)) { ret 1; }
+
     var in: io.Input;
     ui.begin(?u, in, 310.0, 100.0);
+
     row(?u);
     width(?u, frac(0.5));
     val l: geom.Rect = next(?u, fill(), px(20.0));
     val r: geom.Rect = next(?u, frac(0.5), px(20.0));
     end(?u);
     if (l.w != 150.0 || r.x != 160.0 || r.w != 150.0 || l.h != 20.0) { ret 2; }
+
     row(?u);
     val p: geom.Rect = next(?u, frac(0.25), px(20.0));
     val q: geom.Rect = next(?u, fill(), px(20.0));
     end(?u);
     if (p.w != 70.0 || q.x != 80.0 || q.w != 230.0) { ret 3; }
+
     val o: io.Output = ui.end(?u);
     if (o.open != 0) { ret 4; }
+
     ui.free(?u);
 }
 
+# an aligned row centres from its last length, and end reports open stacks
 test row_at__centres_from_the_last_frame_and_end_reports_open_stacks {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!opened(?u, ?a)) { ret 1; }
+
     var in: io.Input;
     var b:  geom.Rect;
     var t:  f64 = 0.0;
@@ -323,12 +477,15 @@ test row_at__centres_from_the_last_frame_and_end_reports_open_stacks {
         ui.end(?u);
         t = t + 0.1;
     }
+
     # 40 + 10 + 50 = 100 wide, centred in 300
     if (b.x != 100.0) { ret 2; }
+
     ui.begin(?u, in, 300.0, 100.0);
     column(?u);
     ui.push_id(?u, "x");
     val o: io.Output = ui.end(?u);
     if (o.open != (io.OPEN_FRAME | io.OPEN_ID)) { ret 3; }
+
     ui.free(?u);
 }
