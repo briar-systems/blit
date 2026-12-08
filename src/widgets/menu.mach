@@ -3,16 +3,23 @@
 # a menu is a popup of items. in a bar a press opens a menu and hovering
 # another header while one is open moves to it. inside a menu, hovering a
 # submenu opens it to the right. clicking an item closes the whole chain, as
-# does a press outside it or escape. a context menu opens at the pointer when
-# its widget takes a right press. draw a menu's items only while it is open,
-# and call end either way.
+# does a press outside it or escape.
+#
+# a menu's body runs every frame, open or not: begin returns a Menu whose
+# open says whether it shows, and item draws only in an open menu. an item's
+# shortcut fires it whether its menu is open or not, so call items whatever
+# open says. shortcuts stay quiet while a text widget takes typing.
+#
+# an open menu holds the keyboard. up and down move the highlight, enter or
+# space fires the highlighted item, right or enter opens a highlighted
+# submenu and left closes the submenu it is in. a context menu opens at the
+# pointer when its widget takes a right press. call end for every begin.
 
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
 use std.types.size.usize;
 use std.types.string.str;
-use std.types.string.str_len;
 
 use blit.core.draw;
 use blit.core.geom;
@@ -31,10 +38,29 @@ pub rec Bar {
     rect: geom.Rect;
 }
 
+# a menu between begin and end
+# ---
+# id:    its id
+# open:  it shows this frame, so its items draw
+# popup: the popup it shows in while open
 pub rec Menu {
     id:    u64;
     open:  bool;
     popup: popup.Popup;
+}
+
+# a key with exactly these modifiers (io.MOD_*), or none when key is 0
+pub rec Shortcut {
+    key:  u32;
+    mods: u8;
+}
+
+# no shortcut
+pub val NONE: Shortcut = Shortcut{key: 0, mods: 0};
+
+# a shortcut of key and mods, as keys('S', io.MOD_CTRL)
+pub fun keys(key: u32, mods: u8) Shortcut {
+    ret Shortcut{key: key, mods: mods};
 }
 
 val DEPTH: usize = 8;
@@ -43,9 +69,17 @@ val BAR:     u8 = 0;
 val DROP:    u8 = 1;
 val CONTEXT: u8 = 2;
 
+# a menu on the chain this frame
+# ---
+# id:    its id
+# kind:  BAR, DROP or CONTEXT
+# open:  it shows
+# index: rows placed in it so far this frame
 rec Level {
-    id:   u64;
-    kind: u8;
+    id:    u64;
+    kind:  u8;
+    open:  bool;
+    index: u32;
 }
 
 rec Chain {
@@ -54,8 +88,15 @@ rec Chain {
     frame: u64;
 }
 
+# what a menu keeps
+# ---
+# child: the submenu or bar menu open from it, 0 for none
+# hot:   its highlighted row from 1, 0 for none
+# rows:  rows it placed the frame before
 rec Open {
     child: u64;
+    hot:   u32;
+    rows:  u32;
 }
 
 rec Ctx {
@@ -72,10 +113,10 @@ fun chain(u: *ui.Ui) *Chain {
     ret c;
 }
 
-fun push_level(u: *ui.Ui, id: u64, kind: u8) {
+fun push_level(u: *ui.Ui, id: u64, kind: u8, open: bool) {
     val c: *Chain = chain(u);
     if (c.n >= DEPTH) { ret; }
-    c.at[c.n] = Level{id: id, kind: kind};
+    c.at[c.n] = Level{id: id, kind: kind, open: open};
     c.n       = c.n + 1;
 }
 
@@ -92,6 +133,12 @@ fun top(u: *ui.Ui) *Level {
     ret ?c.at[c.n - 1];
 }
 
+fun parent_of_top(u: *ui.Ui) *Level {
+    val c: *Chain = chain(u);
+    if (c.n < 2) { ret nil; }
+    ret ?c.at[c.n - 2];
+}
+
 fun close_all(u: *ui.Ui) {
     val c: *Chain = chain(u);
     var i: usize  = 0;
@@ -100,6 +147,66 @@ fun close_all(u: *ui.Ui) {
         if (c.at[i].kind == CONTEXT) { ui.get[Ctx](u, c.at[i].id).open = false; }
         i = i + 1;
     }
+}
+
+# the next row of the open menu on top, from 1, and whether it takes the keyboard: it is open with no submenu open from it
+fun row(u: *ui.Ui, keys_to: *bool) u32 {
+    val lv: *Level = top(u);
+    @keys_to = false;
+    if (lv == nil || !lv.open || lv.kind == BAR) { ret 0; }
+    lv.index = lv.index + 1;
+    @keys_to = ui.get[Open](u, lv.id).child == 0;
+    ret lv.index;
+}
+
+# whether the frame pressed a shortcut's key with exactly its modifiers, quiet while a text widget takes typing
+pub fun struck(u: *ui.Ui, sc: Shortcut) bool {
+    if (sc.key == 0 || u.typing || ui.disabled(u)) { ret false; }
+    ret ui.chord(u, sc.key, sc.mods);
+}
+
+fun put(buf: *[32]u8, n: usize, s: str) usize {
+    var i: usize = 0;
+    var m: usize = n;
+    for (s[i] != 0 && m < 31) {
+        buf[0][m] = s[i];
+        m         = m + 1;
+        i         = i + 1;
+    }
+    buf[0][m] = 0;
+    ret m;
+}
+
+# write a shortcut as shown, such as "Ctrl+Shift+S", returning its length, 0 for none
+pub fun text_of(sc: Shortcut, buf: *[32]u8) usize {
+    buf[0][0] = 0;
+    if (sc.key == 0) { ret 0; }
+    var n: usize = 0;
+    if ((sc.mods & io.MOD_CTRL) != 0)  { n = put(buf, n, "Ctrl+"); }
+    if ((sc.mods & io.MOD_SHIFT) != 0) { n = put(buf, n, "Shift+"); }
+    if ((sc.mods & io.MOD_ALT) != 0)   { n = put(buf, n, "Alt+"); }
+    if ((sc.mods & io.MOD_SUPER) != 0) { n = put(buf, n, "Super+"); }
+    val k: u32 = sc.key;
+    if (k == io.KEY_SPACE)     { ret put(buf, n, "Space"); }
+    or (k == io.KEY_TAB)       { ret put(buf, n, "Tab"); }
+    or (k == io.KEY_ENTER)     { ret put(buf, n, "Enter"); }
+    or (k == io.KEY_ESCAPE)    { ret put(buf, n, "Esc"); }
+    or (k == io.KEY_BACKSPACE) { ret put(buf, n, "Backspace"); }
+    or (k == io.KEY_DELETE)    { ret put(buf, n, "Del"); }
+    or (k == io.KEY_LEFT)      { ret put(buf, n, "Left"); }
+    or (k == io.KEY_RIGHT)     { ret put(buf, n, "Right"); }
+    or (k == io.KEY_UP)        { ret put(buf, n, "Up"); }
+    or (k == io.KEY_DOWN)      { ret put(buf, n, "Down"); }
+    or (k == io.KEY_HOME)      { ret put(buf, n, "Home"); }
+    or (k == io.KEY_END)       { ret put(buf, n, "End"); }
+    or (k == io.KEY_PAGE_UP)   { ret put(buf, n, "PgUp"); }
+    or (k == io.KEY_PAGE_DOWN) { ret put(buf, n, "PgDn"); }
+    or (k > ' ' && k < 0x7F && n < 31) {
+        buf[0][n]     = k::u8;
+        buf[0][n + 1] = 0;
+        ret n + 1;
+    }
+    ret n;
 }
 
 # a bar across the frame holding menus side by side until end_bar
@@ -111,14 +218,14 @@ pub fun begin_bar(u: *ui.Ui) Bar {
     ui.interact(u, id, r, ui.Sense{});
     layout.push(u, r, ui.Axis.row{}, 0.0);
     ui.push_scope(u, id);
-    push_level(u, id, BAR);
+    push_level(u, id, BAR, true);
     ret Bar{id: id, rect: r};
 }
 
 pub fun end_bar(u: *ui.Ui, b: Bar) {
     pop_level(u);
     ui.pop_id(u);
-    val used: geom.Vec2 = layout.pop(u).used;
+    layout.pop(u);
 }
 
 fun opened(u: *ui.Ui, id: u64, anchor: geom.Rect, open: bool, po: *Open, kind: u8) Menu {
@@ -126,19 +233,20 @@ fun opened(u: *ui.Ui, id: u64, anchor: geom.Rect, open: bool, po: *Open, kind: u
     var o: bool        = open;
     val p: popup.Popup = popup.begin(u, "menu", anchor, ?o);
     if (open && !o) { po.child = 0; }
-    if (!p.open) {
-        ui.pop_id(u);
-        ret Menu{id: id, open: false, popup: p};
-    }
-    push_level(u, id, kind);
-    ret Menu{id: id, open: true, popup: p};
+    push_level(u, id, kind, p.open);
+    if (p.open) { ui.focus(u, id); }
+    ret Menu{id: id, open: p.open, popup: p};
 }
 
 # a menu under a bar header or a submenu inside another menu
 pub fun begin(u: *ui.Ui, label: str) Menu {
     val parent: *Level = top(u);
     val id:     u64    = ui.id(u, label);
-    if (parent == nil) { ret Menu{id: id, open: false}; }
+    if (parent == nil) {
+        ui.push_scope(u, id);
+        push_level(u, id, DROP, false);
+        ret Menu{id: id, open: false};
+    }
     val po: *Open = ui.get[Open](u, parent.id);
     if (parent.kind == BAR) {
         val r:  geom.Rect   = layout.next(u, layout.px(geom.ceil(ui.text_width(u, label)) + u.theme.pad * 2.0), layout.fill());
@@ -153,22 +261,50 @@ pub fun begin(u: *ui.Ui, label: str) Menu {
         ui.label_center(u, label, r, u.theme.text);
         ret opened(u, id, r, open, po, DROP);
     }
+    var mine: bool = false;
+    val i:    u32  = row(u, ?mine);
+    if (!parent.open) {
+        ui.push_scope(u, id);
+        push_level(u, id, DROP, false);
+        ret Menu{id: id, open: false};
+    }
     val m:  f32         = paint.margin(u);
     val r:  geom.Rect   = layout.next(u, layout.fill_min(m + geom.ceil(ui.text_width(u, label)) + u.theme.gap + u.theme.unit), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
-    if (rs.hovered) { po.child = id; }
+    if (rs.hovered) {
+        po.child = id;
+        po.hot   = i;
+    }
+    if (mine && po.hot == i && (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_ENTER))) {
+        po.child                = id;
+        ui.get[Open](u, id).hot = 1;
+    }
     val open: bool = po.child == id;
-    if (open || rs.hovered) { paint.control(u, r, ui.Response{hovered: true}); }
+    if (open || rs.hovered || po.hot == i) { paint.control(u, r, ui.Response{hovered: true}); }
     ui.label_in(u, label, geom.Rect{x: r.x + m, y: r.y, w: geom.max(r.w - m - u.theme.unit, 0.0), h: r.h}, u.theme.text);
     paint.chevron(u, geom.Vec2{x: r.x + r.w - u.theme.unit * 0.5, y: r.y + r.h * 0.5}, m * 2.0, paint.Dir.right{}, u.theme.text);
     val pad: f32 = u.theme.pad;
     ret opened(u, id, geom.Rect{x: r.x + r.w + pad, y: r.y - pad, w: 0.0, h: 0.0}, open, po, DROP);
 }
 
+# close a menu begin opened, whether it showed or not
 pub fun end(u: *ui.Ui, m: Menu) {
-    if (!m.open) { ret; }
-    pop_level(u);
-    popup.end(u, m.popup);
+    val lv: Level = pop_level(u);
+    if (m.open) {
+        val po: *Open = ui.get[Open](u, m.id);
+        po.rows = lv.index;
+        if (po.child == 0 && lv.index > 0) {
+            if (ui.key(u, io.KEY_DOWN)) { po.hot = po.hot % lv.index + 1; }
+            if (ui.key(u, io.KEY_UP)) {
+                if (po.hot <= 1) { po.hot = lv.index; }
+                or               { po.hot = po.hot - 1; }
+            }
+            val up: *Level = top(u);
+            if (ui.key(u, io.KEY_LEFT) && up != nil && up.kind != BAR) { ui.get[Open](u, up.id).child = 0; }
+        }
+        popup.end(u, m.popup);
+    }
+    or { ui.get[Open](u, m.id).hot = 0; }
     ui.pop_id(u);
 }
 
@@ -187,40 +323,52 @@ pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
     ret m;
 }
 
-# an item in an open menu with an optional shortcut shown on the right, closing the chain when clicked
-pub fun item(u: *ui.Ui, label: str, shortcut: str) ui.Response {
-    val lv: *Level = top(u);
-    val m:  f32    = paint.margin(u);
-    var sw: f32    = 0.0;
-    if (shortcut != nil && str_len(shortcut) > 0) { sw = geom.ceil(ui.text_width(u, shortcut)); }
+# an item of a menu, drawn while the menu is open and clicked by the pointer, by enter or space while highlighted, or by its shortcut whether the menu is open or not
+pub fun item(u: *ui.Ui, label: str, sc: Shortcut) ui.Response {
+    var rs: ui.Response;
+    rs.clicked = struck(u, sc);
+    val lv:   *Level = top(u);
+    var mine: bool   = false;
+    val i:    u32    = row(u, ?mine);
+    if (lv == nil || !lv.open || lv.kind == BAR) { ret rs; }
+    val po: *Open = ui.get[Open](u, lv.id);
+    val m:  f32   = paint.margin(u);
+    var tb: [32]u8;
+    val tn: usize = text_of(sc, ?tb);
+    var sw: f32   = 0.0;
+    if (tn > 0) { sw = geom.ceil(ui.text_width(u, ?tb[0])); }
     var need: f32 = m * 2.0 + geom.ceil(ui.text_width(u, label));
     if (sw > 0.0) { need = need + u.theme.unit + sw; }
-    val r:  geom.Rect   = layout.next(u, layout.fill_min(need), layout.px(u.theme.unit));
-    val rs: ui.Response = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true, key: true});
+    val r:     geom.Rect = layout.next(u, layout.fill_min(need), layout.px(u.theme.unit));
+    val fired: bool      = rs.clicked;
+    rs = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true});
     if (rs.hovered) {
-        paint.control(u, r, ui.Response{hovered: true});
-        if (lv != nil && lv.kind != BAR) { ui.get[Open](u, lv.id).child = 0; }
+        po.child = 0;
+        po.hot   = i;
     }
-    if (sw > 0.0) { ui.label_in(u, shortcut, geom.Rect{x: r.x + r.w - m - sw, y: r.y, w: sw + 1.0, h: r.h}, u.theme.muted); }
+    if (mine && po.hot == i && (ui.key(u, io.KEY_ENTER) || ui.key(u, io.KEY_SPACE))) { rs.clicked = true; }
+    if (rs.hovered || po.hot == i)                                                   { paint.control(u, r, ui.Response{hovered: true}); }
+    if (sw > 0.0)                                                                    { ui.label_in(u, ?tb[0], geom.Rect{x: r.x + r.w - m - sw, y: r.y, w: sw + 1.0, h: r.h}, u.theme.muted); }
     ui.label_in(u, label, geom.Rect{x: r.x + m, y: r.y, w: geom.max(r.w - m * 2.0 - sw, 0.0), h: r.h}, u.theme.text);
+    rs.clicked = rs.clicked || fired;
     if (rs.clicked) { close_all(u); }
     ret rs;
 }
 
-# a rule between groups of items
+# a rule between groups of items, in an open menu
 pub fun separator(u: *ui.Ui) {
+    val lv: *Level = top(u);
+    if (lv == nil || !lv.open || lv.kind == BAR) { ret; }
     paint.rule(u, layout.next(u, layout.fill(), layout.px(u.theme.gap)));
 }
 
 #[testing]
 fun scene(u: *ui.Ui, item_at: *geom.Rect, clicked: *bool) bool {
-    val b: Bar  = begin_bar(u);
-    val m: Menu = begin(u, "File");
-    if (m.open) {
-        val rs: ui.Response = item(u, "Quit", "Ctrl+Q");
-        @item_at = rs.rect;
-        if (rs.clicked) { @clicked = true; }
-    }
+    val b:  Bar         = begin_bar(u);
+    val m:  Menu        = begin(u, "File");
+    val rs: ui.Response = item(u, "Quit", keys('Q', io.MOD_CTRL));
+    if (m.open)     { @item_at = rs.rect; }
+    if (rs.clicked) { @clicked = true; }
     end(u, m);
     end_bar(u, b);
     ret m.open;
@@ -264,4 +412,34 @@ test menu__press_outside_closes {
     step(?u, 0.3, probe.at(300.0, 250.0), ?at, ?clicked);
     if (step(?u, 0.4, probe.press(300.0, 250.0), ?at, ?clicked))   { ret 2; }
     if (step(?u, 0.5, probe.release(300.0, 250.0), ?at, ?clicked)) { ret 3; }
+}
+
+#[testing]
+fun keyed(t: f64, code: u32, mods: u8, k: *[1]io.Key) probe.Step {
+    k[0][0] = io.Key{code: code, mods: mods};
+    var s: probe.Step = probe.at(300.0, 250.0);
+    s.keys  = ?k[0][0];
+    s.nkeys = 1;
+    s.mods  = mods;
+    ret s;
+}
+
+test menu__shortcut_fires_closed_and_arrows_reach_an_item {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    var at:      geom.Rect;
+    var clicked: bool = false;
+    var k:       [1]io.Key;
+    step(?u, 0.0, probe.at(300.0, 250.0), ?at, ?clicked);
+    if (step(?u, 0.1, keyed(0.1, 'Q', io.MOD_CTRL, ?k), ?at, ?clicked) || !clicked) { ret 2; }
+    clicked = false;
+    step(?u, 0.2, keyed(0.2, 'Q', 0, ?k), ?at, ?clicked);
+    if (clicked) { ret 3; }
+    step(?u, 0.3, probe.at(5.0, 5.0), ?at, ?clicked);
+    step(?u, 0.4, probe.press(5.0, 5.0), ?at, ?clicked);
+    step(?u, 0.5, probe.release(5.0, 5.0), ?at, ?clicked);
+    step(?u, 0.6, keyed(0.6, io.KEY_DOWN, 0, ?k), ?at, ?clicked);
+    if (!step(?u, 0.7, keyed(0.7, io.KEY_ENTER, 0, ?k), ?at, ?clicked) || !clicked) { ret 4; }
+    if (step(?u, 0.8, probe.at(300.0, 250.0), ?at, ?clicked))                       { ret 5; }
 }

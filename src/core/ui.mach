@@ -201,6 +201,7 @@ pub rec Ui {
     faded:    f32;
     open:     u8;
     aligned:  u64;
+    typing:   bool;
 }
 
 # open a ui with the default theme over the built-in bitmap face
@@ -324,6 +325,7 @@ pub fun begin(ui: *Ui, in: io.Input, w: f32, h: f32) {
     ui.mouse  = geom.Vec2{x: in.mouse.x / ui.scale, y: in.mouse.y / ui.scale};
     ui.wheel  = in.wheel;
     ui.screen = geom.Rect{x: 0.0, y: 0.0, w: w / ui.scale, h: h / ui.scale};
+    ui.typing = ui.out.ime;
     ui.out    = io.Output{cursor: io.Cursor.arrow{}, copy: nil, paste: false, ime: false, caret: geom.Rect{}, wake: 0.0, redraw: false, open: 0};
     swap_claims(ui);
     resolve(ui);

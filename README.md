@@ -213,7 +213,7 @@ scrolling kind, and `select`, `menu` and `tooltip` are all built on `popup`.
 | `dock` | `space(u, key, rect)` docks windows dragged onto it by their title bar or a tab, `root`, `split`, `add` build a layout from code |
 | `dnd` | `source`, `target`, `dragging`, `peek` |
 | `popup` | `begin(u, key, anchor, *bool)`, `end` |
-| `menu` | `begin_bar`, `begin`, `item`, `separator`, `end`, `end_bar`, `begin_context` |
+| `menu` | `begin_bar`, `begin`, `item(u, label, Shortcut)`, `separator`, `end`, `end_bar`, `begin_context`. Bodies run every frame so shortcuts fire while closed, and open menus take the arrow keys |
 | `tooltip` | `show(u, rs, s)`, or `begin`/`end` for custom content |
 | `modal` | `begin(u, title, *bool)`, `end`, and `confirm` |
 | `toast` | `post(*Toasts, s, seconds, now)`, `show(u, *Toasts)` |
@@ -223,13 +223,11 @@ scrolling kind, and `select`, `menu` and `tooltip` are all built on `popup`.
 ```mach
 use blit.widgets.menu;
 
-val bar: menu.Bar = menu.begin_bar(?u);
+val bar:  menu.Bar  = menu.begin_bar(?u);
 val file: menu.Menu = menu.begin(?u, "File");
-if (file.open) {
-    val o: core.Response = menu.item(?u, "Open", "Ctrl+O");
-    if (o.clicked) { open(); }
-    menu.item(?u, "Close", nil);
-}
+# items run whether the menu is open or not, so ctrl+o fires while it is closed
+if (menu.item(?u, "Open", menu.keys('O', core.io.MOD_CTRL)).clicked) { open(); }
+menu.item(?u, "Close", menu.NONE);
 menu.end(?u, file);
 menu.end_bar(?u, bar);
 ```

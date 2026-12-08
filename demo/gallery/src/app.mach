@@ -70,34 +70,23 @@ val COLS:  [3]table.Column = [3]table.Column{
 pub fun frame(u: *core.Ui, s: *App) {
     val full: core.Rect = u.screen;
     val bar:  menu.Bar  = menu.begin_bar(u);
+    val ctrl: u8        = core.io.MOD_CTRL;
     val fm:   menu.Menu = menu.begin(u, "File");
-    if (fm.open) {
-        menu.item(u, "New", "Ctrl+N");
-        menu.item(u, "Open", "Ctrl+O");
-        menu.item(u, "Save", "Ctrl+S");
-        menu.separator(u);
-        menu.item(u, "Quit", "Ctrl+Q");
-    }
+    if (menu.item(u, "New", menu.keys('N', ctrl)).clicked)  { toast.post(?s.toasts, "new", 3.0, u.time); }
+    if (menu.item(u, "Open", menu.keys('O', ctrl)).clicked) { toast.post(?s.toasts, "open", 3.0, u.time); }
+    if (menu.item(u, "Save", menu.keys('S', ctrl)).clicked) { toast.post(?s.toasts, "saved", 3.0, u.time); }
+    menu.separator(u);
+    menu.item(u, "Quit", menu.keys('Q', ctrl));
     menu.end(u, fm);
     val vm: menu.Menu = menu.begin(u, "View");
-    if (vm.open) {
-        val v0: core.Response = menu.item(u, "Inspector", "");
-        if (v0.clicked) { s.inspect = !s.inspect; }
-        val sm: menu.Menu = menu.begin(u, "Theme");
-        if (sm.open) {
-            val d0: core.Response = menu.item(u, "Dark", "");
-            if (d0.clicked) { u.theme = core.theme.dark(); }
-            val d1: core.Response = menu.item(u, "Light", "");
-            if (d1.clicked) { u.theme = core.theme.light(); }
-        }
-        menu.end(u, sm);
-    }
+    if (menu.item(u, "Inspector", menu.keys('I', ctrl)).clicked) { s.inspect = !s.inspect; }
+    val sm: menu.Menu = menu.begin(u, "Theme");
+    if (menu.item(u, "Dark", menu.NONE).clicked)  { u.theme = core.theme.dark(); }
+    if (menu.item(u, "Light", menu.NONE).clicked) { u.theme = core.theme.light(); }
+    menu.end(u, sm);
     menu.end(u, vm);
     val hm: menu.Menu = menu.begin(u, "Help");
-    if (hm.open) {
-        val h0: core.Response = menu.item(u, "About blit", "");
-        if (h0.clicked) { s.about = true; }
-    }
+    if (menu.item(u, "About blit", menu.NONE).clicked) { s.about = true; }
     menu.end(u, hm);
     menu.end_bar(u, bar);
 
@@ -154,12 +143,10 @@ pub fun frame(u: *core.Ui, s: *App) {
     {
         val li: core.Response = w.list(u, "patterns", ?ITEMS[0], 6, ?s.item, core.layout.px(u.theme.unit * 4.0));
         val cm: menu.Menu     = menu.begin_context(u, li);
-        if (cm.open) {
-            menu.item(u, "Place", "Enter");
-            menu.item(u, "Rotate", "R");
-            menu.separator(u);
-            menu.item(u, "Delete", "Del");
-        }
+        menu.item(u, "Place", menu.NONE);
+        menu.item(u, "Rotate", menu.NONE);
+        menu.separator(u);
+        menu.item(u, "Delete", menu.NONE);
         menu.end(u, cm);
         var t:    table.Table = table.begin(u, "table", ?COLS[0], 3, 6, core.layout.px(u.theme.unit * 5.0));
         var rsel: usize       = s.row;
