@@ -95,6 +95,7 @@ pub fun init(at: *Atlas, a: *allo.Allocator) err[allo.Error] {
     at.count = 0;
     at.open  = 0;
     at.frame = 1;
+
     ret open_page(at);
 }
 
@@ -109,6 +110,7 @@ pub fun free(at: *Atlas) err[allo.Error] {
         if (sel freed.err) { ret freed; }
         at.count = last;
     }
+
     ret err[allo.Error].ok{};
 }
 
@@ -124,6 +126,7 @@ pub fun reset(at: *Atlas) {
         clear_page(?at.pages[i]);
         i = i + 1;
     }
+
     at.open = 0;
 }
 
@@ -142,7 +145,9 @@ pub fun touch(at: *Atlas, index: usize) {
     if (index < at.count) { at.pages[index].used = at.frame; }
 }
 
-# clear a page to transparent around its white block
+# clear a page to transparent around its white block, dropping its glyphs
+# ---
+# p: the page
 fun clear_page(p: *Page) {
     val n: usize = PAGE_SIDE * PAGE_SIDE * 4;
     var i: usize = 0;
@@ -150,6 +155,8 @@ fun clear_page(p: *Page) {
         p.pixels[i] = 0;
         i           = i + 1;
     }
+
+    # the white block, WHITE texels of 4 bytes per row
     var y: usize = 0;
     for (y < WHITE) {
         var x: usize = 0;
@@ -159,6 +166,8 @@ fun clear_page(p: *Page) {
         }
         y = y + 1;
     }
+
+    # the first shelf starts right of the white block
     p.shelf_x = WHITE + GUTTER;
     p.shelf_y = 0;
     p.shelf_h = WHITE;
@@ -168,20 +177,33 @@ fun clear_page(p: *Page) {
     p.dirty   = Region{x0: 0, y0: 0, x1: PAGE_SIDE::u32, y1: PAGE_SIDE::u32};
 }
 
-# allocate and clear one more page
+# allocate and clear one more page and make it the open one
+# ---
+# at:  atlas
+# ret: ok, or the allocator's refusal with nothing opened
 fun open_page(at: *Atlas) err[allo.Error] {
     val r: res[*u8, allo.Error] = allo.allocate[u8](at.a, PAGE_SIDE * PAGE_SIDE * 4);
     if (sel r.err) { ret err[allo.Error].err{r.err}; }
+
     var p: Page;
     p.pixels = r.ok;
     clear_page(?p);
+
     at.pages[at.count] = p;
     at.open            = at.count;
     at.count           = at.count + 1;
+
     ret err[allo.Error].ok{};
 }
 
 # find room for a w x h bitmap on a page, opening a shelf when the row is full
+# ---
+# p:   the page
+# w:   bitmap width in texels
+# h:   bitmap height in texels
+# x:   receives the left texel
+# y:   receives the top texel
+# ret: 1 when it fits, 0 when the page is full
 fun fit(p: *Page, w: usize, h: usize, x: *usize, y: *usize) u8 {
     if (p.shelf_x + w + GUTTER > PAGE_SIDE) {
         p.shelf_y = p.shelf_y + p.shelf_h + GUTTER;
@@ -189,14 +211,19 @@ fun fit(p: *Page, w: usize, h: usize, x: *usize, y: *usize) u8 {
         p.shelf_h = 0;
     }
     if (p.shelf_y + h + GUTTER > PAGE_SIDE) { ret 0; }
+
     @x        = p.shelf_x;
     @y        = p.shelf_y;
     p.shelf_x = p.shelf_x + w + GUTTER;
     if (h > p.shelf_h) { p.shelf_h = h; }
+
     ret 1;
 }
 
 # the least recently used page not drawn from this frame, cleared for reuse
+# ---
+# at:  atlas
+# ret: the cleared page's index, or none when every page was drawn this frame
 fun evict(at: *Atlas) opt[usize] {
     var best: usize = at.count;
     var i:    usize = 0;
@@ -206,7 +233,9 @@ fun evict(at: *Atlas) opt[usize] {
         i = i + 1;
     }
     if (best == at.count) { ret opt[usize].none{}; }
+
     clear_page(?at.pages[best]);
+
     ret opt[usize].some{best};
 }
 
@@ -228,6 +257,7 @@ pub fun pack(at: *Atlas, cov: *u8, stride: usize, w: usize, h: usize) opt[Slot] 
     if (w + GUTTER > PAGE_SIDE || h + GUTTER > PAGE_SIDE) { ret opt[Slot].none{}; }
     if (at.count == 0)                                    { ret opt[Slot].none{}; }
 
+    # no room on the open page, open or evict one and try once more
     var x: usize = 0;
     var y: usize = 0;
     if (fit(?at.pages[at.open], w, h, ?x, ?y) == 0) {
@@ -243,33 +273,45 @@ pub fun pack(at: *Atlas, cov: *u8, stride: usize, w: usize, h: usize) opt[Slot] 
         if (fit(?at.pages[at.open], w, h, ?x, ?y) == 0) { ret opt[Slot].none{}; }
     }
 
+    # coverage into every channel, premultiplied white
     val p:  *Page = ?at.pages[at.open];
     var ry: usize = 0;
     for (ry < h) {
         var rx: usize = 0;
         for (rx < w) {
-            val at: usize = ((y + ry) * PAGE_SIDE + x + rx) * 4;
+            val ti: usize = ((y + ry) * PAGE_SIDE + x + rx) * 4;
             val c:  u8    = cov[ry * stride + rx];
-            p.pixels[at + 0] = c;
-            p.pixels[at + 1] = c;
-            p.pixels[at + 2] = c;
-            p.pixels[at + 3] = c;
+            p.pixels[ti + 0] = c;
+            p.pixels[ti + 1] = c;
+            p.pixels[ti + 2] = c;
+            p.pixels[ti + 3] = c;
             rx               = rx + 1;
         }
         ry = ry + 1;
     }
+
     p.version = p.version + 1;
     p.used    = at.frame;
     grow_dirty(?p.dirty, x::u32, y::u32, (x + w)::u32, (y + h)::u32);
-    ret opt[Slot].some{Slot{page: at.open::u32, x: x::u32, y: y::u32}};
+
+    val slot: Slot = Slot{page: at.open::u32, x: x::u32, y: y::u32};
+
+    ret opt[Slot].some{slot};
 }
 
 # grow a dirty rect to cover another
+# ---
+# d:  the dirty rect, replaced outright when empty
+# x0: left texel (inclusive)
+# y0: top texel (inclusive)
+# x1: right texel (exclusive)
+# y1: bottom texel (exclusive)
 fun grow_dirty(d: *Region, x0: u32, y0: u32, x1: u32, y1: u32) {
     if (d.x1 <= d.x0 || d.y1 <= d.y0) {
         @d = Region{x0: x0, y0: y0, x1: x1, y1: y1};
         ret;
     }
+
     if (x0 < d.x0) { d.x0 = x0; }
     if (y0 < d.y0) { d.y0 = y0; }
     if (x1 > d.x1) { d.x1 = x1; }
@@ -300,6 +342,7 @@ pub fun page_count(at: *Atlas) usize {
 # ret:   texels, or nil for an index out of range
 pub fun page_pixels(at: *Atlas, index: usize) *u8 {
     if (index >= at.count) { ret nil; }
+
     ret at.pages[index].pixels;
 }
 
@@ -310,6 +353,7 @@ pub fun page_pixels(at: *Atlas, index: usize) *u8 {
 # ret:   version, 0 for an index out of range
 pub fun page_version(at: *Atlas, index: usize) u64 {
     if (index >= at.count) { ret 0; }
+
     ret at.pages[index].version;
 }
 
@@ -320,6 +364,7 @@ pub fun page_version(at: *Atlas, index: usize) u64 {
 # ret:   generation, 0 for an index out of range
 pub fun page_gen(at: *Atlas, index: usize) u32 {
     if (index >= at.count) { ret 0; }
+
     ret at.pages[index].gen;
 }
 
@@ -330,6 +375,7 @@ pub fun page_gen(at: *Atlas, index: usize) u32 {
 # ret:   the dirty rect, empty when nothing changed
 pub fun page_dirty(at: *Atlas, index: usize) Region {
     if (index >= at.count) { ret Region{x0: 0, y0: 0, x1: 0, y1: 0}; }
+
     ret at.pages[index].dirty;
 }
 
@@ -339,6 +385,7 @@ pub fun page_dirty(at: *Atlas, index: usize) Region {
 # index: page index below page_count
 pub fun page_clean(at: *Atlas, index: usize) {
     if (index >= at.count) { ret; }
+
     at.pages[index].dirty = Region{x0: 0, y0: 0, x1: 0, y1: 0};
 }
 
@@ -360,15 +407,18 @@ test pack__fills_pages_then_opens_more {
     if (page_dirty(?at, 0).x1 != PAGE_SIDE::u32)                   { ret 3; }
     page_clean(?at, 0);
 
+    # a 2 x 2 bitmap lands with its dirty rect
     var cov: [4]u8     = [4]u8{10, 20, 30, 40};
     val s:   opt[Slot] = pack(?at, ?cov[0], 2, 2, 2);
     if (sel s.none) { ret 4; }
     val p0: *u8  = page_pixels(?at, 0);
     val sl: Slot = s.some;
+
     # coverage lands premultiplied, in every channel
     val ti: u32 = ((sl.y + 1) * PAGE_SIDE::u32 + sl.x + 1) * 4;
     if (p0[ti] != 40 || p0[ti + 2] != 40 || p0[ti + 3] != 40) { ret 5; }
     if (p0[(sl.y * PAGE_SIDE::u32 + sl.x + 2) * 4] != 0)      { ret 11; }
+
     val d: Region = page_dirty(?at, 0);
     if (d.x0 != sl.x || d.x1 != sl.x + 2) { ret 6; }
 
