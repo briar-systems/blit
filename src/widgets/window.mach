@@ -12,6 +12,11 @@
 # window took its own drag and collapse, for a context menu, a double click
 # or a tooltip of the app's.
 #
+# a window fades by Window.fade, a per-frame amount, and by State.fade, one
+# kept with its place, each 0 for opaque to 1 for unseen, so the zeroed
+# options and state draw opaque. both multiply the opacity drawing already
+# has, so a window inside an outer draw.set_alpha fades with it.
+#
 # the title bar is a drag source of KIND carrying the window's id, which a
 # dock space takes to dock the window. a docked window keeps a Docked under
 # its id: the dock writes where the window goes and the window writes what
@@ -32,6 +37,7 @@ use blit.core.io;
 use blit.core.layer;
 use blit.core.layout;
 use blit.core.state;
+use blit.core.tess;
 use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.dnd;
@@ -99,10 +105,12 @@ pub fun placed(u: *ui.Ui, dk: *Docked) bool {
 # rect:  where it first opens
 # open:  a flag the close button clears, or nil for no close button
 # fixed: its edges do not resize it
+# fade:  how far its chrome and content fade this frame, 0 opaque to 1 unseen
 pub rec Window {
     rect:  geom.Rect;
     open:  *bool;
     fixed: bool;
+    fade:  f32;
 }
 
 # an open window
@@ -116,6 +124,7 @@ pub rec Window {
 # layer:     the layer it draws in
 # fixed:     its edges do not resize it
 # header:    the title bar's response, a drag past dnd.THRESHOLD never a click, zero while docked or closed
+# outer:     the opacity drawing had before begin, restored by end
 pub rec Win {
     id:        u64;
     open:      bool;
@@ -126,6 +135,7 @@ pub rec Win {
     layer:     layer.Layer;
     fixed:     bool;
     header:    ui.Response;
+    outer:     f32;
 }
 
 # what a floating window keeps under its id, plain data that saves and loads
@@ -135,12 +145,14 @@ pub rec Win {
 # collapsed: only its title bar shows
 # pinned:    it stays above every unpinned window
 # locked:    it neither moves, resizes nor docks
+# fade:      how far it fades, 0 opaque to 1 unseen, for an app to change at run time
 pub rec State {
     rect:      geom.Rect;
     set:       bool;
     collapsed: bool;
     pinned:    bool;
     locked:    bool;
+    fade:      f32;
 }
 
 # where a press on the title bar began, kept under the title's id while held
@@ -206,6 +218,19 @@ pub fun state_of(u: *ui.Ui, title: str) *State {
 # title: the window's title
 pub fun forget(u: *ui.Ui, title: str) {
     state.drop[State](?u.store, ui.id(u, title));
+}
+
+# the opacity a window draws at, under the opacity drawing already has
+# ---
+# u:   the ui
+# w:   its options
+# k:   its kept state, or nil
+# ret: the opacity
+fun opacity(u: *ui.Ui, w: Window, k: *State) f32 {
+    var a: f32 = u.dl.alpha * (1.0 - geom.clamp(w.fade, 0.0, 1.0));
+    if (k != nil) { a = a * (1.0 - geom.clamp(k.fade, 0.0, 1.0)); }
+
+    ret a;
 }
 
 # r moved so enough of its title bar stays on screen to grab
@@ -285,6 +310,7 @@ fun docked(u: *ui.Ui, title: str, w: Window, win: Win, dk: *Docked) Win {
 
     val r: geom.Rect = dk.rect;
     o.layer = layer.begin(u, o.id, layer.Order.base{}, r);
+    o.outer = draw.set_alpha(?u.dl, opacity(u, w, state.find_of[State](?u.store, o.id)));
     ui.push_scope(u, o.id);
 
     draw.rect(?u.dl, r, u.theme.overlay);
@@ -335,6 +361,7 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
     var order: layer.Order = layer.Order.window{};
     if (k.pinned) { order = layer.Order.pinned{}; }
     val l: layer.Layer = layer.begin(u, id, order, r);
+    win.outer = draw.set_alpha(?u.dl, opacity(u, w, k));
     ui.push_scope(u, id);
 
     # title bar controls
@@ -406,6 +433,7 @@ pub fun begin(u: *ui.Ui, title: str, w: Window) Win {
 pub fun end(u: *ui.Ui, win: Win) {
     if (win.collapsed) {
         ui.pop_id(u);
+        draw.set_alpha(?u.dl, win.outer);
         layer.end(u, win.layer);
         ret;
     }
@@ -416,6 +444,7 @@ pub fun end(u: *ui.Ui, win: Win) {
 
     if (win.docked) {
         ui.pop_id(u);
+        draw.set_alpha(?u.dl, win.outer);
         layer.end(u, win.layer);
         ret;
     }
@@ -424,6 +453,7 @@ pub fun end(u: *ui.Ui, win: Win) {
     if (!k.locked && !win.fixed) { resize(u, k, win.rect); }
 
     ui.pop_id(u);
+    draw.set_alpha(?u.dl, win.outer);
     layer.end(u, win.layer);
 }
 
@@ -613,6 +643,52 @@ test window__header_reports_right_and_double_clicks_and_no_click_for_a_drag {
     if (!m.header.held || m.header.drag.x != 30.0) { ret 5; }
     val e: Win = frame(?u, 2.2, probe.release(130.0, 70.0));
     if (e.header.clicked || e.rect.x != 80.0) { ret 6; }
+}
+
+# one frame of a window titled Tools faded by fade inside an outer opacity,
+# returning the opacity its content drew at and the drawing's weighted area
+#[testing]
+fun faded(u: *ui.Ui, t: f64, fade: f32, outer: f32) geom.Vec2 {
+    probe.begin(u, t, probe.at(0.0, 0.0));
+    val was: f32 = draw.set_alpha(?u.dl, outer);
+    val win: Win = begin(u, "Tools", Window{rect: geom.Rect{x: 50.0, y: 50.0, w: 200.0, h: 150.0}, fade: fade});
+    val in:  f32 = u.dl.alpha;
+    end(u, win);
+    val back: f32 = u.dl.alpha;
+    draw.set_alpha(?u.dl, was);
+    ui.end(u);
+
+    if (back != outer) { ret geom.Vec2{x: -1.0, y: 0.0}; }
+
+    ret geom.Vec2{x: in, y: tess.coverage(?u.dl.mesh)};
+}
+
+# whether a is within a thousandth of b
+#[testing]
+fun near(a: f32, b: f32) bool {
+    ret geom.abs(a - b) < 0.001 * geom.max(geom.abs(b), 1.0);
+}
+
+test window__fade_reaches_the_draw_list_and_nests {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    # the zeroed options draw opaque
+    val full: geom.Vec2 = faded(?u, 0.0, 0.0, 1.0);
+    if (full.x != 1.0 || full.y <= 0.0) { ret 2; }
+
+    val half: geom.Vec2 = faded(?u, 0.1, 0.5, 1.0);
+    if (half.x != 0.5 || !near(half.y, full.y * 0.5)) { ret 3; }
+
+    # an outer opacity multiplies
+    val nest: geom.Vec2 = faded(?u, 0.2, 0.5, 0.5);
+    if (nest.x != 0.25 || !near(nest.y, full.y * 0.25)) { ret 4; }
+
+    # the kept fade multiplies the frame's
+    state_of(?u, "Tools").fade = 0.5;
+    val kept_half: geom.Vec2 = faded(?u, 0.3, 0.5, 1.0);
+    if (kept_half.x != 0.25 || !near(kept_half.y, full.y * 0.25)) { ret 5; }
 }
 
 test window__title_drag_moves_and_edges_resize {

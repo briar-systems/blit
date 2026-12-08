@@ -33,8 +33,8 @@ val out: core.Output = core.end(?u);
   redo, plus masked, read-only and length-limited fields.
 - **Data:** lists, trees, tables, plots and sparklines.
 - **Windows:** floating windows that move, resize from any edge, collapse, pin,
-  lock, and dock into split and tabbed layouts, with the title bar's clicks
-  handed to the app.
+  lock, fade, and dock into split and tabbed layouts, with the title bar's
+  clicks handed to the app.
 - **Overlays:** menu bars with keyboard shortcuts, context menus, popups,
   tooltips, modals and toasts.
 - **Saved layouts:** window and dock layouts serialise to bytes for an app to
