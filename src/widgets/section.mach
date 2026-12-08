@@ -11,39 +11,62 @@ use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.paint;
 
+# a section as begin_section left it, handed to end_section
+# ---
+# id:   the section's id
+# open: its content is shown this frame
 pub rec Section {
     id:   u64;
     open: bool;
 }
 
+# what a section keeps between frames
+# ---
+# open: the section is open
 rec Kept {
     open: bool;
 }
 
 # a header that toggles open. draw the content only when the result is open, then end_section either way
+# ---
+# u:     the ui to draw into
+# title: the header's label, also the section's id
+# ret:   the section, open when its content should be drawn
 pub fun begin_section(u: *ui.Ui, title: str) Section {
     val id: u64         = ui.id(u, title);
     val k:  *Kept       = ui.get[Kept](u, id);
     val r:  geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true, key: true});
     if (rs.clicked) { k.open = !k.open; }
+
+    # header
     paint.control(u, r, rs);
     val s: f32       = u.theme.unit;
     var d: paint.Dir = paint.Dir.right{};
     if (k.open) { d = paint.Dir.down{}; }
     paint.chevron(u, geom.center(paint.cell(u, r)), paint.margin(u) * 2.0, d, u.theme.text);
     ui.label_in(u, title, geom.Rect{x: r.x + s, y: r.y, w: r.w - s, h: r.h}, u.theme.text);
+
+    # content column, indented one unit
     if (k.open) {
-        val a: geom.Rect = layout.avail(u);
-        layout.push(u, geom.Rect{x: a.x + s, y: a.y, w: geom.max(a.w - s, 0.0), h: a.h}, ui.Axis.column{}, u.theme.gap);
+        val a:  geom.Rect = layout.avail(u);
+        val in: geom.Rect = geom.Rect{x: a.x + s, y: a.y, w: geom.max(a.w - s, 0.0), h: a.h};
+        layout.push(u, in, ui.Axis.column{}, u.theme.gap);
         ui.push_scope(u, id);
     }
+
     ret Section{id: id, open: k.open};
 }
 
+# close a section, taking the height its content used
+# ---
+# u: the ui the section is in
+# s: the section begin_section returned
 pub fun end_section(u: *ui.Ui, s: Section) {
     if (!s.open) { ret; }
+
     ui.pop_id(u);
+
     val used: geom.Vec2 = layout.pop(u).used;
     layout.next(u, layout.fill(), layout.px(used.y));
 }

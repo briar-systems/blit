@@ -12,12 +12,21 @@ use blit.core.ui;
 use blit.widgets.paint;
 
 # n labels across the row, the chosen one in primary, changed when the choice moves
+# ---
+# u:      the ui to draw into
+# labels: the option labels, the first also the row's id
+# n:      how many labels
+# choice: the index of the chosen option
+# ret:    the row's response, changed when choice moved
 pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response {
     val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
     val r:   geom.Rect   = paint.labelled(u, row, nil);
     var rs:  ui.Response = ui.interact(u, ui.id(u, labels[0]), r, ui.Sense{});
     if (n == 0) { ret rs; }
+
     ui.push_scope(u, rs.id);
+
+    # one segment per label, edges on whole pixels
     var i: usize = 0;
     for (i < n) {
         val x0: f32         = geom.round(r.x + r.w * i::f32 / n::f32);
@@ -28,11 +37,15 @@ pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response
             @choice    = i;
             rs.changed = true;
         }
+
         if (@choice == i) { paint.accent(u, c, cr); }
         or                { paint.control(u, c, cr); }
         ui.label_center(u, labels[i], c, paint.ink(u, @choice == i));
+
         i = i + 1;
     }
+
     ui.pop_id(u);
+
     ret rs;
 }

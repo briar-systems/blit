@@ -29,18 +29,23 @@ pub rec Step {
     mods:     u8;
 }
 
+# the test window's size
 #[testing]
 pub val W: f32 = 400.0;
 #[testing]
 pub val H: f32 = 300.0;
 
+# set up a ui on a page allocator with the test metrics, false when either fails
 #[testing]
 pub fun open(u: *ui.Ui, a: *allo.Allocator) bool {
     val made: err[allo.Error] = page.make(a);
     if (sel made.err) { ret false; }
+
     val e: err[allo.Error] = ui.init(u, a);
     if (sel e.err) { ret false; }
+
     u.theme = metrics();
+
     ret true;
 }
 
@@ -56,6 +61,7 @@ pub fun metrics() th.Theme {
     t.unit   = 28.0;
     t.bar    = 8.0;
     t.motion = 0.12;
+
     ret t;
 }
 
@@ -73,6 +79,7 @@ pub fun begin(u: *ui.Ui, t: f64, s: Step) {
     in.nkeys    = s.nkeys;
     in.text     = s.text;
     in.mods     = s.mods;
+
     ui.begin(u, in, W, H);
 }
 

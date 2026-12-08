@@ -11,6 +11,13 @@ use th: blit.core.theme;
 use blit.core.ui;
 use blit.widgets.paint;
 
+# a round button with its label on the right, filled while choice holds value
+# ---
+# u:      the ui to draw into
+# s:      the label, also the button's id
+# choice: the shared choice
+# value:  the value this button sets choice to
+# ret:    the button's response, changed when choice moved to value
 pub fun radio(u: *ui.Ui, s: str, choice: *usize, value: usize) ui.Response {
     val b:  f32         = u.theme.unit;
     val w:  f32         = b + u.theme.gap + geom.ceil(ui.text_width(u, s));
@@ -20,10 +27,14 @@ pub fun radio(u: *ui.Ui, s: str, choice: *usize, value: usize) ui.Response {
         @choice    = value;
         rs.changed = true;
     }
+
     val box: geom.Rect = paint.cell(u, r);
     val o:   geom.Vec2 = geom.center(box);
     draw.circle(?u.dl, o, b * 0.5, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
     if (@choice == value) { draw.circle(?u.dl, o, b * 0.5 - paint.space(u), u.theme.primary); }
-    ui.label_in(u, s, geom.Rect{x: box.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h}, u.theme.text);
+
+    val lr: geom.Rect = geom.Rect{x: box.x + b + u.theme.gap, y: r.y, w: r.w - b - u.theme.gap, h: r.h};
+    ui.label_in(u, s, lr, u.theme.text);
+
     ret rs;
 }

@@ -14,6 +14,12 @@ use blit.core.geom;
 use th: blit.core.theme;
 use blit.core.ui;
 
+# a direction an arrowhead points
+# ---
+# right: toward +x
+# down:  toward +y
+# left:  toward -x
+# up:    toward -y
 pub tag Dir: u8 {
     right;
     down;
@@ -32,115 +38,208 @@ pub tag Dir: u8 {
 # changes colors, radius and the unit, and the proportions follow.
 
 # the inset of a mark or grab inside its frame, a sixth of the unit in whole pixels
+# ---
+# u:   the ui whose theme sets the unit
+# ret: the inset in logical pixels, at least 1
 pub fun space(u: *ui.Ui) f32 {
     ret geom.max(geom.floor(u.theme.unit / 6.0), 1.0);
 }
 
 # the inset of text inside a frame, a quarter of the unit in whole pixels
+# ---
+# u:   the ui whose theme sets the unit
+# ret: the inset in logical pixels, at least 1
 pub fun margin(u: *ui.Ui) f32 {
     ret geom.max(geom.floor(u.theme.unit / 4.0), 1.0);
 }
 
 # the width of a labelled frame in a row w wide: the theme's item share, in whole pixels
+# ---
+# u:   the ui whose theme sets the share
+# w:   the row's width
+# ret: the frame's width
 pub fun item(u: *ui.Ui, w: f32) f32 {
     ret geom.floor(w * geom.clamp(u.theme.item, 0.0, 1.0));
 }
 
 # split a row into its frame and a label on the right, drawing the label. without a label the frame takes the whole row
+# ---
+# u:   the ui to draw into
+# r:   the row
+# s:   the label, or nil
+# ret: the frame
 pub fun labelled(u: *ui.Ui, r: geom.Rect, s: str) geom.Rect {
     if (ui.shown(s) == 0) { ret r; }
-    val f: geom.Rect = geom.Rect{x: r.x, y: r.y, w: item(u, r.w), h: r.h};
-    val x: f32       = f.x + f.w + u.theme.gap;
-    ui.label_in(u, s, geom.Rect{x: x, y: r.y, w: geom.max(r.x + r.w - x, 0.0), h: r.h}, u.theme.text);
+
+    val f:  geom.Rect = geom.Rect{x: r.x, y: r.y, w: item(u, r.w), h: r.h};
+    val x:  f32       = f.x + f.w + u.theme.gap;
+    val lr: geom.Rect = geom.Rect{x: x, y: r.y, w: geom.max(r.x + r.w - x, 0.0), h: r.h};
+    ui.label_in(u, s, lr, u.theme.text);
+
     ret f;
 }
 
 # the unit square at the left of r, centred down it
+# ---
+# u:   the ui whose theme sets the unit
+# r:   the rect to sit in
+# ret: the square
 pub fun cell(u: *ui.Ui, r: geom.Rect) geom.Rect {
     val s: f32 = u.theme.unit;
+
     ret geom.Rect{x: r.x, y: r.y + geom.floor((r.h - s) * 0.5), w: s, h: s};
 }
 
 # the mark inside a frame: the frame inset by space
+# ---
+# u:   the ui whose theme sets the inset
+# r:   the frame
+# ret: the mark's rect
 pub fun mark(u: *ui.Ui, r: geom.Rect) geom.Rect {
     ret geom.inset(r, space(u));
 }
 
 # a frame with its first frac filled in the primary role
+# ---
+# u:    the ui to draw into
+# r:    the frame
+# frac: the filled fraction, 0 to 1
+# rs:   the frame's response, for its shade
 pub fun track(u: *ui.Ui, r: geom.Rect, frac: f32, rs: ui.Response) {
     control(u, r, rs);
+
     val w: f32 = geom.round(r.w * geom.clamp(frac, 0.0, 1.0));
     if (w <= 0.0) { ret; }
+
     val f: geom.Rect = geom.Rect{x: r.x, y: r.y, w: w, h: r.h};
     draw.round(?u.dl, f, corner(u, f), u.theme.primary);
 }
 
 # the grab of a frame: a mark sized square centred at x, kept inside r, in c
+# ---
+# u:   the ui to draw into
+# r:   the frame
+# x:   the grab's centre
+# c:   the grab's color
+# ret: the grab's rect
 pub fun grab(u: *ui.Ui, r: geom.Rect, x: f32, c: color.Color) geom.Rect {
-    val m: f32       = space(u);
-    val s: f32       = geom.max(r.h - m * 2.0, 1.0);
-    val k: geom.Rect = geom.Rect{x: geom.round(geom.clamp(x - s * 0.5, r.x + m, r.x + r.w - m - s)), y: r.y + m, w: s, h: s};
+    val m:  f32       = space(u);
+    val s:  f32       = geom.max(r.h - m * 2.0, 1.0);
+    val gx: f32       = geom.round(geom.clamp(x - s * 0.5, r.x + m, r.x + r.w - m - s));
+    val k:  geom.Rect = geom.Rect{x: gx, y: r.y + m, w: s, h: s};
+
     draw.round(?u.dl, k, corner(u, k), c);
+
     ret k;
 }
 
 # the color of a grab or mark in the primary role, brighter while hot
+# ---
+# u:   the ui whose theme sets the colors
+# rs:  the control's response
+# ret: the color
 pub fun lit(u: *ui.Ui, rs: ui.Response) color.Color {
     if (rs.held)    { ret color.mix(u.theme.primary, u.theme.text, 0.4); }
     if (rs.hovered) { ret color.mix(u.theme.primary, u.theme.text, 0.2); }
+
     ret u.theme.primary;
 }
 
 # the theme's corner radius, capped at half the short side of r
+# ---
+# u:   the ui whose theme sets the radius
+# r:   the rect to round
+# ret: the radii
 pub fun corner(u: *ui.Ui, r: geom.Rect) geom.Radii {
     ret geom.radii(geom.min(u.theme.radius, geom.min(r.w, r.h) * 0.5));
 }
 
 # the frame of a control at rest, hovered or held, in the raised role, borderless
+# ---
+# u:  the ui to draw into
+# r:  the frame
+# rs: the control's response
 pub fun control(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
     draw.round(?u.dl, r, corner(u, r), th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
 }
 
 # a filled rect in the theme's radius with the container border
+# ---
+# u: the ui to draw into
+# r: the rect
+# c: the fill color
 pub fun fill(u: *ui.Ui, r: geom.Rect, c: color.Color) {
     val q: geom.Radii = corner(u, r);
+
     draw.round(?u.dl, r, q, c);
     draw.stroke(?u.dl, r, q, u.theme.border_w, u.theme.border);
 }
 
 # the frame of a part that is chosen, a selected segment, row, tab or option, in primary
+# ---
+# u:  the ui to draw into
+# r:  the frame
+# rs: the part's response
 pub fun accent(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
     draw.round(?u.dl, r, corner(u, r), lit(u, rs));
 }
 
 # a container's background
+# ---
+# u: the ui to draw into
+# r: the container's rect
 pub fun surface(u: *ui.Ui, r: geom.Rect) {
     fill(u, r, u.theme.surface);
 }
 
 # a floating surface's background with its shadow
+# ---
+# u: the ui to draw into
+# r: the surface's rect
 pub fun overlay(u: *ui.Ui, r: geom.Rect) {
     draw.shadow(?u.dl, geom.offset(r, geom.Vec2{x: 0.0, y: 2.0}), u.theme.radius, 10.0, u.theme.shadow);
     fill(u, r, u.theme.overlay);
 }
 
 # the title bar across the top unit of a floating surface r, inside its border, its title clear of left and right
+# ---
+# u:     the ui to draw into
+# r:     the surface's rect
+# s:     the title
+# left:  room kept clear at the left
+# right: room kept clear at the right
 pub fun title(u: *ui.Ui, r: geom.Rect, s: str, left: f32, right: f32) {
     val b: f32       = u.theme.border_w;
     val h: geom.Rect = geom.Rect{x: r.x + b, y: r.y + b, w: geom.max(r.w - b * 2.0, 0.0), h: u.theme.unit - b};
     draw.rect(?u.dl, h, u.theme.raised);
-    val x: f32 = r.x + geom.max(left, margin(u));
-    ui.label_in(u, s, geom.Rect{x: x, y: r.y, w: geom.max(r.x + r.w - x - margin(u) - right, 0.0), h: u.theme.unit}, u.theme.text);
+
+    val x:  f32       = r.x + geom.max(left, margin(u));
+    val tw: f32       = geom.max(r.x + r.w - x - margin(u) - right, 0.0);
+    val lr: geom.Rect = geom.Rect{x: x, y: r.y, w: tw, h: u.theme.unit};
+    ui.label_in(u, s, lr, u.theme.text);
 }
 
 # a close mark in the unit square r, its mark lit while hot
+# ---
+# u:  the ui to draw into
+# r:  the unit square
+# rs: the button's response
 pub fun close(u: *ui.Ui, r: geom.Rect, rs: ui.Response) {
     val m: geom.Rect = mark(u, r);
-    if (rs.hovered || rs.held) { draw.round(?u.dl, m, corner(u, m), th.shade(?u.theme, u.theme.raised, true, rs.held)); }
+    if (rs.hovered || rs.held) {
+        draw.round(?u.dl, m, corner(u, m), th.shade(?u.theme, u.theme.raised, true, rs.held));
+    }
+
     cross(u, geom.inset(m, space(u)), u.theme.text);
 }
 
 # a solid arrowhead of size s centred on p pointing along d
+# ---
+# u: the ui to draw into
+# p: the centre
+# s: the size
+# d: the direction it points
+# c: the color
 pub fun chevron(u: *ui.Ui, p: geom.Vec2, s: f32, d: Dir, c: color.Color) {
     val h:   f32 = s * 0.5;
     val q:   f32 = s * 0.25;
@@ -165,37 +264,57 @@ pub fun chevron(u: *ui.Ui, p: geom.Vec2, s: f32, d: Dir, c: color.Color) {
         pts[1] = geom.Vec2{x: p.x, y: p.y - q};
         pts[2] = geom.Vec2{x: p.x + h, y: p.y + q};
     }
+
     draw.triangle(?u.dl, pts[0], pts[1], pts[2], c);
 }
 
 # a check mark filling r
+# ---
+# u: the ui to draw into
+# r: the rect to fill
+# c: the color
 pub fun check(u: *ui.Ui, r: geom.Rect, c: color.Color) {
     var pts: [3]geom.Vec2;
     pts[0] = geom.Vec2{x: r.x + r.w * 0.18, y: r.y + r.h * 0.52};
     pts[1] = geom.Vec2{x: r.x + r.w * 0.42, y: r.y + r.h * 0.76};
     pts[2] = geom.Vec2{x: r.x + r.w * 0.82, y: r.y + r.h * 0.28};
+
     draw.polyline(?u.dl, ?pts[0], 3, false, geom.max(r.w / 7.0, 1.5), c);
 }
 
 # an x filling r, the mark of a close button
+# ---
+# u: the ui to draw into
+# r: the rect to fill
+# c: the color
 pub fun cross(u: *ui.Ui, r: geom.Rect, c: color.Color) {
     val w: f32 = geom.max(r.w / 8.0, 1.5);
+
     draw.line(?u.dl, geom.Vec2{x: r.x, y: r.y}, geom.Vec2{x: r.x + r.w, y: r.y + r.h}, w, c);
     draw.line(?u.dl, geom.Vec2{x: r.x + r.w, y: r.y}, geom.Vec2{x: r.x, y: r.y + r.h}, w, c);
 }
 
 # a one-pixel rule across r's middle, horizontal when r is wider than tall
+# ---
+# u: the ui to draw into
+# r: the rect to cross
 pub fun rule(u: *ui.Ui, r: geom.Rect) {
     val w: f32 = u.theme.border_w;
     if (r.w >= r.h) {
         draw.rect(?u.dl, geom.Rect{x: r.x, y: r.y + (r.h - w) * 0.5, w: r.w, h: w}, u.theme.border);
         ret;
     }
+
     draw.rect(?u.dl, geom.Rect{x: r.x + (r.w - w) * 0.5, y: r.y, w: w, h: r.h}, u.theme.border);
 }
 
-# the text color a control in state rs draws its label in
+# the text color of a label on a control, on primary when chosen
+# ---
+# u:   the ui whose theme sets the colors
+# on:  the control is chosen
+# ret: the text color
 pub fun ink(u: *ui.Ui, on: bool) color.Color {
     if (on) { ret u.theme.on_primary; }
+
     ret u.theme.text;
 }

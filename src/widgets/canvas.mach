@@ -47,11 +47,20 @@ pub rec Canvas {
     wheel:    geom.Vec2;
 }
 
+# what a canvas keeps between frames
+# ---
+# down: io.BUTTON_ bits it holds
 rec Held {
     down: u8;
 }
 
 # take a w x h rect of the flow and its input, drawing clipped to it until end_canvas
+# ---
+# u:   the ui to draw into
+# key: the canvas's id
+# w:   the rect's width
+# h:   the rect's height
+# ret: what the canvas got this frame
 pub fun begin_canvas(u: *ui.Ui, key: str, w: ui.Size, h: ui.Size) Canvas {
     val r:  geom.Rect   = layout.next(u, w, h);
     val id: u64         = ui.id(u, key);
@@ -60,32 +69,48 @@ pub fun begin_canvas(u: *ui.Ui, key: str, w: ui.Size, h: ui.Size) Canvas {
     var c:  Canvas      = Canvas{id: id, rect: r, rs: rs};
     c.inside = ui.hovering(u, r);
     c.mouse  = geom.Vec2{x: u.mouse.x - r.x, y: u.mouse.y - r.y};
+
+    # left through the claim, right and middle while inside
     if (rs.pressed) { c.pressed = io.BUTTON_LEFT; }
     if (c.inside) {
         c.pressed = c.pressed | (u.in.pressed & (io.BUTTON_RIGHT | io.BUTTON_MIDDLE));
         c.wheel   = u.wheel;
     }
+
+    # held until released, wherever the pointer goes
     c.released = k.down & u.in.released;
     k.down     = (k.down | c.pressed) & ~c.released & (u.in.down | c.pressed);
     c.down     = k.down;
-    if (c.down != 0 && c.pressed == 0) { c.delta = geom.Vec2{x: u.mouse.x - u.last.x, y: u.mouse.y - u.last.y}; }
+    if (c.down != 0 && c.pressed == 0) {
+        c.delta = geom.Vec2{x: u.mouse.x - u.last.x, y: u.mouse.y - u.last.y};
+    }
+
     draw.push_clip(?u.dl, r);
     ui.push_scope(u, id);
+
     ret c;
 }
 
+# close a canvas, ending its clip and id scope
+# ---
+# u: the ui the canvas is in
+# c: the canvas begin_canvas returned
 pub fun end_canvas(u: *ui.Ui, c: Canvas) {
     ui.pop_id(u);
     draw.pop_clip(?u.dl);
 }
 
+# one frame holding a fill-wide canvas, its id zeroed if a clip was left open
 #[testing]
 fun frame(u: *ui.Ui, t: f64, s: probe.Step) Canvas {
     probe.begin(u, t, s);
+
     var c: Canvas = begin_canvas(u, "view", layout.fill(), layout.px(100.0));
     end_canvas(u, c);
+
     val o: io.Output = ui.end(u);
     if (o.open != 0) { c.id = 0; }
+
     ret c;
 }
 
@@ -93,18 +118,24 @@ test canvas__a_right_drag_holds_past_the_edge_and_left_focuses {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
+
     val c0: Canvas = frame(?u, 0.0, probe.at(1.0, 1.0));
     if (c0.id == 0) { ret 2; }
+
     val x: f32 = c0.rect.x + 20.0;
     val y: f32 = c0.rect.y + 30.0;
     frame(?u, 0.1, probe.at(x, y));
+
     val c2: Canvas = frame(?u, 0.2, probe.Step{x: x, y: y, pressed: io.BUTTON_RIGHT, down: io.BUTTON_RIGHT});
     if (c2.pressed != io.BUTTON_RIGHT || c2.down != io.BUTTON_RIGHT || !c2.inside) { ret 3; }
     if (c2.mouse.x != 20.0 || c2.mouse.y != 30.0)                                  { ret 4; }
+
     val c3: Canvas = frame(?u, 0.3, probe.Step{x: x + 5.0, y: c0.rect.y + 200.0, down: io.BUTTON_RIGHT});
     if (c3.down != io.BUTTON_RIGHT || c3.inside || c3.delta.x != 5.0) { ret 5; }
+
     val c4: Canvas = frame(?u, 0.4, probe.Step{x: x, y: y, released: io.BUTTON_RIGHT});
     if (c4.released != io.BUTTON_RIGHT || c4.down != 0) { ret 6; }
+
     frame(?u, 0.5, probe.press(x, y));
     val c6: Canvas = frame(?u, 0.6, probe.release(x, y));
     if (!c6.rs.focused || c6.down != 0) { ret 7; }

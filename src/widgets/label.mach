@@ -10,19 +10,32 @@ use blit.core.text;
 use blit.core.ui;
 
 # one line of text, a control row tall so it lines up with controls beside it
+# ---
+# u:   the ui to draw into
+# s:   the text, also the label's id
+# ret: the label's response this frame
 pub fun label(u: *ui.Ui, s: str) ui.Response {
     val r: geom.Rect = layout.next(u, layout.px(ui.text_width(u, s)), layout.px(u.theme.unit));
+
     ui.label_in(u, s, r, u.theme.text);
+
     ret ui.interact(u, ui.id(u, s), r, ui.Sense{});
 }
 
 # text wrapped to the width of the frame, as tall as its lines
+# ---
+# u:   the ui to draw into
+# s:   the text, also the paragraph's id
+# ret: the paragraph's response this frame
 pub fun paragraph(u: *ui.Ui, s: str) ui.Response {
-    val n:    usize     = str_len(s);
-    val room: geom.Rect = layout.avail(u);
-    val k:    f32       = u.scale;
-    val h:    f32       = text.lines(?u.text, u.theme.font, k, s, n, room.w)::f32 * ui.line_height(u);
-    val r:    geom.Rect = layout.next(u, layout.fill(), layout.px(h));
+    val n:     usize     = str_len(s);
+    val room:  geom.Rect = layout.avail(u);
+    val k:     f32       = u.scale;
+    val lines: usize     = text.lines(?u.text, u.theme.font, k, s, n, room.w);
+    val h:     f32       = lines::f32 * ui.line_height(u);
+    val r:     geom.Rect = layout.next(u, layout.fill(), layout.px(h));
+
     text.draw_wrapped(?u.text, ?u.dl, u.theme.font, s, n, r.x, r.y, r.w, u.theme.text);
+
     ret ui.interact(u, ui.id(u, s), r, ui.Sense{});
 }
