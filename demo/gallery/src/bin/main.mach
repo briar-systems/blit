@@ -20,40 +20,69 @@ use gallery.host;
 # where the gallery keeps its window and dock layout between runs
 val LAYOUT: str = "out/gallery.layout";
 
+# restore the layout a previous run saved, if any
+# ---
+# a: the allocator to read with
+# u: the ui to restore into
+fun load(a: *allo.Allocator, u: *core.Ui) {
+    val saved: res[vec.Vector[u8], FsError] = filesystem.read_bytes(a, LAYOUT);
+    if (sel saved.err) { ret; }
+
+    var b: vec.Vector[u8] = saved.ok;
+    persist.load(u, b.data, b.len);
+    vec.dnit[u8](?b);
+}
+
+# save the layout for the next run
+# ---
+# a: the allocator to build the bytes with
+# u: the ui to save from
+fun save(a: *allo.Allocator, u: *core.Ui) {
+    var b: vec.Vector[u8] = vec.init[u8](a);
+    if (persist.save(u, ?b)) { filesystem.write_bytes(LAYOUT, b.data, b.len, 0o644); }
+    vec.dnit[u8](?b);
+}
+
+# open the window, run frames until it closes or quit is chosen, then save the layout
+# ---
+# argc: unused
+# argv: unused
+# ret:  0, or the step that failed to start
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
     var a:    allo.Allocator;
     val made: err[allo.Error] = page.make(?a);
     if (sel made.err) { ret 1; }
+
     var h: host.Host;
     if (!host.open(?h, 1280, 800, "blit gallery")) { ret 2; }
+
     var u:  core.Ui;
     val ie: err[allo.Error] = core.init(?u, ?a);
     if (sel ie.err) { ret 3; }
+
     var st: app.App;
     app.init(?st);
-    val saved: res[vec.Vector[u8], FsError] = filesystem.read_bytes(?a, LAYOUT);
-    if (sel saved.ok) {
-        var b: vec.Vector[u8] = saved.ok;
-        persist.load(?u, b.data, b.len);
-        vec.dnit[u8](?b);
-    }
-    for (host.running(?h)) {
+    load(?a, ?u);
+
+    for (host.running(?h) && !st.quit) {
         var w:  f32 = 0.0;
         var ht: f32 = 0.0;
         var sc: f32 = 1.0;
         host.size(?h, ?w, ?ht, ?sc);
         core.ui.set_scale(?u, sc);
+
         core.begin(?u, host.input(?h), w, ht);
         app.frame(?u, ?st);
         val out: core.Output = core.end(?u);
+
         host.serve(?h, out);
         host.render(?h, ?u, w, ht);
         host.wait(?h, out);
     }
-    var blob: vec.Vector[u8] = vec.init[u8](?a);
-    if (persist.save(?u, ?blob)) { filesystem.write_bytes(LAYOUT, blob.data, blob.len, 0o644); }
-    vec.dnit[u8](?blob);
+
+    save(?a, ?u);
     host.close(?h);
+
     ret 0;
 }

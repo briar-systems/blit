@@ -19,9 +19,34 @@ use gl.lib.gl;
 use glfwc: glfw.c;
 use glfw.lib.glfw;
 
+# most key presses kept between frames
 val MAX_KEYS: usize = 64;
+
+# most bytes of typed text kept between frames, the terminator included
 val MAX_TEXT: usize = 256;
 
+# most atlas pages the renderer holds textures for
+val MAX_PAGES: usize = 16;
+
+# the window, the input gathered between frames, and the renderer's gl objects
+# ---
+# win:      the glfw window
+# keys:     key presses since the last frame
+# nkeys:    how many of keys hold
+# text:     typed text since the last frame, as utf-8
+# ntext:    bytes of text held
+# pressed:  io.BUTTON_ bits pressed since the last frame
+# released: io.BUTTON_ bits released since the last frame
+# wheel:    wheel motion since the last frame
+# cursors:  a glfw cursor per io.Cursor case, in case order
+# paste:    the ui asked for the clipboard
+# prog:     the shader program
+# vao:      the vertex array
+# vbo:      the vertex buffer
+# ibo:      the index buffer
+# screen:   the screen size uniform
+# pages:    a texture per atlas page
+# npages:   how many of pages hold
 pub rec Host {
     win:      glfw.Window;
     keys:     [64]core.io.Key;
@@ -42,13 +67,22 @@ pub rec Host {
     npages:   usize;
 }
 
+# the host a glfw callback's window belongs to
+# ---
+# w:   the window handle glfw passed
+# ret: its host
 fun host_of(w: ptr) *Host {
     ret glfw.get_window_user_pointer(glfw.Window{handle: w})::*Host;
 }
 
+# blit's code for a glfw key
+# ---
+# k:   the glfw key
+# ret: the io.KEY_ code, the ascii code of a letter or digit, or 0 for a key blit ignores
 fun key_code(k: i32) u32 {
-    if (k >= 'A' && k <= 'Z')    { ret k::u32; }
-    if (k >= '0' && k <= '9')    { ret k::u32; }
+    if (k >= 'A' && k <= 'Z') { ret k::u32; }
+    if (k >= '0' && k <= '9') { ret k::u32; }
+
     if (k == glfw.KEY_SPACE)     { ret core.io.KEY_SPACE; }
     if (k == glfw.KEY_TAB)       { ret core.io.KEY_TAB; }
     if (k == glfw.KEY_ENTER)     { ret core.io.KEY_ENTER; }
@@ -63,27 +97,47 @@ fun key_code(k: i32) u32 {
     if (k == glfw.KEY_END)       { ret core.io.KEY_END; }
     if (k == glfw.KEY_PAGE_UP)   { ret core.io.KEY_PAGE_UP; }
     if (k == glfw.KEY_PAGE_DOWN) { ret core.io.KEY_PAGE_DOWN; }
+
     ret 0;
 }
 
+# keep a key press or repeat for the next frame
+# ---
+# w:        the window handle
+# key:      the glfw key
+# scancode: unused
+# action:   press, repeat or release
+# mods:     glfw modifier bits, which share blit's low four
 fun on_key(w: ptr, key: i32, scancode: i32, action: i32, mods: i32) {
     val h:    *Host = host_of(w);
     val code: u32   = key_code(key);
-    if (code == 0 || (action != glfw.PRESS && action != glfw.REPEAT) || h.nkeys >= MAX_KEYS) { ret; }
+    if (code == 0 || h.nkeys >= MAX_KEYS)              { ret; }
+    if (action != glfw.PRESS && action != glfw.REPEAT) { ret; }
+
     h.keys[h.nkeys] = core.io.Key{code: code, mods: (mods & 0xF)::u8};
     h.nkeys         = h.nkeys + 1;
 }
 
+# append a byte of typed text, dropping it when full
+# ---
+# h: the host
+# b: the byte
 fun put(h: *Host, b: u8) {
-    if (h.ntext + 1 < MAX_TEXT) {
-        h.text[h.ntext] = b;
-        h.ntext         = h.ntext + 1;
-    }
+    if (h.ntext + 1 >= MAX_TEXT) { ret; }
+
+    h.text[h.ntext] = b;
+    h.ntext         = h.ntext + 1;
 }
 
+# keep a typed codepoint for the next frame, as utf-8
+# ---
+# w:  the window handle
+# cp: the codepoint
 fun on_char(w: ptr, cp: u32) {
     val h: *Host = host_of(w);
-    if (cp < 0x80) { put(h, cp::u8); }
+    if (cp < 0x80) {
+        put(h, cp::u8);
+    }
     or (cp < 0x800) {
         put(h, (0xC0 | (cp >> 6))::u8);
         put(h, (0x80 | (cp & 0x3F))::u8);
@@ -101,25 +155,42 @@ fun on_char(w: ptr, cp: u32) {
     }
 }
 
+# blit's bit for a glfw mouse button
+# ---
+# button: the glfw button
+# ret:    its io.BUTTON_ bit, or 0 for one blit ignores
 fun bit(button: i32) u8 {
     if (button == 0) { ret core.io.BUTTON_LEFT; }
     if (button == 1) { ret core.io.BUTTON_RIGHT; }
     if (button == 2) { ret core.io.BUTTON_MIDDLE; }
+
     ret 0;
 }
 
+# keep a button edge for the next frame, so a click inside one frame still counts
+# ---
+# w:      the window handle
+# button: the glfw button
+# action: press or release
+# mods:   unused
 fun on_button(w: ptr, button: i32, action: i32, mods: i32) {
     val h: *Host = host_of(w);
     if (action == glfw.PRESS) { h.pressed = h.pressed | bit(button); }
     or                        { h.released = h.released | bit(button); }
 }
 
+# add wheel motion for the next frame
+# ---
+# w:  the window handle
+# dx: horizontal motion
+# dy: vertical motion
 fun on_scroll(w: ptr, dx: f64, dy: f64) {
     val h: *Host = host_of(w);
     h.wheel.x = h.wheel.x - dx::f32;
     h.wheel.y = h.wheel.y - dy::f32;
 }
 
+# maps device pixels to clip space and passes uv and color through
 val VERTEX: str =
     \\#version 330 core
     \\layout(location = 0) in vec2 pos;
@@ -135,6 +206,7 @@ val VERTEX: str =
     \\}
 ;
 
+# tints the bound texture by the vertex color
 val FRAGMENT: str =
     \\#version 330 core
     \\in vec2 v_uv;
@@ -146,33 +218,63 @@ val FRAGMENT: str =
     \\}
 ;
 
+# compile a shader
+# ---
+# kind: gl.VERTEX_SHADER or gl.FRAGMENT_SHADER
+# src:  its source
+# ret:  the shader
 fun shader(kind: u32, src: str) u32 {
     val s: u32 = gl.create_shader(kind);
     var p: *u8 = src;
     gl.shader_source(s, 1, ?p, nil);
     gl.compile_shader(s);
+
     ret s;
 }
 
+# a standard glfw cursor, or a nil one when glfw has none
+# ---
+# shape: the glfw cursor shape
+# ret:   the cursor
+fun cursor(shape: i32) glfw.Cursor {
+    val c: res[glfw.Cursor, glfw.Error] = glfw.create_standard_cursor(shape);
+    if (sel c.err) { ret glfw.Cursor{handle: nil}; }
+
+    ret c.ok;
+}
+
 # open a window with a gl 3.3 core context and its renderer
+# ---
+# h:     the host to fill
+# w:     the window width in screen units
+# ht:    the window height in screen units
+# title: the window title
+# ret:   whether the window and context opened
 pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
     val started: err[glfw.Error] = glfw.init();
     if (sel started.err) { ret false; }
+
+    # window and context
     glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 3);
     glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 3);
     glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE);
     glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, 1);
     val opened: res[glfw.Window, glfw.Error] = glfw.open_window(w, ht, title);
     if (sel opened.err) { ret false; }
+
     h.win = opened.ok;
     glfw.set_window_user_pointer(h.win, h::ptr);
     glfw.make_context_current(opt[glfw.Window].some{h.win});
     glfw.swap_interval(1);
     gl.load(glfwc.glfwGetProcAddress);
+
+    # input
     glfw.set_key_callback(h.win, on_key);
     glfw.set_char_callback(h.win, on_char);
     glfw.set_mouse_button_callback(h.win, on_button);
     glfw.set_scroll_callback(h.win, on_scroll);
+
+    # cursors, in io.Cursor case order
     h.cursors[0] = cursor(glfw.ARROW_CURSOR);
     h.cursors[1] = cursor(glfw.IBEAM_CURSOR);
     h.cursors[2] = cursor(glfw.POINTING_HAND_CURSOR);
@@ -182,17 +284,21 @@ pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
     h.cursors[6] = cursor(glfw.RESIZE_NWSE_CURSOR);
     h.cursors[7] = cursor(glfw.RESIZE_NESW_CURSOR);
 
+    # shaders
     h.prog = gl.create_program();
     gl.attach_shader(h.prog, shader(gl.VERTEX_SHADER, VERTEX));
     gl.attach_shader(h.prog, shader(gl.FRAGMENT_SHADER, FRAGMENT));
     gl.link_program(h.prog);
     h.screen = gl.get_uniform_location(h.prog, "screen");
+
+    # buffers and the vertex layout: position, uv, color
     gl.gen_vertex_arrays(1, ?h.vao);
     gl.gen_buffers(1, ?h.vbo);
     gl.gen_buffers(1, ?h.ibo);
     gl.bind_vertex_array(h.vao);
     gl.bind_buffer(gl.ARRAY_BUFFER, h.vbo);
     gl.bind_buffer(gl.ELEMENT_ARRAY_BUFFER, h.ibo);
+
     val stride: i32 = $size_of(core.tess.Vert);
     gl.vertex_attrib_pointer(0, 2, gl.FLOAT, false, stride, 0::ptr);
     gl.vertex_attrib_pointer(1, 2, gl.FLOAT, false, stride, 8::ptr);
@@ -200,69 +306,100 @@ pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
     gl.enable_vertex_attrib_array(0);
     gl.enable_vertex_attrib_array(1);
     gl.enable_vertex_attrib_array(2);
+
     ret true;
 }
 
-fun cursor(shape: i32) glfw.Cursor {
-    val c: res[glfw.Cursor, glfw.Error] = glfw.create_standard_cursor(shape);
-    if (sel c.err) { ret glfw.Cursor{handle: nil}; }
-    ret c.ok;
-}
-
+# close the window and end glfw
+# ---
+# h: the host
 pub fun close(h: *Host) {
     glfw.destroy_window(h.win);
     glfw.terminate();
 }
 
+# whether the window is still open
+# ---
+# h:   the host
+# ret: false once the user closed it
 pub fun running(h: *Host) bool {
     ret !glfw.window_should_close(h.win);
 }
 
 # wait for input, or until the ui's wake time, or not at all while it animates
+# ---
+# h:   the host
+# out: what the last frame asked for
 pub fun wait(h: *Host, out: core.Output) {
     if (out.redraw) {
         glfw.poll_events();
         ret;
     }
+
     if (out.wake > 0.0) {
         val left: f64 = out.wake - glfw.get_time();
         if (left > 0.0) { glfw.wait_events_timeout(left); }
         or              { glfw.poll_events(); }
         ret;
     }
+
     glfw.wait_events();
 }
 
 # the device pixel size of the window and the interface scale it asks for
+# ---
+# h:     the host
+# w:     set to the framebuffer width
+# ht:    set to the framebuffer height
+# scale: set to the content scale
 pub fun size(h: *Host, w: *f32, ht: *f32, scale: *f32) {
     var fw: i32 = 0;
     var fh: i32 = 0;
     glfw.get_framebuffer_size(h.win, ?fw, ?fh);
+
     var sx: f32 = 1.0;
     var sy: f32 = 1.0;
     glfw.get_window_content_scale(h.win, ?sx, ?sy);
+
     @w     = fw::f32;
     @ht    = fh::f32;
     @scale = sx;
 }
 
+# whether either of two keys is held
+# ---
+# h:   the host
+# a:   one glfw key
+# b:   the other
+# ret: either is down
+fun either(h: *Host, a: i32, b: i32) bool {
+    ret glfw.get_key(h.win, a) == glfw.PRESS || glfw.get_key(h.win, b) == glfw.PRESS;
+}
+
 # the input gathered since the last frame, clearing the per-frame parts
+# ---
+# h:   the host
+# ret: the frame's input
 pub fun input(h: *Host) core.Input {
     var in: core.Input;
+    in.time    = glfw.get_time();
+    in.present = true;
+
+    # pointer, from screen units to device pixels
     var mx: f64 = 0.0;
     var my: f64 = 0.0;
-    glfw.get_cursor_pos(h.win, ?mx, ?my);
     var ww: i32 = 1;
     var wh: i32 = 1;
     var fw: i32 = 1;
     var fh: i32 = 1;
+    glfw.get_cursor_pos(h.win, ?mx, ?my);
     glfw.get_window_size(h.win, ?ww, ?wh);
     glfw.get_framebuffer_size(h.win, ?fw, ?fh);
     if (ww < 1) { ww = 1; }
     if (wh < 1) { wh = 1; }
-    in.time    = glfw.get_time();
-    in.mouse   = core.Vec2{x: mx::f32 * fw::f32 / ww::f32, y: my::f32 * fh::f32 / wh::f32};
-    in.present = true;
+    in.mouse = core.Vec2{x: mx::f32 * fw::f32 / ww::f32, y: my::f32 * fh::f32 / wh::f32};
+
+    # buttons
     var down: u8 = 0;
     if (glfw.get_mouse_button(h.win, 0) == glfw.PRESS) { down = down | core.io.BUTTON_LEFT; }
     if (glfw.get_mouse_button(h.win, 1) == glfw.PRESS) { down = down | core.io.BUTTON_RIGHT; }
@@ -271,28 +408,41 @@ pub fun input(h: *Host) core.Input {
     in.pressed  = h.pressed;
     in.released = h.released;
     in.wheel    = h.wheel;
+
+    # modifiers
     var mods: u8 = 0;
-    if (glfw.get_key(h.win, 340) == glfw.PRESS || glfw.get_key(h.win, 344) == glfw.PRESS) { mods = mods | core.io.MOD_SHIFT; }
-    if (glfw.get_key(h.win, 341) == glfw.PRESS || glfw.get_key(h.win, 345) == glfw.PRESS) { mods = mods | core.io.MOD_CTRL; }
-    if (glfw.get_key(h.win, 342) == glfw.PRESS || glfw.get_key(h.win, 346) == glfw.PRESS) { mods = mods | core.io.MOD_ALT; }
-    in.mods         = mods;
+    if (either(h, glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT))     { mods = mods | core.io.MOD_SHIFT; }
+    if (either(h, glfw.KEY_LEFT_CONTROL, glfw.KEY_RIGHT_CONTROL)) { mods = mods | core.io.MOD_CTRL; }
+    if (either(h, glfw.KEY_LEFT_ALT, glfw.KEY_RIGHT_ALT))         { mods = mods | core.io.MOD_ALT; }
+    if (either(h, glfw.KEY_LEFT_SUPER, glfw.KEY_RIGHT_SUPER))     { mods = mods | core.io.MOD_SUPER; }
+    in.mods = mods;
+
+    # keys and text
     in.keys         = ?h.keys[0];
     in.nkeys        = h.nkeys;
     h.text[h.ntext] = 0;
     if (h.ntext > 0) { in.text = ?h.text[0]; }
+
     if (h.paste) {
         val clip: opt[str] = glfw.get_clipboard_string();
         if (sel clip.some) { in.paste = clip.some; }
         h.paste = false;
     }
+
+    # the per-frame parts start over
     h.nkeys    = 0;
     h.ntext    = 0;
     h.pressed  = 0;
     h.released = 0;
     h.wheel    = core.Vec2{};
+
     ret in;
 }
 
+# the index into Host.cursors for a cursor shape
+# ---
+# c:   the shape
+# ret: its index, its case order
 fun cursor_index(c: core.io.Cursor) usize {
     if (sel c.text)        { ret 1; }
     if (sel c.hand)        { ret 2; }
@@ -301,10 +451,14 @@ fun cursor_index(c: core.io.Cursor) usize {
     if (sel c.resize_v)    { ret 5; }
     if (sel c.resize_nwse) { ret 6; }
     if (sel c.resize_nesw) { ret 7; }
+
     ret 0;
 }
 
 # act on what the frame asked: cursor shape, clipboard and paste
+# ---
+# h:   the host
+# out: the frame's output
 pub fun serve(h: *Host, out: core.Output) {
     val c: glfw.Cursor = h.cursors[cursor_index(out.cursor)];
     if (c.handle != nil) { glfw.set_cursor(h.win, opt[glfw.Cursor].some{c}); }
@@ -312,28 +466,43 @@ pub fun serve(h: *Host, out: core.Output) {
     if (out.paste)       { h.paste = true; }
 }
 
+# make a texture for each new atlas page and upload the dirty part of each page
+# ---
+# h:  the host
+# at: the ui's glyph atlas
 fun upload(h: *Host, at: *core.atlas.Atlas) {
     val n:    usize = core.atlas.page_count(at);
     val side: i32   = core.atlas.PAGE_SIDE::i32;
-    for (h.npages < n && h.npages < 16) {
+
+    # new pages, uploaded whole
+    for (h.npages < n && h.npages < MAX_PAGES) {
         var t: u32 = 0;
         gl.gen_textures(1, ?t);
         gl.bind_texture(gl.TEXTURE_2D, t);
         gl.tex_parameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST::i32);
         gl.tex_parameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST::i32);
-        gl.tex_image2d(gl.TEXTURE_2D, 0, gl.RGBA8::i32, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, core.atlas.page_pixels(at, h.npages)::ptr);
+
+        val px: ptr = core.atlas.page_pixels(at, h.npages)::ptr;
+        gl.tex_image2d(gl.TEXTURE_2D, 0, gl.RGBA8::i32, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
         core.atlas.page_clean(at, h.npages);
+
         h.pages[h.npages] = t;
         h.npages          = h.npages + 1;
     }
+
+    # dirty regions of known pages
     var i: usize = 0;
     for (i < h.npages) {
         val d: core.atlas.Region = core.atlas.page_dirty(at, i);
         if (d.x1 > d.x0 && d.y1 > d.y0) {
+            val px:    *u8   = core.atlas.page_pixels(at, i);
+            val first: usize = (d.y0::usize * core.atlas.PAGE_SIDE + d.x0::usize) * 4;
+            val dw:    i32   = (d.x1 - d.x0)::i32;
+            val dh:    i32   = (d.y1 - d.y0)::i32;
+
             gl.bind_texture(gl.TEXTURE_2D, h.pages[i]);
             gl.pixel_storei(gl.UNPACK_ROW_LENGTH, side);
-            val px: *u8 = core.atlas.page_pixels(at, i);
-            gl.tex_sub_image2d(gl.TEXTURE_2D, 0, d.x0::i32, d.y0::i32, (d.x1 - d.x0)::i32, (d.y1 - d.y0)::i32, gl.RGBA, gl.UNSIGNED_BYTE, (?px[(d.y0::usize * core.atlas.PAGE_SIDE + d.x0::usize) * 4])::ptr);
+            gl.tex_sub_image2d(gl.TEXTURE_2D, 0, d.x0::i32, d.y0::i32, dw, dh, gl.RGBA, gl.UNSIGNED_BYTE, (?px[first])::ptr);
             gl.pixel_storei(gl.UNPACK_ROW_LENGTH, 0);
             core.atlas.page_clean(at, i);
         }
@@ -342,24 +511,39 @@ fun upload(h: *Host, at: *core.atlas.Atlas) {
 }
 
 # draw the frame the ui just finished, cleared to its theme's background
+# ---
+# h:  the host
+# u:  the ui
+# w:  the framebuffer width
+# ht: the framebuffer height
 pub fun render(h: *Host, u: *core.Ui, w: f32, ht: f32) {
     upload(h, ?u.text.atlas);
+
+    # clear
     val bg: core.Color = u.theme.background;
     gl.viewport(0, 0, w::i32, ht::i32);
     gl.clear_color(bg.r, bg.g, bg.b, 1.0);
     gl.disable(gl.SCISSOR_TEST);
     gl.clear(gl.COLOR_BUFFER_BIT);
+
+    # premultiplied blending, scissored per command
     gl.enable(gl.BLEND);
     gl.blend_func(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.SCISSOR_TEST);
     gl.use_program(h.prog);
     gl.uniform2f(h.screen, w, ht);
+
+    # the frame's mesh
+    val vbytes: i64 = (core.draw.vert_count(?u.dl) * $size_of(core.tess.Vert))::i64;
+    val ibytes: i64 = (core.draw.index_count(?u.dl) * 4)::i64;
     gl.bind_vertex_array(h.vao);
     gl.bind_buffer(gl.ARRAY_BUFFER, h.vbo);
-    gl.buffer_data(gl.ARRAY_BUFFER, (core.draw.vert_count(?u.dl) * $size_of(core.tess.Vert))::i64, core.draw.verts(?u.dl)::ptr, gl.STREAM_DRAW);
+    gl.buffer_data(gl.ARRAY_BUFFER, vbytes, core.draw.verts(?u.dl)::ptr, gl.STREAM_DRAW);
     gl.bind_buffer(gl.ELEMENT_ARRAY_BUFFER, h.ibo);
-    gl.buffer_data(gl.ELEMENT_ARRAY_BUFFER, (core.draw.index_count(?u.dl) * 4)::i64, core.draw.indices(?u.dl)::ptr, gl.STREAM_DRAW);
+    gl.buffer_data(gl.ELEMENT_ARRAY_BUFFER, ibytes, core.draw.indices(?u.dl)::ptr, gl.STREAM_DRAW);
     gl.active_texture(gl.TEXTURE0);
+
+    # each command with its texture and clip, the clip flipped to gl's bottom left origin
     val cmds: *core.draw.Cmd = core.draw.cmds(?u.dl);
     var i:    usize          = 0;
     for (i < core.draw.cmd_count(?u.dl)) {
@@ -367,12 +551,17 @@ pub fun render(h: *Host, u: *core.Ui, w: f32, ht: f32) {
         if (sel c.tex.atlas) {
             if (c.tex.atlas::usize < h.npages) { gl.bind_texture(gl.TEXTURE_2D, h.pages[c.tex.atlas]); }
         }
-        or { gl.bind_texture(gl.TEXTURE_2D, c.tex.image::u32); }
+        or {
+            gl.bind_texture(gl.TEXTURE_2D, c.tex.image::u32);
+        }
+
         val x0: i32 = c.clip.x::i32;
         val y0: i32 = (ht - c.clip.y - c.clip.h)::i32;
         gl.scissor(x0, y0, (c.clip.w + 0.5)::i32, (c.clip.h + 0.5)::i32);
         gl.draw_elements(gl.TRIANGLES, c.count::i32, gl.UNSIGNED_INT, (c.start::usize * 4)::ptr);
+
         i = i + 1;
     }
+
     glfw.swap_buffers(h.win);
 }
