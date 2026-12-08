@@ -30,6 +30,7 @@ rec Seen {
     sort: usize;
     desc: bool;
     rows: usize;
+    held: usize;
 }
 
 # one frame of a two column, thousand row table under the input of s
@@ -42,7 +43,11 @@ fun frame(u: *ui.Ui, t: f64, s: probe.Step) Seen {
     probe.begin(u, t, s);
     var tb:   Table = begin(u, "t", ?cols[0], 2, 1000, layout.px(200.0));
     var seen: Seen  = Seen{w0: tb.widths[0], sort: tb.sort, desc: tb.descending, rows: 0};
+    var pick: usize = 0;
     for (next(u, ?tb)) {
+        val rs: ui.Response = rows.select(u, ?tb.rows, ?pick);
+        if (rs.held) { seen.held = seen.held + 1; }
+
         cell(u, ?tb, 0);
         label.label(u, "x");
         seen.rows = seen.rows + 1;
@@ -64,7 +69,8 @@ test table__edge_drag_resizes_and_title_click_cycles_sort {
 
     # drag the first column's edge
     frame(?u, 0.1, probe.press(100.0, y));
-    frame(?u, 0.2, probe.Step{x: 140.0, y: y, down: io.BUTTON_LEFT});
+    val s2: Seen = frame(?u, 0.2, probe.Step{x: 140.0, y: y, down: io.BUTTON_LEFT});
+    if (s2.held != 0) { ret 7; }
     frame(?u, 0.3, probe.release(140.0, y));
     val s4: Seen = frame(?u, 0.4, probe.at(50.0, y));
     if (s4.w0 != 140.0) { ret 3; }
@@ -249,8 +255,11 @@ pub fun begin(u: *ui.Ui, key: str, cols: *Column, n: usize, count: usize, h: ui.
     if (k.sorted > 0) { t.sort = k.sorted - 1; }
 
     # rows fill the area under the header
+    # rows take an id of their own under the table, apart from the header's claims,
+    # and the table's scope stays open around them until end
     layout.put(u, area);
-    t.rows = rows.begin(u, key, count, 0.0, h);
+    ui.push_scope(u, t.id);
+    t.rows = rows.begin(u, "#rows", count, 0.0, h);
 
     ret t;
 }
@@ -313,4 +322,6 @@ pub fun cell(u: *ui.Ui, t: *Table, c: usize) geom.Rect {
 pub fun end(u: *ui.Ui, t: *Table) {
     close_cell(u, t);
     rows.end(u, ?t.rows);
+
+    ui.pop_id(u);
 }
