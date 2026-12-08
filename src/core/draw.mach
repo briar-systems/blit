@@ -93,24 +93,27 @@ pub fun init(l: *List, a: *allo.Allocator) err[allo.Error] {
     ret tess.mesh_init(?l.mesh, a);
 }
 
-# release a list's buffers
+# release a list's buffers, carrying on past a refusal
 # ---
 # l:   the list
 # ret: the first error a release gave
 pub fun free(l: *List) err[allo.Error] {
-    val e0: err[allo.Error] = tess.mesh_free(?l.mesh);
-    if (sel e0.err) { ret e0; }
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, tess.mesh_free(?l.mesh));
+    keep(?first, vec.dnit[Cmd](?l.cmds));
+    keep(?first, vec.dnit[Cmd](?l.spare));
+    keep(?first, vec.dnit[geom.Rect](?l.clips));
+    keep(?first, tess.free(?l.sc));
 
-    val e1: err[allo.Error] = vec.dnit[Cmd](?l.cmds);
-    if (sel e1.err) { ret e1; }
+    ret first;
+}
 
-    val e2: err[allo.Error] = vec.dnit[Cmd](?l.spare);
-    if (sel e2.err) { ret e2; }
-
-    val e3: err[allo.Error] = vec.dnit[geom.Rect](?l.clips);
-    if (sel e3.err) { ret e3; }
-
-    ret tess.free(?l.sc);
+# keep the first refusal seen
+# ---
+# first: the first refusal so far, ok while none
+# e:     the next result
+fun keep(first: *err[allo.Error], e: err[allo.Error]) {
+    if (sel e.err && sel first.ok) { @first = e; }
 }
 
 # empty the list for a frame over a logical screen at a device scale

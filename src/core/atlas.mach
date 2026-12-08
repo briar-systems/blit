@@ -99,19 +99,20 @@ pub fun init(at: *Atlas, a: *allo.Allocator) err[allo.Error] {
     ret open_page(at);
 }
 
-# release every page
+# release every page, carrying on past a refusal
 # ---
 # at:  atlas to free
-# ret: ok, or the first refusal, with that page and the ones after it still owned
+# ret: ok, or the first refusal
 pub fun free(at: *Atlas) err[allo.Error] {
+    var first: err[allo.Error] = err[allo.Error].ok{};
     for (at.count > 0) {
         val last:  usize           = at.count - 1;
         val freed: err[allo.Error] = allo.deallocate[u8](at.a, at.pages[last].pixels, PAGE_SIDE * PAGE_SIDE * 4);
-        if (sel freed.err) { ret freed; }
+        if (sel freed.err && sel first.ok) { first = freed; }
         at.count = last;
     }
 
-    ret err[allo.Error].ok{};
+    ret first;
 }
 
 # forget every packed glyph, keeping the pages allocated

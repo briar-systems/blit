@@ -73,15 +73,24 @@ pub fun mesh_init(m: *Mesh, a: *allo.Allocator) err[allo.Error] {
     ret reserve(m, 1024, 1536);
 }
 
-# release both buffers
+# release both buffers, carrying on past a refusal
 # ---
 # m:   mesh to free
 # ret: ok, or the first refusal
 pub fun mesh_free(m: *Mesh) err[allo.Error] {
-    val ev: err[allo.Error] = vec.dnit[Vert](?m.verts);
-    if (sel ev.err) { ret ev; }
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, vec.dnit[Vert](?m.verts));
+    keep(?first, vec.dnit[u32](?m.idx));
 
-    ret vec.dnit[u32](?m.idx);
+    ret first;
+}
+
+# keep the first refusal seen
+# ---
+# first: the first refusal so far, ok while none
+# e:     the next result
+fun keep(first: *err[allo.Error], e: err[allo.Error]) {
+    if (sel e.err && sel first.ok) { @first = e; }
 }
 
 # drop every vertex and index, keeping capacity
@@ -443,36 +452,26 @@ pub fun init(a: *allo.Allocator) Scratch {
     };
 }
 
-# release every scratch buffer
+# release every scratch buffer, carrying on past a refusal
 # ---
 # sc:  scratch
 # ret: ok, or the first refusal
 pub fun free(sc: *Scratch) err[allo.Error] {
-    # stop at the first refusal, leaving later buffers owned
-    val e0: err[allo.Error] = vec.dnit[geom.Vec2](?sc.pts);
-    if (sel e0.err) { ret e0; }
-    val e1: err[allo.Error] = vec.dnit[usize](?sc.marks);
-    if (sel e1.err) { ret e1; }
-    val e2: err[allo.Error] = vec.dnit[u8](?sc.shut);
-    if (sel e2.err) { ret e2; }
-    val e3: err[allo.Error] = vec.dnit[geom.Vec2](?sc.line);
-    if (sel e3.err) { ret e3; }
-    val e4: err[allo.Error] = vec.dnit[Section](?sc.sects);
-    if (sel e4.err) { ret e4; }
-    val e5: err[allo.Error] = vec.dnit[geom.Vec2](?sc.ring);
-    if (sel e5.err) { ret e5; }
-    val e6: err[allo.Error] = vec.dnit[geom.Vec2](?sc.aux);
-    if (sel e6.err) { ret e6; }
-    val e7: err[allo.Error] = vec.dnit[Edge](?sc.edges);
-    if (sel e7.err) { ret e7; }
-    val e8: err[allo.Error] = vec.dnit[f32](?sc.ys);
-    if (sel e8.err) { ret e8; }
-    val e9: err[allo.Error] = vec.dnit[Cross](?sc.act);
-    if (sel e9.err) { ret e9; }
-    val e10: err[allo.Error] = vec.dnit[f32](?sc.cuts);
-    if (sel e10.err) { ret e10; }
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, vec.dnit[geom.Vec2](?sc.pts));
+    keep(?first, vec.dnit[usize](?sc.marks));
+    keep(?first, vec.dnit[u8](?sc.shut));
+    keep(?first, vec.dnit[geom.Vec2](?sc.line));
+    keep(?first, vec.dnit[Section](?sc.sects));
+    keep(?first, vec.dnit[geom.Vec2](?sc.ring));
+    keep(?first, vec.dnit[geom.Vec2](?sc.aux));
+    keep(?first, vec.dnit[Edge](?sc.edges));
+    keep(?first, vec.dnit[f32](?sc.ys));
+    keep(?first, vec.dnit[Cross](?sc.act));
+    keep(?first, vec.dnit[f32](?sc.cuts));
+    keep(?first, vec.dnit[Trap](?sc.traps));
 
-    ret vec.dnit[Trap](?sc.traps);
+    ret first;
 }
 
 # drop every contour to start building a new shape
