@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- A window's header response (#232): `Win.header` is the title bar's `Response` after the window took its own drag and collapse, so an app sees a right click, a double click or a hover on the title bar, for a context menu or a tooltip of its own. A press that moves past `dnd.THRESHOLD` is a drag and reports no click on its release.
+
 ## [0.15.0] - 2026-12-08
 
 ### Changed
