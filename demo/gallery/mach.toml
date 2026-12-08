@@ -33,7 +33,8 @@ targets = ["*"]
 path = "../.."
 
 [dep.std]
-path = "../../dep/std"
+git = "https://github.com/briar-systems/mach-std"
+version = "^10.5.0"
 
 [dep.glfw]
 git = "https://github.com/briar-systems/mach-glfw"
