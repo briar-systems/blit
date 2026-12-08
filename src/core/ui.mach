@@ -367,14 +367,15 @@ fun draw_ring(ui: *Ui) {
 # report the stacks the frame left open, printed once in a debug build as they first go wrong
 fun balance(ui: *Ui) {
     var o: u8 = 0;
-    if (ui.frames.len != 1) { o = o | io.OPEN_FRAME; }
-    if (ui.ids.len != 1)    { o = o | io.OPEN_ID; }
-    if (ui.layers.len != 0) { o = o | io.OPEN_LAYER; }
-    if (ui.themes.len != 0) { o = o | io.OPEN_THEME; }
-    if (ui.disabled != 0)   { o = o | io.OPEN_DISABLED; }
+    if (ui.frames.len != 1)   { o = o | io.OPEN_FRAME; }
+    if (ui.ids.len != 1)      { o = o | io.OPEN_ID; }
+    if (ui.layers.len != 0)   { o = o | io.OPEN_LAYER; }
+    if (ui.themes.len != 0)   { o = o | io.OPEN_THEME; }
+    if (ui.disabled != 0)     { o = o | io.OPEN_DISABLED; }
+    if (ui.dl.clips.len != 0) { o = o | io.OPEN_CLIP; }
     $if ($mach.build.mode == $mach.mode.debug) {
         if (o != 0 && ui.open == 0) {
-            print.eprintlnf("blit: frame {} left stacks open (bits {}: 1 layout, 2 id, 4 layer, 8 theme, 16 disabled)", ui.frame, o);
+            print.eprintlnf("blit: frame {} left stacks open (bits {}: 1 layout, 2 id, 4 layer, 8 theme, 16 disabled, 32 clip)", ui.frame, o);
         }
     }
     ui.open     = o;

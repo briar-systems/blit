@@ -1,0 +1,111 @@
+# a rect of the flow with its input, for drawing a widget of your own
+#
+# begin_canvas takes the next rect, claims it for clicks, drags and the
+# keyboard, clips drawing to it and scopes ids under it, so claims made inside
+# (markers on a minimap, handles in a viewer) sit above the canvas and keep
+# their own ids. any mouse button pressed on it is held by it until released,
+# so a drag that leaves the rect keeps reporting. the wheel is reported but not
+# taken: take it with ui.take_wheel(u, c.rect) when the canvas acts on it, so a
+# canvas that ignores it leaves an enclosing scroll area scrolling. a host
+# texture drawn into the rect wants rect.w * u.scale by rect.h * u.scale device
+# pixels.
+
+use std.types.bool.bool;
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use blit.core.ui;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# what a canvas got this frame
+# ---
+# id:       the canvas's id, the scope of ids claimed inside it
+# rect:     where it sits, in logical pixels
+# rs:       the left button and keyboard response, as any control's
+# inside:   the pointer is over it, even over a claim made inside it
+# mouse:    the pointer from the rect's top left corner
+# down:     io.BUTTON_ bits pressed on the canvas and still held
+# pressed:  io.BUTTON_ bits pressed on the canvas this frame
+# released: io.BUTTON_ bits it held that came up this frame
+# delta:    pointer motion this frame while it holds a button
+# wheel:    wheel motion over it, not taken
+pub rec Canvas {
+    id:       u64;
+    rect:     geom.Rect;
+    rs:       ui.Response;
+    inside:   bool;
+    mouse:    geom.Vec2;
+    down:     u8;
+    pressed:  u8;
+    released: u8;
+    delta:    geom.Vec2;
+    wheel:    geom.Vec2;
+}
+
+rec Held {
+    down: u8;
+}
+
+# take a w x h rect of the flow and its input, drawing clipped to it until end_canvas
+pub fun begin_canvas(u: *ui.Ui, key: str, w: ui.Size, h: ui.Size) Canvas {
+    val r:  geom.Rect   = layout.next(u, w, h);
+    val id: u64         = ui.id(u, key);
+    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true, drag: true, key: true});
+    val k:  *Held       = ui.get[Held](u, id);
+    var c:  Canvas      = Canvas{id: id, rect: r, rs: rs};
+    c.inside = ui.hovering(u, r);
+    c.mouse  = geom.Vec2{x: u.mouse.x - r.x, y: u.mouse.y - r.y};
+    if (rs.pressed) { c.pressed = io.BUTTON_LEFT; }
+    if (c.inside) {
+        c.pressed = c.pressed | (u.in.pressed & (io.BUTTON_RIGHT | io.BUTTON_MIDDLE));
+        c.wheel   = u.wheel;
+    }
+    c.released = k.down & u.in.released;
+    k.down     = (k.down | c.pressed) & ~c.released & (u.in.down | c.pressed);
+    c.down     = k.down;
+    if (c.down != 0 && c.pressed == 0) { c.delta = geom.Vec2{x: u.mouse.x - u.last.x, y: u.mouse.y - u.last.y}; }
+    draw.push_clip(?u.dl, r);
+    ui.push_scope(u, id);
+    ret c;
+}
+
+pub fun end_canvas(u: *ui.Ui, c: Canvas) {
+    ui.pop_id(u);
+    draw.pop_clip(?u.dl);
+}
+
+#[testing]
+fun frame(u: *ui.Ui, t: f64, s: probe.Step) Canvas {
+    probe.begin(u, t, s);
+    var c: Canvas = begin_canvas(u, "view", layout.fill(), layout.px(100.0));
+    end_canvas(u, c);
+    val o: io.Output = ui.end(u);
+    if (o.open != 0) { c.id = 0; }
+    ret c;
+}
+
+test canvas__a_right_drag_holds_past_the_edge_and_left_focuses {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+    val c0: Canvas = frame(?u, 0.0, probe.at(1.0, 1.0));
+    if (c0.id == 0) { ret 2; }
+    val x: f32 = c0.rect.x + 20.0;
+    val y: f32 = c0.rect.y + 30.0;
+    frame(?u, 0.1, probe.at(x, y));
+    val c2: Canvas = frame(?u, 0.2, probe.Step{x: x, y: y, pressed: io.BUTTON_RIGHT, down: io.BUTTON_RIGHT});
+    if (c2.pressed != io.BUTTON_RIGHT || c2.down != io.BUTTON_RIGHT || !c2.inside) { ret 3; }
+    if (c2.mouse.x != 20.0 || c2.mouse.y != 30.0)                                  { ret 4; }
+    val c3: Canvas = frame(?u, 0.3, probe.Step{x: x + 5.0, y: c0.rect.y + 200.0, down: io.BUTTON_RIGHT});
+    if (c3.down != io.BUTTON_RIGHT || c3.inside || c3.delta.x != 5.0) { ret 5; }
+    val c4: Canvas = frame(?u, 0.4, probe.Step{x: x, y: y, released: io.BUTTON_RIGHT});
+    if (c4.released != io.BUTTON_RIGHT || c4.down != 0) { ret 6; }
+    frame(?u, 0.5, probe.press(x, y));
+    val c6: Canvas = frame(?u, 0.6, probe.release(x, y));
+    if (!c6.rs.focused || c6.down != 0) { ret 7; }
+}

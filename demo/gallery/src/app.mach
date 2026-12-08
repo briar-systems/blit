@@ -42,6 +42,9 @@ pub rec App {
     inspect: bool;
     toasts:  toast.Toasts;
     tint:    core.Color;
+    pan:     core.Vec2;
+    scale:   f32;
+    mark:    core.Vec2;
 }
 
 pub fun init(s: *App) {
@@ -55,6 +58,8 @@ pub fun init(s: *App) {
     s.nbuf    = w.buffer(?s.notes[0], 256);
     s.inspect = true;
     s.tint    = core.rgba(1.0, 0.0, 1.0, 1.0);
+    s.scale   = 1.0;
+    s.mark    = core.Vec2{x: 72.0, y: 40.0};
 }
 
 val MODES: [3]str          = [3]str{"cells", "heat", "age"};
@@ -196,6 +201,10 @@ pub fun frame(u: *core.Ui, s: *App) {
     }
     window.end(u, wn);
 
+    val wm: window.Win = window.begin(u, "Map", window.Window{rect: core.Rect{x: 480.0, y: 560.0, w: 280.0, h: 220.0}});
+    if (wm.open) { map(u, s); }
+    window.end(u, wm);
+
     val win: window.Win = window.begin(u, "Inspector", window.Window{rect: core.Rect{x: 784.0, y: 400.0, w: 280.0, h: 180.0}, open: ?s.inspect});
     if (win.open) {
         w.label(u, "generation 1204");
@@ -213,4 +222,44 @@ pub fun frame(u: *core.Ui, s: *App) {
     }
     modal.end(u, md);
     toast.show(u, ?s.toasts);
+}
+
+# a canvas widget: drag to pan, wheel to zoom, and a marker claimed inside it that drags on its own
+fun map(u: *core.Ui, s: *App) {
+    val c: w.Canvas  = w.begin_canvas(u, "map", core.layout.fill(), core.layout.fill());
+    val r: core.Rect = c.rect;
+    if (c.wheel.y != 0.0) {
+        val k: f32 = core.geom.clamp(s.scale * (1.0 + core.ui.take_wheel(u, r).y * 0.1), 0.25, 8.0);
+        s.pan.x = c.mouse.x - (c.mouse.x - s.pan.x) * k / s.scale;
+        s.pan.y = c.mouse.y - (c.mouse.y - s.pan.y) * k / s.scale;
+        s.scale = k;
+    }
+    if (c.down != 0) {
+        s.pan.x = s.pan.x + c.delta.x;
+        s.pan.y = s.pan.y + c.delta.y;
+    }
+    core.draw.rect(?u.dl, r, u.theme.background);
+    val step: f32 = 16.0 * s.scale;
+    var i:    i32 = -1;
+    for (i < 64) {
+        var j: i32 = -1;
+        for (j < 64) {
+            if (((i * 7 + j * 13) % 5) == 0) {
+                val cell: core.Rect = core.Rect{x: r.x + s.pan.x + i::f32 * step, y: r.y + s.pan.y + j::f32 * step, w: step - 1.0, h: step - 1.0};
+                core.draw.rect(?u.dl, cell, u.theme.raised);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    val at: core.Vec2     = core.Vec2{x: r.x + s.pan.x + s.mark.x * s.scale, y: r.y + s.pan.y + s.mark.y * s.scale};
+    val mr: core.Rect     = core.Rect{x: at.x - 6.0, y: at.y - 6.0, w: 12.0, h: 12.0};
+    val rs: core.Response = core.interact(u, core.ui.id(u, "mark"), mr, core.Sense{drag: true});
+    if (rs.held) {
+        s.mark.x = s.mark.x + rs.drag.x / s.scale;
+        s.mark.y = s.mark.y + rs.drag.y / s.scale;
+    }
+    core.draw.circle(?u.dl, at, 6.0, u.theme.primary);
+    if (rs.hovered || rs.held) { core.draw.ring(?u.dl, at, 8.0, 1.0, u.theme.text); }
+    w.end_canvas(u, c);
 }

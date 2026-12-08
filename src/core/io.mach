@@ -108,12 +108,13 @@ pub rec Output {
     open:   u8;
 }
 
-# a stack a frame left unbalanced: a layout frame, an id scope, a floating layer, a theme or a disabled run
+# a stack a frame left unbalanced: a layout frame, an id scope, a floating layer, a theme, a disabled run or a clip
 pub val OPEN_FRAME:    u8 = 1;
 pub val OPEN_ID:       u8 = 2;
 pub val OPEN_LAYER:    u8 = 4;
 pub val OPEN_THEME:    u8 = 8;
 pub val OPEN_DISABLED: u8 = 16;
+pub val OPEN_CLIP:     u8 = 32;
 
 pub fun held(in: *Input, b: u8) bool {
     ret (in.down & b) != 0;

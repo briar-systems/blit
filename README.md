@@ -108,7 +108,7 @@ frame, from the length they took the frame before, and each item shorter
 than the frame sits at the start, centre or end across it.
 
 Every begin needs its end. `core.end` reports any layout frame, id scope,
-layer, theme or disabled run a frame left open in `Output.open`, and a debug
+layer, theme, disabled run or clip a frame left open in `Output.open`, and a debug
 build prints it once.
 
 ### Theme
@@ -193,7 +193,8 @@ Basic controls and containers are forwarded by name from `blit.widgets`.
 | select | `select(u, label, *usize, options, n)` |
 | field, text area | `field(u, label, *Buffer, hint)`, `field_with(u, label, *Buffer, Options)` for masked, read only or a max length, `textarea(u, key, *Buffer, h)`. Both undo and redo with ctrl+z and ctrl+y |
 | list | `list(u, key, items, n, *usize, h)` |
-| image, separator | `image(u, tex, w, h)`, `separator(u)` |
+| image, separator | `image(u, key, tex, w, h)` with layout sizes, `separator(u)` |
+| canvas | `begin_canvas(u, key, w, h)` / `end_canvas`, a rect and its input for a widget of your own |
 | panel | `begin_panel(u, key)` / `end_panel` |
 | scroll | `begin_scroll(u, key, h)` / `end_scroll` |
 | section | `begin_section(u, title)` / `end_section` |
@@ -230,6 +231,27 @@ if (menu.item(?u, "Open", menu.keys('O', core.io.MOD_CTRL)).clicked) { open(); }
 menu.item(?u, "Close", menu.NONE);
 menu.end(?u, file);
 menu.end_bar(?u, bar);
+```
+
+A canvas is the way to make a widget of your own, such as a minimap or a model
+viewer. `begin_canvas` takes a rect of the flow, claims it for clicks, drags and
+the keyboard, clips drawing to it and scopes ids under it, so claims made
+inside sit above it. The `Canvas` it returns holds the rect, the usual
+response, the pointer relative to the rect, the buttons pressed on it (kept
+while held, even off the rect), the drag motion and the wheel. The wheel is
+not taken, so take it when the canvas zooms and an enclosing scroll area
+stays put. A model viewer renders into a host texture of
+`rect.w * u.scale` by `rect.h * u.scale` device pixels and draws it with
+`draw.image`.
+
+```mach
+val c: w.Canvas = w.begin_canvas(?u, "viewer", core.layout.fill(), core.layout.fill());
+if ((c.down & core.io.BUTTON_LEFT) != 0)   { orbit(?cam, c.delta); }
+if ((c.down & core.io.BUTTON_MIDDLE) != 0) { pan(?cam, c.delta); }
+if (c.wheel.y != 0.0) { zoom(?cam, core.ui.take_wheel(?u, c.rect).y); }
+if (c.rs.focused && core.ui.key(?u, 'F')) { frame_all(?cam); }
+core.draw.image(?u.dl, scene_tex, c.rect, core.Rect{w: 1.0, h: 1.0}, core.rgb(1.0, 1.0, 1.0));
+w.end_canvas(?u, c);
 ```
 
 `paint` holds the looks the widgets share: frames, tracks, grabs, marks,
