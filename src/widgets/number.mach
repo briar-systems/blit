@@ -30,6 +30,9 @@ use allo: std.allocator;
 use std.memory;
 use std.text.parse;
 
+# bytes a typed value holds, the terminator included, as text.number writes at most
+val TYPED: usize = 32;
+
 # what a number keeps across frames
 # ---
 # typing: it is a text entry
@@ -44,7 +47,7 @@ rec Kept {
     acc:    f32;
     len:    usize;
     edit:   field.Edit;
-    bytes:  [32]u8;
+    bytes:  [TYPED]u8;
 }
 
 # how far one pixel of drag moves the value
@@ -113,7 +116,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
     val k:   *Kept       = ui.get[Kept](u, rs.id);
 
     if (k.typing) {
-        var b: field.Buffer = field.Buffer{data: ?k.bytes[0], cap: 32, len: k.len};
+        var b: field.Buffer = field.Buffer{data: ?k.bytes[0], cap: TYPED, len: k.len};
         if (ui.key(u, io.KEY_ESCAPE)) {
             k.typing = false;
             ui.unfocus(u);
@@ -125,7 +128,7 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
 
             # a press moves the caret
             if (rs.pressed) {
-                val px: f32   = u.mouse.x - box.x - paint.margin(u);
+                val px: f32   = u.mouse.x - box.x - paint.margin(u) + k.edit.scroll.x;
                 val at: usize = text.index_at(?u.text, u.theme.font, u.scale, ?k.bytes[0], k.len, px);
                 k.edit.caret  = at;
                 k.edit.anchor = at;
@@ -177,9 +180,16 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
 
         val pad: f32       = paint.margin(u);
         val lh:  f32       = ui.line_height(u);
-        val tx:  f32       = box.x + pad;
-        val ty:  f32       = box.y + (box.h - lh) * 0.5;
         val f:   text.Font = u.theme.font;
+        val cx:  f32       = text.width_n(?u.text, f, u.scale, ?k.bytes[0], k.edit.caret);
+
+        # scroll to keep the caret in view
+        val view: f32 = geom.max(box.w - pad * 2.0, 1.0);
+        if (cx - k.edit.scroll.x > view) { k.edit.scroll.x = cx - view; }
+        if (cx < k.edit.scroll.x)        { k.edit.scroll.x = cx; }
+
+        val tx: f32 = box.x + pad - k.edit.scroll.x;
+        val ty: f32 = box.y + (box.h - lh) * 0.5;
         draw.push_clip(?u.dl, geom.inset(box, 2.0));
 
         if (k.edit.caret != k.edit.anchor) {
@@ -190,7 +200,6 @@ pub fun number(u: *ui.Ui, label: str, v: *f32, rg: slider.Range) ui.Response {
 
         text.draw_line(?u.text, ?u.dl, f, ?k.bytes[0], k.len, tx, ty, u.theme.text);
 
-        val cx:    f32       = text.width_n(?u.text, f, u.scale, ?k.bytes[0], k.edit.caret);
         val caret: geom.Rect = geom.Rect{x: tx + cx, y: ty, w: 1.0, h: lh};
         draw.rect(?u.dl, caret, u.theme.text);
         ui.set_caret(u, caret);
@@ -244,4 +253,38 @@ test number__drag_steps_and_double_click_types {
     esc[0] = io.Key{code: io.KEY_ESCAPE, mods: 0};
     val r8: ui.Response = frame(?u, 1.2, probe.Step{x: x, y: y, keys: ?esc[0], nkeys: 1}, ?v);
     if (ui.get[Kept](?u, r8.id).typing || v != 17.0) { ret 4; }
+}
+
+# one frame of a narrow number under the input of s
+#[testing]
+fun narrow(u: *ui.Ui, t: f64, s: probe.Step, v: *f32) ui.Response {
+    probe.begin(u, t, s);
+    layout.width(u, layout.px(80.0));
+    val rs: ui.Response = number(u, "n", v, slider.Range{lo: 0.0, hi: 1.0e9, step: 1.0});
+    ui.end(u);
+
+    ret rs;
+}
+
+test number__typed_text_scrolls_to_the_caret {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var v:  f32         = 10.0;
+    val r0: ui.Response = narrow(?u, 0.0, probe.at(1.0, 1.0), ?v);
+    val x:  f32         = r0.rect.x + 4.0;
+    val y:  f32         = r0.rect.y + 5.0;
+
+    # double click to type
+    narrow(?u, 0.1, probe.at(x, y), ?v);
+    narrow(?u, 0.2, probe.press(x, y), ?v);
+    narrow(?u, 0.25, probe.release(x, y), ?v);
+    val r3: ui.Response = narrow(?u, 0.3, probe.press(x, y), ?v);
+    if (!ui.get[Kept](?u, r3.id).typing) { ret 2; }
+
+    narrow(?u, 0.35, probe.release(x, y), ?v);
+    narrow(?u, 0.4, probe.Step{x: x, y: y, text: "1234567890123456"}, ?v);
+    val r5: ui.Response = narrow(?u, 0.5, probe.at(x, y), ?v);
+    if (ui.get[Kept](?u, r5.id).edit.scroll.x <= 0.0) { ret 3; }
 }
