@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-08
+
 ### Added
 - A primitive draw list with triangles as one backend (#230). `blit.core.prim` defines the primitives, one `Prim` case per kind (`rect`, `round`, `border`, `gradient`, `shadow`, `image`, `quads`, `triangle`, `polyline`, `trace`, `area`, `polygon`, `circle`, `ring`, `arc`, `fill`, `stroke`), in device pixels with premultiplied `color.Rgba8` colors. A host walks `draw.spans`, each `prim.Span` a layer, a clip and a range of `draw.prims`, and reads the side buffers `draw.points`, `draw.quads` and `draw.contours` by range, with `span_count`, `prim_count`, `point_count`, `quad_count` and `contour_count` beside them.
 - `blit.core.expand`, the stock backend: `expand.build` turns a finished list into the 16-byte triangles and commands blit drew before, and `ui.triangles` (forwarded as `core.triangles`) builds them once a frame on the first ask after `end`.

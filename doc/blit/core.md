@@ -17,7 +17,9 @@ Source: [`src/core.mach`](../../src/core.mach)
 | `color` | `module` | [`blit.core.color`](core/color.md) | straight-alpha colors with components in [0, 1] |
 | `path` | `module` | [`blit.core.path`](core/path.md) | a vector path of lines and quadratic and cubic curves, flattened when drawn |
 | `tess` | `module` | [`blit.core.tess`](core/tess.md) | tessellation: vertex buffers and antialiased filled and stroked shapes |
-| `draw` | `module` | [`blit.core.draw`](core/draw.md) | the draw list: shapes, glyphs and images as indexed triangles in commands |
+| `prim` | `module` | [`blit.core.prim`](core/prim.md) | primitives: what a draw list records, one tagged record per kind of shape |
+| `draw` | `module` | [`blit.core.draw`](core/draw.md) | the draw list: shapes, glyphs and images recorded as primitives in spans |
+| `expand` | `module` | [`blit.core.expand`](core/expand.md) | the stock backend: a finished draw list expanded into indexed triangles |
 | `glyph` | `module` | [`blit.core.glyph`](core/glyph.md) | the glyph source contract: where text gets its metrics and coverage |
 | `bitmap` | `module` | [`blit.core.bitmap`](core/bitmap.md) | the built-in 7x13 pixel face, face 0 of every context |
 | `atlas` | `module` | [`blit.core.atlas`](core/atlas.md) | the glyph atlas: fixed RGBA8 pages glyphs are packed into on demand |
@@ -50,5 +52,6 @@ Source: [`src/core.mach`](../../src/core.mach)
 | `free` | `fun` | [`blit.core.ui.free`](core/ui.md#free) | release everything the ui keeps |
 | `begin` | `fun` | [`blit.core.ui.begin`](core/ui.md#begin) | start a frame |
 | `end` | `fun` | [`blit.core.ui.end`](core/ui.md#end) | finish the frame |
+| `triangles` | `fun` | [`blit.core.ui.triangles`](core/ui.md#triangles) | the frame's triangles, expanded from the finished draw list on the first ask |
 | `interact` | `fun` | [`blit.core.ui.interact`](core/ui.md#interact) | claim a rect for an id and report what the pointer and keyboard did to it |
 
