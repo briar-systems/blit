@@ -425,7 +425,7 @@ fun quad_dev(l: *List, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1:
         ret;
     }
 
-    tess.quad(?l.mesh, x0, y0, x1, y1, u0, v0, u1, v1, c);
+    tess.quad(?l.mesh, x0, y0, x1, y1, u0, v0, u1, v1, color.pack(c));
 }
 
 # a solid axis-aligned rect, unfeathered
@@ -478,12 +478,12 @@ pub fun texel(l: *List, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, 
 
 # a run of atlas quads in one color, as the glyphs of a line, set up once
 # ---
-# ic:   the premultiplied color
+# ic:   the premultiplied color, packed
 # inv:  logical pixels per device pixel
 # clip: some quad may fall outside the clip, so each is tested
 # ok:   room was reserved and the run is visible
 pub rec Run {
-    ic:   color.Color;
+    ic:   color.Rgba8;
     inv:  f32;
     clip: bool;
     ok:   bool;
@@ -510,7 +510,7 @@ pub fun run(l: *List, n: usize, box: geom.Rect, c: color.Color) Run {
     }
 
     val cl: geom.Rect = l.cur.clip;
-    r.ic   = ink(l, c);
+    r.ic   = color.pack(ink(l, c));
     r.inv  = 1.0 / l.scale;
     r.clip = box.x < cl.x || box.y < cl.y || box.x + box.w > cl.x + cl.w || box.y + box.h > cl.y + cl.h;
     r.ok   = true;
@@ -527,12 +527,10 @@ pub fun run(l: *List, n: usize, box: geom.Rect, c: color.Color) Run {
 # y0:   top
 # x1:   right
 # y1:   bottom
-# u0:   left u
-# v0:   top v
-# u1:   right u
-# v1:   bottom v
+# tl:   the top-left uv, packed
+# br:   the bottom-right uv, packed
 #[inline("always")]
-pub fun run_quad(l: *List, r: *Run, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32) {
+pub fun run_quad(l: *List, r: *Run, page: u32, x0: f32, y0: f32, x1: f32, y1: f32, tl: tess.Uv, br: tess.Uv) {
     if (r.clip) {
         val k: f32 = r.inv;
         if (hidden(l, geom.Rect{x: x0 * k, y: y0 * k, w: (x1 - x0) * k, h: (y1 - y0) * k}, 0.0)) { ret; }
@@ -541,7 +539,7 @@ pub fun run_quad(l: *List, r: *Run, page: u32, x0: f32, y0: f32, x1: f32, y1: f3
     want(l, Tex.atlas{page});
     l.page = page;
 
-    tess.quad(?l.mesh, x0, y0, x1, y1, u0, v0, u1, v1, r.ic);
+    tess.quad_uv(?l.mesh, x0, y0, x1, y1, tl, br, r.ic);
 }
 
 # a host texture drawn into r, sampling uv (0..1), tinted by c
@@ -888,23 +886,24 @@ pub fun area(l: *List, pts: *geom.Vec2, n: usize, base: f32, c: color.Color) {
     var wu: f32;
     var wv: f32;
     atlas.white_uv(?wu, ?wv);
-    val ic: color.Color = ink(l, c);
-    val m:  *tess.Mesh  = ?l.mesh;
+    val wuv: tess.Uv     = tess.uv(wu, wv);
+    val ic:  color.Rgba8 = color.pack(ink(l, c));
+    val m:   *tess.Mesh  = ?l.mesh;
 
     var ax: f32 = pts[0].x * k;
     var ay: f32 = pts[0].y * k;
-    var ta: u32 = tess.put(m, tess.vert(ax, ay, wu, wv, ic));
-    var ba: u32 = tess.put(m, tess.vert(ax, y, wu, wv, ic));
+    var ta: u32 = tess.put(m, tess.vert(ax, ay, wuv, ic));
+    var ba: u32 = tess.put(m, tess.vert(ax, y, wuv, ic));
     i = 1;
     for (i < n) {
         val zx: f32 = pts[i].x * k;
         val zy: f32 = pts[i].y * k;
-        val tz: u32 = tess.put(m, tess.vert(zx, zy, wu, wv, ic));
-        val bz: u32 = tess.put(m, tess.vert(zx, y, wu, wv, ic));
+        val tz: u32 = tess.put(m, tess.vert(zx, zy, wuv, ic));
+        val bz: u32 = tess.put(m, tess.vert(zx, y, wuv, ic));
 
         if ((ay < y && zy > y) || (ay > y && zy < y)) {
             val xc: f32 = ax + (zx - ax) * (y - ay) / (zy - ay);
-            val cr: u32 = tess.put(m, tess.vert(xc, y, wu, wv, ic));
+            val cr: u32 = tess.put(m, tess.vert(xc, y, wuv, ic));
             tess.tri(m, ta, cr, ba);
             tess.tri(m, cr, tz, bz);
         }
@@ -953,10 +952,11 @@ pub fun trace(l: *List, pts: *geom.Vec2, n: usize, w: f32, c: color.Color) {
     var wu: f32;
     var wv: f32;
     atlas.white_uv(?wu, ?wv);
-    val k:    f32         = l.scale;
-    val ic:   color.Color = ink(l, c);
-    val none: color.Color = color.rgba(0.0, 0.0, 0.0, 0.0);
-    val m:    *tess.Mesh  = ?l.mesh;
+    val k:    f32        = l.scale;
+    val wuv:  u32        = tess.uv(wu, wv);
+    val ic:   u32        = color.pack(ink(l, c));
+    val none: u32        = 0;
+    val m:    *tess.Mesh = ?l.mesh;
     # the solid core and the fade beyond it, in device pixels from the middle
     val core: f32 = geom.max(w * k - 1.0, 0.0) * 0.5;
     val edge: f32 = core + 1.0;
@@ -975,14 +975,14 @@ pub fun trace(l: *List, pts: *geom.Vec2, n: usize, w: f32, c: color.Color) {
             val inv: f32 = 1.0 / sqrt_f32(d2);
             val nx:  f32 = -dy * inv;
             val ny:  f32 = dx * inv;
-            val v:   u32 = tess.put(m, tess.vert(ax + nx * edge, ay + ny * edge, wu, wv, none));
-            tess.put(m, tess.vert(ax + nx * core, ay + ny * core, wu, wv, ic));
-            tess.put(m, tess.vert(ax - nx * core, ay - ny * core, wu, wv, ic));
-            tess.put(m, tess.vert(ax - nx * edge, ay - ny * edge, wu, wv, none));
-            tess.put(m, tess.vert(zx + nx * edge, zy + ny * edge, wu, wv, none));
-            tess.put(m, tess.vert(zx + nx * core, zy + ny * core, wu, wv, ic));
-            tess.put(m, tess.vert(zx - nx * core, zy - ny * core, wu, wv, ic));
-            tess.put(m, tess.vert(zx - nx * edge, zy - ny * edge, wu, wv, none));
+            val v:   u32 = tess.put(m, tess.vert(ax + nx * edge, ay + ny * edge, wuv, none));
+            tess.put(m, tess.vert(ax + nx * core, ay + ny * core, wuv, ic));
+            tess.put(m, tess.vert(ax - nx * core, ay - ny * core, wuv, ic));
+            tess.put(m, tess.vert(ax - nx * edge, ay - ny * edge, wuv, none));
+            tess.put(m, tess.vert(zx + nx * edge, zy + ny * edge, wuv, none));
+            tess.put(m, tess.vert(zx + nx * core, zy + ny * core, wuv, ic));
+            tess.put(m, tess.vert(zx - nx * core, zy - ny * core, wuv, ic));
+            tess.put(m, tess.vert(zx - nx * edge, zy - ny * edge, wuv, none));
             tess.quad_tris(m, v, v + 4, v + 5, v + 1);
             tess.quad_tris(m, v + 1, v + 5, v + 6, v + 2);
             tess.quad_tris(m, v + 2, v + 6, v + 7, v + 3);
@@ -1234,7 +1234,7 @@ test trace__a_quad_a_segment_across_the_line {
     val vs: *tess.Vert = verts(?l);
     if (vs[4].y != 22.0 || vs[5].y != 21.0 || vs[6].y != 19.0 || vs[7].y != 18.0) { ret 3; }
     # the fade is clear at its outer edge and solid at the core
-    if (vs[4].a != 0.0 || vs[5].a != 1.0) { ret 4; }
+    if (tess.alpha(vs[4]) != 0.0 || tess.alpha(vs[5]) != 1.0) { ret 4; }
 
     val fe: err[allo.Error] = free(?l);
     if (sel fe.err) { ret 1; }
@@ -1254,14 +1254,14 @@ test run__quads_tested_only_when_the_box_leaves_the_clip {
     # wholly inside: no test a quad
     var r: Run = run(?l, 2, geom.rect(10.0, 10.0, 20.0, 10.0), c);
     if (!r.ok || r.clip) { ret 2; }
-    run_quad(?l, ?r, 0, 20.0, 20.0, 30.0, 30.0, 0.0, 0.0, 1.0, 1.0);
+    run_quad(?l, ?r, 0, 20.0, 20.0, 30.0, 30.0, tess.uv(0.0, 0.0), tess.uv(1.0, 1.0));
     if (vert_count(?l) != 4) { ret 3; }
 
     # across the edge: the quad past it is dropped, the one inside kept
     r = run(?l, 2, geom.rect(90.0, 10.0, 40.0, 10.0), c);
     if (!r.ok || !r.clip) { ret 4; }
-    run_quad(?l, ?r, 0, 182.0, 20.0, 190.0, 30.0, 0.0, 0.0, 1.0, 1.0);
-    run_quad(?l, ?r, 0, 210.0, 20.0, 220.0, 30.0, 0.0, 0.0, 1.0, 1.0);
+    run_quad(?l, ?r, 0, 182.0, 20.0, 190.0, 30.0, tess.uv(0.0, 0.0), tess.uv(1.0, 1.0));
+    run_quad(?l, ?r, 0, 210.0, 20.0, 220.0, 30.0, tess.uv(0.0, 0.0), tess.uv(1.0, 1.0));
     if (vert_count(?l) != 8) { ret 5; }
 
     # wholly outside, or clear: nothing

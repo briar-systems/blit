@@ -93,6 +93,28 @@ pub fun premultiply(c: Color) Color {
     ret Color{r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a};
 }
 
+# a channel from 0 to 1 as a byte, rounded and held to the range
+#[inline("always")]
+fun byte(v: f32) u32 {
+    # the cast saturates, so only the top needs holding
+    val b: u32 = (v * 255.0 + 0.5)::u32;
+    if (b > 255) { ret 255; }
+
+    ret b;
+}
+
+# a premultiplied color packed as rgba8, red in the low byte, as a vertex holds it
+pub def Rgba8: u32;
+
+# a premultiplied color packed for a vertex
+# ---
+# c:   the premultiplied color
+# ret: the packed color
+#[inline("always")]
+pub fun pack(c: Color) Rgba8 {
+    ret byte(c.r) | (byte(c.g) << 8) | (byte(c.b) << 16) | (byte(c.a) << 24);
+}
+
 # relative luminance, for picking legible text over a fill
 # ---
 # c:   the color

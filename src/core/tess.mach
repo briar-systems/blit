@@ -23,25 +23,18 @@ use std.math.float.cos_f32;
 use std.math.float.sin_f32;
 use std.math.float.sqrt_f32;
 
-# one vertex: position in device pixels, atlas or image uv, premultiplied color
+# a vertex, 16 bytes, which a backend reads as two f32, two unorm16 and four unorm8
 # ---
-# x: x in device pixels
-# y: y in device pixels
-# u: texture u
-# v: texture v
-# r: red, premultiplied
-# g: green, premultiplied
-# b: blue, premultiplied
-# a: alpha
+# x:  x in device pixels
+# y:  y in device pixels
+# uv: texture u in the low half and v in the high, 0 to 65535 over 0 to 1
+# c:  premultiplied rgba8, red in the low byte
+#[align(16)]
 pub rec Vert {
-    x: f32;
-    y: f32;
-    u: f32;
-    v: f32;
-    r: f32;
-    g: f32;
-    b: f32;
-    a: f32;
+    x:  f32;
+    y:  f32;
+    uv: Uv;
+    c:  color.Rgba8;
 }
 
 # growable vertex and triangle index buffers
@@ -161,8 +154,10 @@ pub fun reserve(m: *Mesh, nv: usize, ni: usize) err[allo.Error] {
 #[inline("always")]
 pub fun put(m: *Mesh, v: Vert) u32 {
     val i: usize = m.verts.len;
-    m.verts.data[i] = v;
-    m.verts.len     = i + 1;
+    # one aligned 128-bit store
+    val at: *u32x4 = (?m.verts.data[i])::ptr;
+    @at         = u32x4{v.x:~u32, v.y:~u32, v.uv, v.c};
+    m.verts.len = i + 1;
 
     ret i::u32;
 }
@@ -195,17 +190,45 @@ pub fun quad_tris(m: *Mesh, a: u32, b: u32, c: u32, d: u32) {
     tri(m, a, c, d);
 }
 
-# a vertex from a position, uv and premultiplied color
+# a coordinate from 0 to 1 as unorm16, rounded and held to the range
+#[inline("always")]
+fun unorm16(t: f32) u32 {
+    # the cast saturates, so only the top needs holding
+    val n: u32 = (t * 65535.0 + 0.5)::u32;
+    if (n > 65535) { ret 65535; }
+
+    ret n;
+}
+
+# a texture coordinate as a vertex holds it, u in the low half and v in the high, unorm16
+pub def Uv: u32;
+
+# a texture coordinate packed for a vertex
+# ---
+# u:   texture u, 0 to 1
+# v:   texture v, 0 to 1
+# ret: u in the low half, v in the high
+#[inline("always")]
+pub fun uv(u: f32, v: f32) Uv {
+    ret unorm16(u) | (unorm16(v) << 16);
+}
+
+# a vertex from a position, a packed uv and a packed premultiplied color
 # ---
 # x:   x in device pixels
 # y:   y in device pixels
-# u:   texture u
-# v:   texture v
-# c:   premultiplied color
+# uv:  the packed texture coordinate
+# c:   the packed premultiplied color
 # ret: the vertex
 #[inline("always")]
-pub fun vert(x: f32, y: f32, u: f32, v: f32, c: color.Color) Vert {
-    ret Vert{x: x, y: y, u: u, v: v, r: c.r, g: c.g, b: c.b, a: c.a};
+pub fun vert(x: f32, y: f32, uv: Uv, c: color.Rgba8) Vert {
+    ret Vert{x: x, y: y, uv: uv, c: c};
+}
+
+# a vertex's alpha, 0 to 1
+#[testing]
+pub fun alpha(v: Vert) f32 {
+    ret (v.c >> 24)::f32 / 255.0;
 }
 
 # the farthest a flattened curve or arc strays from the true one, in pixels
@@ -236,8 +259,7 @@ val HALF_PI: f32 = 1.5707963267948966::f32;
 # oy: gradient start y in screen pixels
 # gx: gradient axis x over its length squared
 # gy: gradient axis y over its length squared
-# u:  texture u every vertex samples
-# v:  texture v every vertex samples
+# uv: the packed texture coordinate every vertex samples
 pub rec Brush {
     c0: color.Color;
     c1: color.Color;
@@ -245,8 +267,7 @@ pub rec Brush {
     oy: f32;
     gx: f32;
     gy: f32;
-    u:  f32;
-    v:  f32;
+    uv: Uv;
 }
 
 # a brush of one premultiplied color sampling (u, v)
@@ -256,7 +277,7 @@ pub rec Brush {
 # v:   texture v
 # ret: the brush
 pub fun solid(c: color.Color, u: f32, v: f32) Brush {
-    ret Brush{c0: c, c1: c, ox: 0.0::f32, oy: 0.0::f32, gx: 0.0::f32, gy: 0.0::f32, u: u, v: v};
+    ret Brush{c0: c, c1: c, ox: 0.0::f32, oy: 0.0::f32, gx: 0.0::f32, gy: 0.0::f32, uv: uv(u, v)};
 }
 
 # a brush running from c0 at (x0, y0) to c1 at (x1, y1) in screen pixels
@@ -278,7 +299,7 @@ pub fun linear(x0: f32, y0: f32, c0: color.Color, x1: f32, y1: f32, c1: color.Co
     val l2: f32 = dx * dx + dy * dy;
     if (l2 <= 0.0::f32) { ret solid(c1, u, v); }
 
-    ret Brush{c0: c0, c1: c1, ox: x0, oy: y0, gx: dx / l2, gy: dy / l2, u: u, v: v};
+    ret Brush{c0: c0, c1: c1, ox: x0, oy: y0, gx: dx / l2, gy: dy / l2, uv: uv(u, v)};
 }
 
 # the brush's color at (x, y), scaled by coverage k
@@ -310,7 +331,7 @@ fun shade(b: *Brush, x: f32, y: f32, k: f32) color.Color {
 # k:   coverage, 0 to 1
 # ret: the vertex's index
 fun dot(dl: *Mesh, b: *Brush, x: f32, y: f32, k: f32) u32 {
-    ret put(dl, vert(x, y, b.u, b.v, shade(b, x, y, k)));
+    ret put(dl, vert(x, y, b.uv, color.pack(shade(b, x, y, k))));
 }
 
 # an axis-aligned quad sampling (u0, v0)-(u1, v1), colored by the brush at its
@@ -331,10 +352,10 @@ pub fun rect(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1
     val room: err[allo.Error] = reserve(dl, 4, 6);
     if (sel room.err) { ret room; }
 
-    val tl: u32 = put(dl, vert(x0, y0, u0, v0, shade(b, x0, y0, 1.0::f32)));
-    val tr: u32 = put(dl, vert(x1, y0, u1, v0, shade(b, x1, y0, 1.0::f32)));
-    val br: u32 = put(dl, vert(x1, y1, u1, v1, shade(b, x1, y1, 1.0::f32)));
-    val bl: u32 = put(dl, vert(x0, y1, u0, v1, shade(b, x0, y1, 1.0::f32)));
+    val tl: u32 = put(dl, vert(x0, y0, uv(u0, v0), color.pack(shade(b, x0, y0, 1.0::f32))));
+    val tr: u32 = put(dl, vert(x1, y0, uv(u1, v0), color.pack(shade(b, x1, y0, 1.0::f32))));
+    val br: u32 = put(dl, vert(x1, y1, uv(u1, v1), color.pack(shade(b, x1, y1, 1.0::f32))));
+    val bl: u32 = put(dl, vert(x0, y1, uv(u0, v1), color.pack(shade(b, x0, y1, 1.0::f32))));
     quad_tris(dl, tl, tr, br, bl);
 
     ret err[allo.Error].ok{};
@@ -352,14 +373,32 @@ pub fun rect(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1
 # v0: top v
 # u1: right u
 # v1: bottom v
-# c:  premultiplied color
+# c:  packed premultiplied color
 #[inline("always")]
-pub fun quad(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, c: color.Color) {
-    val tl: u32 = put(dl, vert(x0, y0, u0, v0, c));
-    put(dl, vert(x1, y0, u1, v0, c));
-    put(dl, vert(x1, y1, u1, v1, c));
-    put(dl, vert(x0, y1, u0, v1, c));
-    quad_tris(dl, tl, tl + 1, tl + 2, tl + 3);
+pub fun quad(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, u0: f32, v0: f32, u1: f32, v1: f32, c: color.Rgba8) {
+    quad_uv(dl, x0, y0, x1, y1, uv(u0, v0), uv(u1, v1), c);
+}
+
+# an axis-aligned quad of one color between two packed corner uvs, into
+# reserved room, for glyphs whose uvs were packed once when placed
+# ---
+# dl: draw list with room reserved for 4 vertices and 6 indices
+# x0: left x
+# y0: top y
+# x1: right x
+# y1: bottom y
+# tl: the top-left uv
+# br: the bottom-right uv
+# c:  packed premultiplied color
+#[inline("always")]
+pub fun quad_uv(dl: *Mesh, x0: f32, y0: f32, x1: f32, y1: f32, tl: Uv, br: Uv, c: color.Rgba8) {
+    val tr: Uv  = (br & 0xFFFF) | (tl & 0xFFFF0000);
+    val bl: Uv  = (tl & 0xFFFF) | (br & 0xFFFF0000);
+    val v:  u32 = put(dl, vert(x0, y0, tl, c));
+    put(dl, vert(x1, y0, tr, c));
+    put(dl, vert(x1, y1, br, c));
+    put(dl, vert(x0, y1, bl, c));
+    quad_tris(dl, v, v + 1, v + 2, v + 3);
 }
 
 # one cross-section of a stroke ribbon: its centre and the unit-scaled
@@ -1766,7 +1805,7 @@ pub fun coverage(dl: *Mesh) f32 {
         val c:  Vert = p[ix[i + 2]];
         var ar: f32  = ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) * 0.5::f32;
         if (ar < 0.0::f32) { ar = 0.0::f32 - ar; }
-        s = s + ar * (a.a + b.a + c.a) / 3.0::f32;
+        s = s + ar * (alpha(a) + alpha(b) + alpha(c)) / 3.0::f32;
         i = i + 3;
     }
 
@@ -1802,8 +1841,8 @@ test fill_convex__feathers_and_keeps_area {
     # an inner ring and an outer ring, a fan and a feather quad per edge
     if (mesh_count(?dl) != 8 || index_count(?dl) != 6 + 24) { ret 3; }
     val p: *Vert = mesh_data(?dl);
-    if (p[0].x != 0.5::f32 || p[0].y != 0.5::f32 || p[0].a != 1.0::f32)   { ret 4; }
-    if (p[1].x != -0.5::f32 || p[1].y != -0.5::f32 || p[1].a != 0.0::f32) { ret 5; }
+    if (p[0].x != 0.5::f32 || p[0].y != 0.5::f32 || alpha(p[0]) != 1.0::f32)   { ret 4; }
+    if (p[1].x != -0.5::f32 || p[1].y != -0.5::f32 || alpha(p[1]) != 0.0::f32) { ret 5; }
 
     # coverage across the feather sums to the true area
     if (!close_to(coverage(?dl), 100.0::f32, 0.5::f32)) { ret 6; }
@@ -1972,7 +2011,7 @@ test fill__ring_meets_every_trapezoid_corner {
         var found: bool  = false;
         var w:     usize = nt * 4;
         for (w < mesh_count(?dl) && !found) {
-            found = p[w].x == p[v].x && p[w].y == p[v].y && p[w].a == 1.0::f32;
+            found = p[w].x == p[v].x && p[w].y == p[v].y && alpha(p[w]) == 1.0::f32;
             w     = w + 1;
         }
         if (!found) { ret 4; }

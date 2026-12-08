@@ -291,7 +291,7 @@ pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
     gl.link_program(h.prog);
     h.screen = gl.get_uniform_location(h.prog, "screen");
 
-    # buffers and the vertex layout: position, uv, color
+    # buffers and the vertex layout: f32 position, unorm16 uv, unorm8 color
     gl.gen_vertex_arrays(1, ?h.vao);
     gl.gen_buffers(1, ?h.vbo);
     gl.gen_buffers(1, ?h.ibo);
@@ -301,8 +301,8 @@ pub fun open(h: *Host, w: i32, ht: i32, title: str) bool {
 
     val stride: i32 = $size_of(core.tess.Vert);
     gl.vertex_attrib_pointer(0, 2, gl.FLOAT, false, stride, 0::ptr);
-    gl.vertex_attrib_pointer(1, 2, gl.FLOAT, false, stride, 8::ptr);
-    gl.vertex_attrib_pointer(2, 4, gl.FLOAT, false, stride, 16::ptr);
+    gl.vertex_attrib_pointer(1, 2, gl.UNSIGNED_SHORT, true, stride, 8::ptr);
+    gl.vertex_attrib_pointer(2, 4, gl.UNSIGNED_BYTE, true, stride, 12::ptr);
     gl.enable_vertex_attrib_array(0);
     gl.enable_vertex_attrib_array(1);
     gl.enable_vertex_attrib_array(2);
