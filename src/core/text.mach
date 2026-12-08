@@ -1239,7 +1239,11 @@ pub fun number(out: *[32]u8, v: f64, places: u8) str {
         scale = scale * 10.0;
         k     = k + 1;
     }
-    if (x > 1.0e17) { x = 1.0e17; }
+
+    # keep the scaled value inside u64, and show nan as 0
+    val most: f64 = 1.0e18 / scale;
+    if (x != x)   { x = 0.0; }
+    if (x > most) { x = most; }
     val whole: u64 = (x * scale + 0.5)::u64;
 
     # a sign only when something nonzero shows
@@ -1296,4 +1300,17 @@ test number__fixed_places_and_sign {
     if (!str_equals(number(?b, 42.0, 0), "42"))      { ret 3; }
     if (!str_equals(number(?b, -0.001, 2), "0.00"))  { ret 4; }
     if (!str_equals(number(?b, 0.996, 2), "1.00"))   { ret 5; }
+}
+
+test number__large_values_with_many_places_stay_in_range {
+    var out: [32]u8;
+    val s9:  str = number(?out, 1.0e30, 9);
+    if (str_len(s9) == 0 || s9[0] != '1') { ret 1; }
+
+    val nan: f64 = 0.0 / 0.0;
+    val sn:  str = number(?out, nan, 2);
+    if (!str_equals(sn, "0.00")) { ret 2; }
+
+    val s2: str = number(?out, 12.345, 2);
+    if (!str_equals(s2, "12.35") && !str_equals(s2, "12.34")) { ret 3; }
 }
