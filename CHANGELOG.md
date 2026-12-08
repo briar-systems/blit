@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ui.points` lends a grow-only buffer of points the ui owns, for a widget that fills points and draws them before it returns (#228).
 
 ### Changed
+- Breaking: a vertex is 16 bytes, a float position, a unorm16 uv pair and a premultiplied rgba8 color, written as one aligned store. A backend reads it as two f32, two normalized u16 and four normalized u8. `color.Rgba8` and `tess.Uv` name the packed forms, `color.pack` and `tess.uv` make them, `tess.quad_uv` draws between packed corners, and `draw.run_quad` takes packed corners (#229).
 - `plot.area`, `plot.line` and `sparkline` draw with `draw.area` and `draw.trace` and allocate nothing per frame. A filled area of 300 points cost about a millisecond a frame through the path filler and now costs a few microseconds. A series whose x never falls is thinned to the lowest and highest point of each device pixel column it crowds (#228).
 - Text and solid quads are cheaper to draw. Glyph and rect quads are written in one color without a gradient brush, a line's glyphs draw as one run, and a line measured and then drawn in the same frame is shaped once. A 30-widget panel builds in about half the time (#228).
 
