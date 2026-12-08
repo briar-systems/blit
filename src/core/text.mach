@@ -23,6 +23,7 @@ use blit.core.color;
 use blit.core.draw;
 use blit.core.geom;
 use blit.core.glyph;
+use blit.core.tess;
 use allo: std.allocator;
 use std.allocator.page;
 use gmap: std.collections.map;
@@ -56,6 +57,8 @@ pub rec Font {
 # v0:    top v
 # u1:    right u
 # v1:    bottom v
+# tl:    the top-left uv packed for a vertex
+# br:    the bottom-right uv packed for a vertex
 pub rec Placed {
     g:     glyph.Glyph;
     drawn: u8;
@@ -64,6 +67,8 @@ pub rec Placed {
     v0:    f32;
     u1:    f32;
     v1:    f32;
+    tl:    tess.Uv;
+    br:    tess.Uv;
 }
 
 # what a glyph is cached by
@@ -788,6 +793,8 @@ fun rasterise(f: *Text, si: u32, e: *Entry, scale: f32) {
     e.placed.v0    = slot.some.y::f32 / side;
     e.placed.u1    = (slot.some.x::usize + w)::f32 / side;
     e.placed.v1    = (slot.some.y::usize + h)::f32 / side;
+    e.placed.tl    = tess.uv(e.placed.u0, e.placed.v0);
+    e.placed.br    = tess.uv(e.placed.u1, e.placed.v1);
 }
 
 # a glyph of a face ready to draw, rasterised when it is not on the atlas
@@ -1056,7 +1063,7 @@ pub fun draw_line(t: *Text, l: *draw.List, f: Font, s: str, n: usize, x: f32, y:
             # whole device pixels keep texels one to one with screen pixels
             val gx: f32 = geom.round(pen + sh.dx + p.g.x0);
             val gy: f32 = geom.round(base + sh.dy + p.g.y0);
-            draw.run_quad(l, ?r, p.page, gx, gy, gx + p.g.x1 - p.g.x0, gy + p.g.y1 - p.g.y0, p.u0, p.v0, p.u1, p.v1);
+            draw.run_quad(l, ?r, p.page, gx, gy, gx + p.g.x1 - p.g.x0, gy + p.g.y1 - p.g.y0, p.tl, p.br);
         }
         pen = pen + sh.advance;
         i   = i + 1;
