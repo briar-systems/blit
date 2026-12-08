@@ -33,6 +33,10 @@ use blit.widgets.popup;
 use blit.widgets.probe;
 use allo: std.allocator;
 
+# a menu bar between begin_bar and end_bar
+# ---
+# id:   its id
+# rect: where it sits
 pub rec Bar {
     id:   u64;
     rect: geom.Rect;
@@ -49,7 +53,10 @@ pub rec Menu {
     popup: popup.Popup;
 }
 
-# a key with exactly these modifiers (io.MOD_*), or none when key is 0
+# a key with exactly these modifiers, or none when key is 0
+# ---
+# key:  the key code
+# mods: the io.MOD_* bits that must be held, and no others
 pub rec Shortcut {
     key:  u32;
     mods: u8;
@@ -59,12 +66,18 @@ pub rec Shortcut {
 pub val NONE: Shortcut = Shortcut{key: 0, mods: 0};
 
 # a shortcut of key and mods, as keys('S', io.MOD_CTRL)
+# ---
+# key:  the key code
+# mods: the io.MOD_* bits
+# ret:  the shortcut
 pub fun keys(key: u32, mods: u8) Shortcut {
     ret Shortcut{key: key, mods: mods};
 }
 
+# deepest a chain of menus nests
 val DEPTH: usize = 8;
 
+# the kinds of menu on a chain
 val BAR:     u8 = 0;
 val DROP:    u8 = 1;
 val CONTEXT: u8 = 2;
@@ -82,6 +95,11 @@ rec Level {
     index: u32;
 }
 
+# the menus begun and not yet ended this frame, outermost first
+# ---
+# n:     how many there are
+# at:    the menus
+# frame: the frame they belong to
 rec Chain {
     n:     usize;
     at:    [8]Level;
@@ -99,46 +117,81 @@ rec Open {
     rows:  u32;
 }
 
+# what a context menu keeps
+# ---
+# open: it shows
+# at:   where it opened
 rec Ctx {
     open: bool;
     at:   geom.Vec2;
 }
 
+# the chain, emptied at the start of a frame
+# ---
+# u:   the ui holding it
+# ret: the chain
 fun chain(u: *ui.Ui) *Chain {
     val c: *Chain = ui.get[Chain](u, bid.of(bid.ROOT, "#blit.menu"));
     if (c.frame != u.frame) {
         c.n     = 0;
         c.frame = u.frame;
     }
+
     ret c;
 }
 
+# begin a menu on the chain, dropped past DEPTH
+# ---
+# u:    the ui holding the chain
+# id:   the menu's id
+# kind: BAR, DROP or CONTEXT
+# open: it shows
 fun push_level(u: *ui.Ui, id: u64, kind: u8, open: bool) {
     val c: *Chain = chain(u);
     if (c.n >= DEPTH) { ret; }
+
     c.at[c.n] = Level{id: id, kind: kind, open: open};
     c.n       = c.n + 1;
 }
 
+# end the innermost menu on the chain
+# ---
+# u:   the ui holding the chain
+# ret: the menu ended, zero when the chain was empty
 fun pop_level(u: *ui.Ui) Level {
     val c: *Chain = chain(u);
     if (c.n == 0) { ret Level{}; }
+
     c.n = c.n - 1;
+
     ret c.at[c.n];
 }
 
+# the innermost menu on the chain
+# ---
+# u:   the ui holding the chain
+# ret: the menu, nil when the chain is empty
 fun top(u: *ui.Ui) *Level {
     val c: *Chain = chain(u);
     if (c.n == 0) { ret nil; }
+
     ret ?c.at[c.n - 1];
 }
 
+# the menu holding the innermost one
+# ---
+# u:   the ui holding the chain
+# ret: the menu, nil when there is none
 fun parent_of_top(u: *ui.Ui) *Level {
     val c: *Chain = chain(u);
     if (c.n < 2) { ret nil; }
+
     ret ?c.at[c.n - 2];
 }
 
+# close every menu on the chain
+# ---
+# u: the ui holding the chain
 fun close_all(u: *ui.Ui) {
     val c: *Chain = chain(u);
     var i: usize  = 0;
@@ -149,22 +202,39 @@ fun close_all(u: *ui.Ui) {
     }
 }
 
-# the next row of the open menu on top, from 1, and whether it takes the keyboard: it is open with no submenu open from it
+# the next row of the open menu on top, and whether it takes the keyboard
+# ---
+# u:       the ui holding the chain
+# keys_to: set when the menu is open with no submenu open from it
+# ret:     the row from 1, 0 when no open menu is on top
 fun row(u: *ui.Ui, keys_to: *bool) u32 {
     val lv: *Level = top(u);
     @keys_to = false;
     if (lv == nil || !lv.open || lv.kind == BAR) { ret 0; }
+
     lv.index = lv.index + 1;
     @keys_to = ui.get[Open](u, lv.id).child == 0;
+
     ret lv.index;
 }
 
-# whether the frame pressed a shortcut's key with exactly its modifiers, quiet while a text widget takes typing
+# whether the frame pressed a shortcut's key with exactly its modifiers
+# ---
+# u:   the ui to read keys from
+# sc:  the shortcut
+# ret: it was struck, never while a text widget takes typing
 pub fun struck(u: *ui.Ui, sc: Shortcut) bool {
     if (sc.key == 0 || u.typing || ui.disabled(u)) { ret false; }
+
     ret ui.chord(u, sc.key, sc.mods);
 }
 
+# append s to the text in buf, cut to fit
+# ---
+# buf: the text
+# n:   its length so far
+# s:   the text to append
+# ret: its new length
 fun put(buf: *[32]u8, n: usize, s: str) usize {
     var i: usize = 0;
     var m: usize = n;
@@ -174,18 +244,25 @@ fun put(buf: *[32]u8, n: usize, s: str) usize {
         i         = i + 1;
     }
     buf[0][m] = 0;
+
     ret m;
 }
 
-# write a shortcut as shown, such as "Ctrl+Shift+S", returning its length, 0 for none
+# write a shortcut as shown, such as "Ctrl+Shift+S"
+# ---
+# sc:  the shortcut
+# buf: where the text goes
+# ret: its length, 0 for none
 pub fun text_of(sc: Shortcut, buf: *[32]u8) usize {
     buf[0][0] = 0;
     if (sc.key == 0) { ret 0; }
+
     var n: usize = 0;
     if ((sc.mods & io.MOD_CTRL) != 0)  { n = put(buf, n, "Ctrl+"); }
     if ((sc.mods & io.MOD_SHIFT) != 0) { n = put(buf, n, "Shift+"); }
     if ((sc.mods & io.MOD_ALT) != 0)   { n = put(buf, n, "Alt+"); }
     if ((sc.mods & io.MOD_SUPER) != 0) { n = put(buf, n, "Super+"); }
+
     val k: u32 = sc.key;
     if (k == io.KEY_SPACE)     { ret put(buf, n, "Space"); }
     or (k == io.KEY_TAB)       { ret put(buf, n, "Tab"); }
@@ -206,61 +283,99 @@ pub fun text_of(sc: Shortcut, buf: *[32]u8) usize {
         buf[0][n + 1] = 0;
         ret n + 1;
     }
+
     ret n;
 }
 
 # a bar across the frame holding menus side by side until end_bar
+# ---
+# u:   the ui to draw into
+# ret: the bar, to pass to end_bar
 pub fun begin_bar(u: *ui.Ui) Bar {
     val id: u64       = ui.id(u, "#menubar");
     val r:  geom.Rect = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+
+    # surface with a bottom border
+    val line: geom.Rect = geom.Rect{x: r.x, y: r.y + r.h - u.theme.border_w, w: r.w, h: u.theme.border_w};
     draw.rect(?u.dl, r, u.theme.surface);
-    draw.rect(?u.dl, geom.Rect{x: r.x, y: r.y + r.h - u.theme.border_w, w: r.w, h: u.theme.border_w}, u.theme.border);
+    draw.rect(?u.dl, line, u.theme.border);
+
     ui.interact(u, id, r, ui.Sense{});
     layout.push(u, r, ui.Axis.row{}, 0.0);
     ui.push_scope(u, id);
     push_level(u, id, BAR, true);
+
     ret Bar{id: id, rect: r};
 }
 
+# close a bar begin_bar opened
+# ---
+# u: the ui it was drawn into
+# b: the bar begin_bar returned
 pub fun end_bar(u: *ui.Ui, b: Bar) {
     pop_level(u);
     ui.pop_id(u);
     layout.pop(u);
 }
 
+# show a menu's popup and put the menu on the chain
+# ---
+# u:      the ui to draw into
+# id:     the menu's id
+# anchor: the rect the popup hangs from
+# open:   the menu is open
+# po:     what the menu's parent keeps, its child cleared when the popup closes
+# kind:   DROP or CONTEXT
+# ret:    the menu
 fun opened(u: *ui.Ui, id: u64, anchor: geom.Rect, open: bool, po: *Open, kind: u8) Menu {
     ui.push_scope(u, id);
+
     var o: bool        = open;
     val p: popup.Popup = popup.begin(u, "menu", anchor, ?o);
     if (open && !o) { po.child = 0; }
+
     push_level(u, id, kind, p.open);
     if (p.open) { ui.focus(u, id); }
+
     ret Menu{id: id, open: p.open, popup: p};
 }
 
 # a menu under a bar header or a submenu inside another menu
+# ---
+# u:     the ui to draw into
+# label: its header text, also its id key
+# ret:   the menu, to pass to end
 pub fun begin(u: *ui.Ui, label: str) Menu {
     val parent: *Level = top(u);
     val id:     u64    = ui.id(u, label);
+
+    # outside any bar or menu
     if (parent == nil) {
         ui.push_scope(u, id);
         push_level(u, id, DROP, false);
         ret Menu{id: id, open: false};
     }
+
+    # header in a bar
     val po: *Open = ui.get[Open](u, parent.id);
     if (parent.kind == BAR) {
-        val r:  geom.Rect   = layout.next(u, layout.px(geom.ceil(ui.text_width(u, label)) + u.theme.pad * 2.0), layout.fill());
+        val w:  f32         = geom.ceil(ui.text_width(u, label)) + u.theme.pad * 2.0;
+        val r:  geom.Rect   = layout.next(u, layout.px(w), layout.fill());
         val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
         if (rs.pressed) {
             if (po.child == id) { po.child = 0; }
             or                  { po.child = id; }
         }
         or (rs.hovered && po.child != 0 && po.child != id) { po.child = id; }
+
         val open: bool = po.child == id;
         if (open || rs.hovered) { paint.control(u, r, ui.Response{hovered: true, held: open}); }
         ui.label_center(u, label, r, u.theme.text);
+
         ret opened(u, id, r, open, po, DROP);
     }
+
+    # submenu row, counted even when its parent is closed
     var mine: bool = false;
     val i:    u32  = row(u, ?mine);
     if (!parent.open) {
@@ -268,47 +383,72 @@ pub fun begin(u: *ui.Ui, label: str) Menu {
         push_level(u, id, DROP, false);
         ret Menu{id: id, open: false};
     }
-    val m:  f32         = paint.margin(u);
-    val r:  geom.Rect   = layout.next(u, layout.fill_min(m + geom.ceil(ui.text_width(u, label)) + u.theme.gap + u.theme.unit), layout.px(u.theme.unit));
-    val rs: ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
+
+    val m:    f32         = paint.margin(u);
+    val need: f32         = m + geom.ceil(ui.text_width(u, label)) + u.theme.gap + u.theme.unit;
+    val r:    geom.Rect   = layout.next(u, layout.fill_min(need), layout.px(u.theme.unit));
+    val rs:   ui.Response = ui.interact(u, id, r, ui.Sense{click: true});
     if (rs.hovered) {
         po.child = id;
         po.hot   = i;
     }
+
+    # right or enter opens it with its first row highlighted
     if (mine && po.hot == i && (ui.key(u, io.KEY_RIGHT) || ui.key(u, io.KEY_ENTER))) {
         po.child                = id;
         ui.get[Open](u, id).hot = 1;
     }
+
     val open: bool = po.child == id;
     if (open || rs.hovered || po.hot == i) { paint.control(u, r, ui.Response{hovered: true}); }
-    ui.label_in(u, label, geom.Rect{x: r.x + m, y: r.y, w: geom.max(r.w - m - u.theme.unit, 0.0), h: r.h}, u.theme.text);
-    paint.chevron(u, geom.Vec2{x: r.x + r.w - u.theme.unit * 0.5, y: r.y + r.h * 0.5}, m * 2.0, paint.Dir.right{}, u.theme.text);
-    val pad: f32 = u.theme.pad;
-    ret opened(u, id, geom.Rect{x: r.x + r.w + pad, y: r.y - pad, w: 0.0, h: 0.0}, open, po, DROP);
+
+    val tr: geom.Rect = geom.Rect{x: r.x + m, y: r.y, w: geom.max(r.w - m - u.theme.unit, 0.0), h: r.h};
+    val cv: geom.Vec2 = geom.Vec2{x: r.x + r.w - u.theme.unit * 0.5, y: r.y + r.h * 0.5};
+    ui.label_in(u, label, tr, u.theme.text);
+    paint.chevron(u, cv, m * 2.0, paint.Dir.right{}, u.theme.text);
+
+    # opens to the right
+    val pad:    f32       = u.theme.pad;
+    val anchor: geom.Rect = geom.Rect{x: r.x + r.w + pad, y: r.y - pad, w: 0.0, h: 0.0};
+
+    ret opened(u, id, anchor, open, po, DROP);
 }
 
 # close a menu begin opened, whether it showed or not
+# ---
+# u: the ui it was drawn into
+# m: the menu begin returned
 pub fun end(u: *ui.Ui, m: Menu) {
     val lv: Level = pop_level(u);
     if (m.open) {
         val po: *Open = ui.get[Open](u, m.id);
         po.rows = lv.index;
+
+        # keys while no submenu is open from it
         if (po.child == 0 && lv.index > 0) {
             if (ui.key(u, io.KEY_DOWN)) { po.hot = po.hot % lv.index + 1; }
             if (ui.key(u, io.KEY_UP)) {
                 if (po.hot <= 1) { po.hot = lv.index; }
                 or               { po.hot = po.hot - 1; }
             }
+
+            # left closes this submenu
             val up: *Level = top(u);
             if (ui.key(u, io.KEY_LEFT) && up != nil && up.kind != BAR) { ui.get[Open](u, up.id).child = 0; }
         }
+
         popup.end(u, m.popup);
     }
     or { ui.get[Open](u, m.id).hot = 0; }
+
     ui.pop_id(u);
 }
 
 # a menu opening at the pointer when rs takes a right press
+# ---
+# u:   the ui to draw into
+# rs:  the widget's response
+# ret: the menu, to pass to end
 pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
     val cid: u64   = bid.of(rs.id, "context");
     val k:   *Ctx  = ui.get[Ctx](u, cid);
@@ -318,27 +458,39 @@ pub fun begin_context(u: *ui.Ui, rs: ui.Response) Menu {
         k.at     = u.mouse;
         po.child = 0;
     }
+
     val m: Menu = opened(u, cid, geom.Rect{x: k.at.x, y: k.at.y, w: 0.0, h: 0.0}, k.open, po, CONTEXT);
     if (!m.open) { k.open = rs.secondary; }
+
     ret m;
 }
 
-# an item of a menu, drawn while the menu is open and clicked by the pointer, by enter or space while highlighted, or by its shortcut whether the menu is open or not
+# an item of a menu, drawn while the menu is open
+# ---
+# u:     the ui to draw into
+# label: its text, also its id key
+# sc:    its shortcut, NONE for none
+# ret:   its response, clicked by the pointer, by enter or space while highlighted, or by its shortcut even while closed
 pub fun item(u: *ui.Ui, label: str, sc: Shortcut) ui.Response {
     var rs: ui.Response;
     rs.clicked = struck(u, sc);
+
     val lv:   *Level = top(u);
     var mine: bool   = false;
     val i:    u32    = row(u, ?mine);
     if (lv == nil || !lv.open || lv.kind == BAR) { ret rs; }
+
+    # shortcut text on the right
     val po: *Open = ui.get[Open](u, lv.id);
     val m:  f32   = paint.margin(u);
     var tb: [32]u8;
     val tn: usize = text_of(sc, ?tb);
     var sw: f32   = 0.0;
     if (tn > 0) { sw = geom.ceil(ui.text_width(u, ?tb[0])); }
+
     var need: f32 = m * 2.0 + geom.ceil(ui.text_width(u, label));
     if (sw > 0.0) { need = need + u.theme.unit + sw; }
+
     val r:     geom.Rect = layout.next(u, layout.fill_min(need), layout.px(u.theme.unit));
     val fired: bool      = rs.clicked;
     rs = ui.interact(u, ui.id(u, label), r, ui.Sense{click: true});
@@ -347,21 +499,32 @@ pub fun item(u: *ui.Ui, label: str, sc: Shortcut) ui.Response {
         po.hot   = i;
     }
     if (mine && po.hot == i && (ui.key(u, io.KEY_ENTER) || ui.key(u, io.KEY_SPACE))) { rs.clicked = true; }
-    if (rs.hovered || po.hot == i)                                                   { paint.control(u, r, ui.Response{hovered: true}); }
-    if (sw > 0.0)                                                                    { ui.label_in(u, ?tb[0], geom.Rect{x: r.x + r.w - m - sw, y: r.y, w: sw + 1.0, h: r.h}, u.theme.muted); }
-    ui.label_in(u, label, geom.Rect{x: r.x + m, y: r.y, w: geom.max(r.w - m * 2.0 - sw, 0.0), h: r.h}, u.theme.text);
+
+    if (rs.hovered || po.hot == i) { paint.control(u, r, ui.Response{hovered: true}); }
+    if (sw > 0.0) {
+        val sr: geom.Rect = geom.Rect{x: r.x + r.w - m - sw, y: r.y, w: sw + 1.0, h: r.h};
+        ui.label_in(u, ?tb[0], sr, u.theme.muted);
+    }
+    val tr: geom.Rect = geom.Rect{x: r.x + m, y: r.y, w: geom.max(r.w - m * 2.0 - sw, 0.0), h: r.h};
+    ui.label_in(u, label, tr, u.theme.text);
+
     rs.clicked = rs.clicked || fired;
     if (rs.clicked) { close_all(u); }
+
     ret rs;
 }
 
 # a rule between groups of items, in an open menu
+# ---
+# u: the ui to draw into
 pub fun separator(u: *ui.Ui) {
     val lv: *Level = top(u);
     if (lv == nil || !lv.open || lv.kind == BAR) { ret; }
+
     paint.rule(u, layout.next(u, layout.fill(), layout.px(u.theme.gap)));
 }
 
+# a bar with a File menu holding Quit, giving whether the menu shows
 #[testing]
 fun scene(u: *ui.Ui, item_at: *geom.Rect, clicked: *bool) bool {
     val b:  Bar         = begin_bar(u);
@@ -371,14 +534,17 @@ fun scene(u: *ui.Ui, item_at: *geom.Rect, clicked: *bool) bool {
     if (rs.clicked) { @clicked = true; }
     end(u, m);
     end_bar(u, b);
+
     ret m.open;
 }
 
+# one frame of the scene
 #[testing]
 fun step(u: *ui.Ui, t: f64, s: probe.Step, at: *geom.Rect, clicked: *bool) bool {
     probe.begin(u, t, s);
     val open: bool = scene(u, at, clicked);
     ui.end(u);
+
     ret open;
 }
 
@@ -386,11 +552,13 @@ test menu__item_click_closes_the_chain {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
+
     var at:      geom.Rect;
     var clicked: bool = false;
     if (step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked))                      { ret 2; }
     if (!step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked))                  { ret 3; }
     if (!step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked) || at.h <= 0.0) { ret 4; }
+
     val x: f32 = at.x + 4.0;
     val y: f32 = at.y + at.h * 0.5;
     if (!step(?u, 0.3, probe.at(x, y), ?at, ?clicked))    { ret 5; }
@@ -404,23 +572,28 @@ test menu__press_outside_closes {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
+
     var at:      geom.Rect;
     var clicked: bool = false;
     step(?u, 0.0, probe.at(5.0, 5.0), ?at, ?clicked);
     step(?u, 0.1, probe.press(5.0, 5.0), ?at, ?clicked);
     step(?u, 0.2, probe.release(5.0, 5.0), ?at, ?clicked);
+
     step(?u, 0.3, probe.at(300.0, 250.0), ?at, ?clicked);
     if (step(?u, 0.4, probe.press(300.0, 250.0), ?at, ?clicked))   { ret 2; }
     if (step(?u, 0.5, probe.release(300.0, 250.0), ?at, ?clicked)) { ret 3; }
 }
 
+# a step away from the menu pressing one key
 #[testing]
 fun keyed(t: f64, code: u32, mods: u8, k: *[1]io.Key) probe.Step {
     k[0][0] = io.Key{code: code, mods: mods};
+
     var s: probe.Step = probe.at(300.0, 250.0);
     s.keys  = ?k[0][0];
     s.nkeys = 1;
     s.mods  = mods;
+
     ret s;
 }
 
@@ -428,14 +601,17 @@ test menu__shortcut_fires_closed_and_arrows_reach_an_item {
     var a: allo.Allocator;
     var u: ui.Ui;
     if (!probe.open(?u, ?a)) { ret 1; }
+
     var at:      geom.Rect;
     var clicked: bool = false;
     var k:       [1]io.Key;
     step(?u, 0.0, probe.at(300.0, 250.0), ?at, ?clicked);
     if (step(?u, 0.1, keyed(0.1, 'Q', io.MOD_CTRL, ?k), ?at, ?clicked) || !clicked) { ret 2; }
+
     clicked = false;
     step(?u, 0.2, keyed(0.2, 'Q', 0, ?k), ?at, ?clicked);
     if (clicked) { ret 3; }
+
     step(?u, 0.3, probe.at(5.0, 5.0), ?at, ?clicked);
     step(?u, 0.4, probe.press(5.0, 5.0), ?at, ?clicked);
     step(?u, 0.5, probe.release(5.0, 5.0), ?at, ?clicked);
