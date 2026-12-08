@@ -1,85 +1,88 @@
-# drives the blit gallery (see gallery.app) headless through blit.driver:
-# the script visits every section, then prints how many sections and
-# vertices the last frame drew. with --snapshot it prints the last frame's
-# snapshot instead, which is how gallery.snap, the golden the gallery's test
-# compares against, is made
+# the blit gallery: every widget in one window
+
+use std.types.error.err;
+use std.types.result.res;
+use std.types.string.str;
+
+use vec: std.collections.vector;
+use std.filesystem;
+use std.filesystem.FsError;
 
 use allo: std.allocator;
 use std.allocator.page;
-use std.print;
 use std.runtime;
-use std.types.bool.bool;
-use std.types.error.err;
-use std.types.size.usize;
-use std.types.string.str;
-use std.types.string.str_equals;
 
-use blit.lib.blit;
+use blit.core;
+use blit.widgets.persist;
 use gallery.app;
+use gallery.host;
 
-# the golden snapshot of the scripted gallery's last frame
-#[embed("gallery.snap")]
-val GOLDEN: [_]u8;
+# where the gallery keeps its window and dock layout between runs
+val LAYOUT: str = "out/gallery.layout";
 
-# the screen the gallery is driven on
-val SW: f32 = 1280.0;
-val SH: f32 = 800.0;
+# restore the layout a previous run saved, if any
+# ---
+# a: the allocator to read with
+# u: the ui to restore into
+fun load(a: *allo.Allocator, u: *core.Ui) {
+    val saved: res[vec.Vector[u8], FsError] = filesystem.read_bytes(a, LAYOUT);
+    if (sel saved.err) { ret; }
 
-test gallery__visits_every_section_and_matches_its_golden_snapshot {
-    var a:    allo.Allocator;
-    val made: err[allo.Error] = page.make(?a);
-    if (sel made.err) { ret 1; }
-    var g: app.Gallery;
-    if (!app.make(?g, ?a)) { ret 1; }
-    var d:  blit.driver.Driver;
-    val ie: err[allo.Error] = blit.driver.init(?d, ?a, SW, SH, app.ui, (?g)::ptr);
-    if (sel ie.err)          { ret 1; }
-    if (!app.script(?d, ?g)) { ret 2; }
-    val snap: str   = blit.driver.snapshot(?d);
-    val n:    usize = $length_of(GOLDEN);
-    var k:    usize = 0;
-    for (k < n) {
-        if (snap[k] != GOLDEN[k]) { ret 3; }
-        k = k + 1;
-    }
-    if (snap[n] != 0) { ret 4; }
-    val freed: err[allo.Error] = blit.driver.free(?d);
-    if (sel freed.err)       { ret 1; }
-    if (!app.unmake(?g, ?a)) { ret 1; }
-    ret 0;
+    var b: vec.Vector[u8] = saved.ok;
+    persist.load(u, b.data, b.len);
+    vec.dnit[u8](?b);
 }
 
+# save the layout for the next run
+# ---
+# a: the allocator to build the bytes with
+# u: the ui to save from
+fun save(a: *allo.Allocator, u: *core.Ui) {
+    var b: vec.Vector[u8] = vec.init[u8](a);
+    if (persist.save(u, ?b)) { filesystem.write_bytes(LAYOUT, b.data, b.len, 0o644); }
+    vec.dnit[u8](?b);
+}
+
+# open the window, run frames until it closes or quit is chosen, then save the layout
+# ---
+# argc: unused
+# argv: unused
+# ret:  0, or the step that failed to start
 #[symbol("main")]
 fun main(argc: i64, argv: **u8) i64 {
     var a:    allo.Allocator;
     val made: err[allo.Error] = page.make(?a);
-    if (sel made.err) {
-        print.println("allocator init failed");
-        ret 1;
+    if (sel made.err) { ret 1; }
+
+    var h: host.Host;
+    if (!host.open(?h, 1280, 800, "blit gallery")) { ret 2; }
+
+    var u:  core.Ui;
+    val ie: err[allo.Error] = core.init(?u, ?a);
+    if (sel ie.err) { ret 3; }
+
+    var st: app.App;
+    app.init(?st);
+    load(?a, ?u);
+
+    for (host.running(?h) && !st.quit) {
+        var w:  f32 = 0.0;
+        var ht: f32 = 0.0;
+        var sc: f32 = 1.0;
+        host.size(?h, ?w, ?ht, ?sc);
+        core.ui.set_scale(?u, sc);
+
+        core.begin(?u, host.input(?h), w, ht);
+        app.frame(?u, ?st);
+        val out: core.Output = core.end(?u);
+
+        host.serve(?h, out);
+        host.render(?h, ?u, w, ht);
+        host.wait(?h, out);
     }
-    var g: app.Gallery;
-    if (!app.make(?g, ?a)) {
-        print.println("gallery init failed");
-        ret 1;
-    }
-    var d:  blit.driver.Driver;
-    val de: err[allo.Error] = blit.driver.init(?d, ?a, SW, SH, app.ui, (?g)::ptr);
-    if (sel de.err) {
-        print.println("driver init failed");
-        ret 1;
-    }
-    val ok: bool = app.script(?d, ?g);
-    if (argc > 1 && str_equals(argv[1], "--snapshot")) { print.print(blit.driver.snapshot(?d)); }
-    or {
-        print.printf("blit {} gallery: {} sections, {} vertices, ok={}\n",
-            blit.VERSION,
-            app.COUNT,
-            blit.context.draw_count(?d.ctx),
-            ok::u64);
-    }
-    val freed: err[allo.Error] = blit.driver.free(?d);
-    if (sel freed.err)       { ret 1; }
-    if (!app.unmake(?g, ?a)) { ret 1; }
-    if (!ok)                 { ret 2; }
+
+    save(?a, ?u);
+    host.close(?h);
+
     ret 0;
 }

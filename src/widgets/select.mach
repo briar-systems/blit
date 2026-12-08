@@ -1,0 +1,132 @@
+# a dropdown choosing one of n options, its label on the right
+#
+# a press on the box opens the list under it and a press on an option picks
+# it. while focused, up and down step the choice without opening the list.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+use blit.widgets.popup;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# what a dropdown keeps across frames
+# ---
+# open: its list is showing
+rec Kept {
+    open: bool;
+}
+
+# a dropdown over options, changed when the choice moves
+# ---
+# u:       the ui to draw into
+# label:   the label on the right, also its id key
+# choice:  the index of the chosen option, moved in place
+# options: the option texts
+# n:       how many options there are
+# ret:     the box's response, changed when the choice moved
+pub fun select(u: *ui.Ui, label: str, choice: *usize, options: *str, n: usize) ui.Response {
+    val r:   geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val box: geom.Rect   = paint.labelled(u, r, label);
+    var rs:  ui.Response = ui.interact(u, ui.id(u, label), box, ui.Sense{click: true, key: true});
+    val k:   *Kept       = ui.get[Kept](u, rs.id);
+
+    # toggle on a press or a key click, not on the release after a press
+    if (rs.pressed || (rs.clicked && !io.released(?u.in, io.BUTTON_LEFT))) { k.open = !k.open; }
+
+    # keys step the choice while closed
+    var c: usize = @choice;
+    if (rs.focused && !k.open && n > 0) {
+        if (ui.key(u, io.KEY_UP) && c > 0)       { c = c - 1; }
+        if (ui.key(u, io.KEY_DOWN) && c + 1 < n) { c = c + 1; }
+    }
+
+    paint.control(u, box, rs);
+
+    # chosen text
+    val m:   f32       = paint.margin(u);
+    val txt: geom.Rect = geom.Rect{x: box.x + m, y: box.y, w: geom.max(box.w - m - u.theme.unit, 0.0), h: box.h};
+    if (c < n) { ui.label_in(u, options[c], txt, u.theme.text); }
+
+    # arrow button
+    val arrow: geom.Rect   = geom.Rect{x: box.x + box.w - u.theme.unit, y: box.y, w: u.theme.unit, h: box.h};
+    val fill:  color.Color = th.hover(?u.theme, th.shade(?u.theme, u.theme.raised, rs.hovered, rs.held));
+    draw.round(?u.dl, arrow, paint.corner(u, arrow), fill);
+    paint.chevron(u, geom.center(arrow), m * 2.0, paint.Dir.down{}, u.theme.text);
+
+    # option list
+    ui.push_scope(u, rs.id);
+    val p: popup.Popup = popup.begin(u, "list", box, ?k.open);
+    if (p.open) {
+        var i: usize = 0;
+        for (i < n) {
+            val min: f32         = m * 2.0 + geom.ceil(ui.text_width(u, options[i]));
+            val ir:  geom.Rect   = layout.next(u, layout.fill_min(min), layout.px(u.theme.unit));
+            val is:  ui.Response = ui.interact(u, ui.id_int(u, i::u64), ir, ui.Sense{click: true});
+            if (i == c)     { paint.accent(u, ir, is); }
+            or (is.hovered) { paint.control(u, ir, is); }
+
+            val tr: geom.Rect = geom.Rect{x: ir.x + m, y: ir.y, w: geom.max(ir.w - m * 2.0, 0.0), h: ir.h};
+            ui.label_in(u, options[i], tr, paint.ink(u, i == c));
+
+            if (is.clicked) {
+                c      = i;
+                k.open = false;
+            }
+
+            i = i + 1;
+        }
+    }
+    popup.end(u, p);
+    ui.pop_id(u);
+
+    if (c != @choice) {
+        @choice    = c;
+        rs.changed = true;
+    }
+
+    ret rs;
+}
+
+# three options to choose from
+#[testing]
+val OPTS: [3]str = [3]str{"one", "two", "three"};
+
+test select__opens_on_press_and_picks {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var c:     usize = 0;
+    var t:     f64   = 0.0;
+    var steps: [6]probe.Step;
+    steps[0] = probe.at(100.0, 10.0);
+    steps[1] = probe.press(100.0, 10.0);
+    steps[2] = probe.release(100.0, 10.0);
+    steps[3] = probe.at(100.0, 10.0);
+    steps[4] = probe.press(100.0, 70.0);
+    steps[5] = probe.release(100.0, 70.0);
+
+    var i:       usize = 0;
+    var changed: bool  = false;
+    for (i < 6) {
+        probe.begin(?u, t, steps[i]);
+        val rs: ui.Response = select(?u, "", ?c, ?OPTS[0], 3);
+        ui.end(?u);
+        if (rs.changed) { changed = true; }
+        t = t + 0.1;
+        i = i + 1;
+    }
+    if (!changed || c != 1) { ret 2; }
+}

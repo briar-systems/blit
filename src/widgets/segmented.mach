@@ -1,0 +1,51 @@
+# a row of joined buttons choosing one of n options
+
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+
+# n labels across the row, the chosen one in primary, changed when the choice moves
+# ---
+# u:      the ui to draw into
+# labels: the option labels, the first also the row's id
+# n:      how many labels
+# choice: the index of the chosen option
+# ret:    the row's response, changed when choice moved
+pub fun segmented(u: *ui.Ui, labels: *str, n: usize, choice: *usize) ui.Response {
+    val row: geom.Rect   = layout.next(u, layout.fill(), layout.px(u.theme.unit));
+    val r:   geom.Rect   = paint.labelled(u, row, nil);
+    var rs:  ui.Response = ui.interact(u, ui.id(u, labels[0]), r, ui.Sense{});
+    if (n == 0) { ret rs; }
+
+    ui.push_scope(u, rs.id);
+
+    # one segment per label, edges on whole pixels
+    var i: usize = 0;
+    for (i < n) {
+        val x0: f32         = geom.round(r.x + r.w * i::f32 / n::f32);
+        val x1: f32         = geom.round(r.x + r.w * (i + 1)::f32 / n::f32);
+        val c:  geom.Rect   = geom.Rect{x: x0, y: r.y, w: x1 - x0, h: r.h};
+        val cr: ui.Response = ui.interact(u, ui.id_int(u, i::u64), c, ui.Sense{click: true, key: true});
+        if (cr.clicked && @choice != i) {
+            @choice    = i;
+            rs.changed = true;
+        }
+
+        if (@choice == i) { paint.accent(u, c, cr); }
+        or                { paint.control(u, c, cr); }
+        ui.label_center(u, labels[i], c, paint.ink(u, @choice == i));
+
+        i = i + 1;
+    }
+
+    ui.pop_id(u);
+
+    ret rs;
+}

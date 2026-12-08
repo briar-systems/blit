@@ -1,0 +1,27 @@
+# a host texture shown in a rect of the flow
+
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use blit.core.ui;
+
+# texture tex stretched whole and untinted over a w x h rect, clickable under key
+# ---
+# u:   the ui to draw into
+# key: the image's id
+# tex: the host texture handle
+# w:   the rect's width
+# h:   the rect's height
+# ret: the image's response this frame
+pub fun image(u: *ui.Ui, key: str, tex: u64, w: ui.Size, h: ui.Size) ui.Response {
+    val r:     geom.Rect = layout.next(u, w, h);
+    val whole: geom.Rect = geom.Rect{x: 0.0, y: 0.0, w: 1.0, h: 1.0};
+
+    draw.image(?u.dl, tex, r, whole, color.rgb(1.0, 1.0, 1.0));
+
+    ret ui.interact(u, ui.id(u, key), r, ui.Sense{click: true});
+}

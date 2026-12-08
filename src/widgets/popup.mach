@@ -1,0 +1,158 @@
+# a popup: a floating column of widgets anchored under a rect
+#
+# a popup opens under its anchor, or above it when there is no room below,
+# at least as wide as the anchor and sized to its content as last measured.
+# a press outside it or escape closes it by clearing the caller's open flag.
+# draw the content only while the popup is open, and call end either way.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.io;
+use blit.core.layer;
+use blit.core.layout;
+use blit.core.ui;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# an open or closed popup, passed from begin to end
+# ---
+# id:    the popup's id
+# open:  shown this frame, so its content should be drawn
+# rect:  where it sits on screen
+# layer: the layer it draws into
+pub rec Popup {
+    id:    u64;
+    open:  bool;
+    rect:  geom.Rect;
+    layer: layer.Layer;
+}
+
+# what a popup keeps across frames
+# ---
+# size: its content size as last measured, padding included
+rec Kept {
+    size: geom.Vec2;
+}
+
+# where a popup of size w x h goes under or above an anchor, kept on screen
+# ---
+# u:      the ui whose screen bounds it
+# anchor: the rect it hangs from
+# w:      the popup's width
+# h:      the popup's height
+# ret:    the popup's rect
+pub fun place(u: *ui.Ui, anchor: geom.Rect, w: f32, h: f32) geom.Rect {
+    var r: geom.Rect = geom.Rect{x: anchor.x, y: anchor.y + anchor.h, w: w, h: h};
+
+    # no room below but room above
+    if (r.y + h > u.screen.y + u.screen.h && anchor.y - h >= u.screen.y) { r.y = anchor.y - h; }
+
+    ret geom.keep_inside(r, u.screen);
+}
+
+# open a popup under anchor while @open holds
+# ---
+# u:      the ui to draw into
+# key:    the popup's id key
+# anchor: the rect it hangs from
+# open:   the caller's open flag, cleared when the popup closes
+# ret:    the popup, to pass to end
+pub fun begin(u: *ui.Ui, key: str, anchor: geom.Rect, open: *bool) Popup {
+    val id: u64 = ui.id(u, key);
+    var p:  Popup;
+    p.id = id;
+    if (!@open) { ret p; }
+
+    val k: *Kept       = ui.get[Kept](u, id);
+    val r: geom.Rect   = place(u, anchor, geom.max(k.size.x, anchor.w), k.size.y);
+    val l: layer.Layer = layer.begin(u, id, layer.Order.popup{}, r);
+
+    # dismissed
+    if (l.outside || ui.key(u, io.KEY_ESCAPE)) {
+        @open = false;
+        layer.end(u, l);
+        ret p;
+    }
+
+    p.open  = true;
+    p.rect  = r;
+    p.layer = l;
+
+    paint.overlay(u, r);
+    draw.push_clip(?u.dl, r);
+
+    # unbounded height so the content measures its own
+    val pad:  f32       = u.theme.pad;
+    val area: geom.Rect = geom.Rect{x: r.x + pad, y: r.y + pad, w: geom.max(r.w - pad * 2.0, 0.0), h: 100000.0};
+    layout.push(u, area, ui.Axis.column{}, 0.0);
+    ui.push_scope(u, id);
+
+    ret p;
+}
+
+# close a popup, measuring its content for the next frame
+# ---
+# u: the ui it was drawn into
+# p: the popup begin returned
+pub fun end(u: *ui.Ui, p: Popup) {
+    if (!p.open) { ret; }
+
+    ui.pop_id(u);
+    val used: geom.Vec2 = layout.pop(u).fit;
+    draw.pop_clip(?u.dl);
+
+    val pad: f32   = u.theme.pad;
+    val k:   *Kept = ui.get[Kept](u, p.id);
+    k.size = geom.Vec2{x: used.x + pad * 2.0, y: used.y + pad * 2.0};
+
+    layer.end(u, p.layer);
+}
+
+# a popup holding one clickable row
+#[testing]
+fun scene(u: *ui.Ui, open: *bool) Popup {
+    val p: Popup = begin(u, "pop", geom.Rect{x: 10.0, y: 10.0, w: 80.0, h: 20.0}, open);
+    if (p.open) {
+        val r: geom.Rect = layout.next(u, layout.fill(), layout.px(20.0));
+        ui.interact(u, ui.id(u, "item"), r, ui.Sense{click: true});
+    }
+    end(u, p);
+
+    ret p;
+}
+
+test popup__sizes_to_content_and_closes_outside {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var open: bool = true;
+    probe.begin(?u, 0.0, probe.at(300.0, 250.0));
+    scene(?u, ?open);
+    ui.end(?u);
+
+    probe.begin(?u, 0.1, probe.at(300.0, 250.0));
+    val p1: Popup = scene(?u, ?open);
+    ui.end(?u);
+    if (!p1.open || p1.rect.y != 30.0 || p1.rect.w < 80.0 || p1.rect.h < 20.0) { ret 2; }
+
+    probe.begin(?u, 0.2, probe.at(30.0, 40.0));
+    scene(?u, ?open);
+    ui.end(?u);
+
+    probe.begin(?u, 0.3, probe.press(30.0, 40.0));
+    scene(?u, ?open);
+    ui.end(?u);
+    if (!open) { ret 3; }
+
+    probe.begin(?u, 0.4, probe.press(300.0, 250.0));
+    val p4: Popup = scene(?u, ?open);
+    ui.end(?u);
+    if (open || p4.open) { ret 4; }
+}

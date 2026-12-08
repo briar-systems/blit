@@ -1,0 +1,375 @@
+# a multi-line text area editing a caller-owned buffer, wrapped to its width
+#
+# editing is field's (blit.widgets.field), with enter inserting a newline.
+# up and down move the caret a visual line keeping its x, home and end keep
+# to the visual line, and the view scrolls to keep the caret shown, with the
+# wheel and a bar.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.layout;
+use blit.core.text;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.field;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+
+# one visual line
+# ---
+# start: its first byte
+# end:   the byte after the last one drawn
+# after: where the next line starts
+rec Line {
+    start: usize;
+    end:   usize;
+    after: usize;
+}
+
+# a walk over the visual lines of a text
+# ---
+# i:     where the next line starts
+# done:  every line has been given
+# extra: an empty line after a final newline is still to come
+rec Walk {
+    i:     usize;
+    done:  bool;
+    extra: bool;
+}
+
+# what a text area keeps across frames
+# ---
+# goal: the x up and down keep to
+# held: goal is set by an earlier up or down
+rec Kept {
+    goal: f32;
+    held: bool;
+}
+
+# the next visual line of a walk
+# ---
+# u:   the ui to measure in
+# b:   the text
+# w:   the width to wrap at
+# wk:  the walk
+# out: the line
+# ret: there was a line
+fun step(u: *ui.Ui, b: *field.Buffer, w: f32, wk: *Walk, out: *Line) bool {
+    if (wk.done) { ret false; }
+
+    # empty text, or the line after a final newline
+    if (wk.extra || b.len == 0) {
+        @out    = Line{start: b.len, end: b.len, after: b.len};
+        wk.done = true;
+        ret true;
+    }
+
+    var after: usize = b.len;
+    val end:   usize = text.wrap(?u.text, u.theme.font, u.scale, b.data, b.len, wk.i, w, ?after);
+    @out = Line{start: wk.i, end: end, after: after};
+
+    if (after >= b.len) {
+        if (end < b.len && b.data[b.len - 1] == '\n') { wk.extra = true; }
+        or                                            { wk.done = true; }
+    }
+    or (after <= wk.i) { wk.done = true; }
+    or                 { wk.i = after; }
+
+    ret true;
+}
+
+# the visual line holding byte pos, with its index in @idx
+# ---
+# u:   the ui to measure in
+# b:   the text
+# w:   the width to wrap at
+# pos: the byte offset
+# idx: set to the line's index
+# ret: the line
+fun locate(u: *ui.Ui, b: *field.Buffer, w: f32, pos: usize, idx: *usize) Line {
+    var wk: Walk;
+    var l:  Line;
+    var n:  usize = 0;
+    for (step(u, b, w, ?wk, ?l)) {
+        if (pos < l.after || wk.done) {
+            @idx = n;
+            ret l;
+        }
+        n = n + 1;
+    }
+    @idx = n;
+
+    ret l;
+}
+
+# the visual line at index idx, or the last when there are fewer
+# ---
+# u:   the ui to measure in
+# b:   the text
+# w:   the width to wrap at
+# idx: the line's index
+# ret: the line
+fun nth(u: *ui.Ui, b: *field.Buffer, w: f32, idx: usize) Line {
+    var wk: Walk;
+    var l:  Line;
+    var n:  usize = 0;
+    for (step(u, b, w, ?wk, ?l)) {
+        if (n == idx) { ret l; }
+        n = n + 1;
+    }
+
+    ret l;
+}
+
+# how many visual lines a text wraps to
+# ---
+# u:   the ui to measure in
+# b:   the text
+# w:   the width to wrap at
+# ret: the line count
+fun count(u: *ui.Ui, b: *field.Buffer, w: f32) usize {
+    var wk: Walk;
+    var l:  Line;
+    var n:  usize = 0;
+    for (step(u, b, w, ?wk, ?l)) { n = n + 1; }
+
+    ret n;
+}
+
+# the x of byte pos within a line
+# ---
+# u:   the ui to measure in
+# b:   the text
+# l:   the line
+# pos: the byte offset, held to the line
+# ret: its x from the line's start
+fun x_of(u: *ui.Ui, b: *field.Buffer, l: Line, pos: usize) f32 {
+    var p: usize = pos;
+    if (p > l.end)   { p = l.end; }
+    if (p < l.start) { p = l.start; }
+
+    ret text.width_n(?u.text, u.theme.font, u.scale, ?b.data[l.start], p - l.start);
+}
+
+# the byte nearest x within a line
+# ---
+# u:   the ui to measure in
+# b:   the text
+# l:   the line
+# x:   the x from the line's start
+# ret: the byte offset
+fun pos_at(u: *ui.Ui, b: *field.Buffer, l: Line, x: f32) usize {
+    ret l.start + text.index_at(?u.text, u.theme.font, u.scale, ?b.data[l.start], l.end - l.start, x);
+}
+
+# move the caret to at, the anchor with it unless shift is held
+# ---
+# u:  the ui to read modifiers from
+# e:  the editing state
+# at: the byte offset to move to
+fun place(u: *ui.Ui, e: *field.Edit, at: usize) {
+    e.caret = at;
+    if ((u.in.mods & io.MOD_SHIFT) == 0) { e.anchor = at; }
+}
+
+# a text area h tall across the frame, changed when its text changes
+# ---
+# u:   the ui to draw into
+# key: its id key
+# b:   the text, edited in place
+# h:   its height
+# ret: its response, changed when the text changed
+pub fun textarea(u: *ui.Ui, key: str, b: *field.Buffer, h: ui.Size) ui.Response {
+    val r:    geom.Rect   = layout.next(u, layout.fill(), h);
+    var rs:   ui.Response = ui.interact(u, ui.id(u, key), r, ui.Sense{click: true, drag: true, key: true});
+    val e:    *field.Edit = ui.get[field.Edit](u, rs.id);
+    val kept: *Kept       = ui.get[Kept](u, rs.id);
+    val bw:   f32         = u.theme.bar;
+    val pad:  f32         = u.theme.pad * 0.75;
+    val vw:   f32         = geom.max(r.w - pad * 2.0 - bw, 1.0);
+    val vh:   f32         = geom.max(r.h - pad * 2.0, 1.0);
+    val view: geom.Rect   = geom.Rect{x: r.x + pad, y: r.y + pad, w: vw, h: vh};
+    val lh:   f32         = ui.line_height(u);
+    val w:    f32         = view.w;
+
+    if (e.caret > b.len)  { e.caret = b.len; }
+    if (e.anchor > b.len) { e.anchor = b.len; }
+    rs.clicked = false;
+    if (rs.hovered) { ui.set_cursor(u, io.Cursor.text{}); }
+
+    # pointer places the caret, a double click selects all
+    if (rs.pressed || rs.held) {
+        var li: f32 = geom.floor((u.mouse.y - view.y + e.scroll.y) / lh);
+        if (li < 0.0) { li = 0.0; }
+        val l:  Line  = nth(u, b, w, li::usize);
+        val at: usize = pos_at(u, b, l, u.mouse.x - view.x);
+        if (rs.pressed) {
+            place(u, e, at);
+            if (rs.double) {
+                e.anchor = 0;
+                e.caret  = b.len;
+            }
+        }
+        or { e.caret = at; }
+        kept.held = false;
+    }
+
+    if (rs.focused) {
+        # up and down by visual line, keeping the x they started from
+        val up:   bool = ui.key(u, io.KEY_UP);
+        val down: bool = ui.key(u, io.KEY_DOWN);
+        if (up || down) {
+            var idx: usize = 0;
+            val l:   Line  = locate(u, b, w, e.caret, ?idx);
+            if (!kept.held) {
+                kept.goal = x_of(u, b, l, e.caret);
+                kept.held = true;
+            }
+            if (up && idx > 0) { place(u, e, pos_at(u, b, nth(u, b, w, idx - 1), kept.goal)); }
+            or (up)            { place(u, e, 0); }
+            if (down) {
+                if (idx + 1 < count(u, b, w)) { place(u, e, pos_at(u, b, nth(u, b, w, idx + 1), kept.goal)); }
+                or                            { place(u, e, b.len); }
+            }
+        }
+        or { kept.held = false; }
+
+        # home and end keep to the visual line
+        if (ui.key(u, io.KEY_HOME) || ui.key(u, io.KEY_END)) {
+            var idx: usize = 0;
+            val l:   Line  = locate(u, b, w, e.caret, ?idx);
+            if (ui.key(u, io.KEY_HOME)) { place(u, e, l.start); }
+            or                          { place(u, e, l.end); }
+        }
+
+        val h: *field.History = ui.get[field.History](u, rs.id);
+        if (rs.pressed) { h.typing = false; }
+        rs.changed = field.keys(u, b, e, h, field.MULTILINE);
+    }
+
+    # scroll the caret into view
+    var ci:      usize = 0;
+    val cl:      Line  = locate(u, b, w, e.caret, ?ci);
+    val cy:      f32   = ci::f32 * lh;
+    val content: f32   = count(u, b, w)::f32 * lh;
+    val most:    f32   = geom.max(content - view.h, 0.0);
+    if (rs.focused) {
+        if (cy < e.scroll.y)               { e.scroll.y = cy; }
+        if (cy + lh > e.scroll.y + view.h) { e.scroll.y = cy + lh - view.h; }
+    }
+
+    val wheel: geom.Vec2 = ui.take_wheel(u, r);
+    e.scroll.y = e.scroll.y + wheel.y * lh * 3.0;
+
+    # scroll bar
+    val bar:     geom.Rect   = geom.Rect{x: r.x + r.w - bw - 2.0, y: r.y + 2.0, w: bw, h: r.h - 4.0};
+    val br:      ui.Response = ui.interact(u, bid.of(rs.id, "bar"), bar, ui.Sense{click: true, drag: true});
+    val thumb_h: f32         = geom.max(bar.h * view.h / geom.max(content, view.h), bw * 2.0);
+    val room:    f32         = bar.h - thumb_h;
+    if (br.held && room > 0.0) { e.scroll.y = e.scroll.y + br.drag.y * most / room; }
+    e.scroll.y = geom.clamp(e.scroll.y, 0.0, most);
+
+    paint.control(u, r, ui.Response{hovered: rs.hovered || rs.focused});
+    if (most > 0.0) {
+        val thumb: geom.Rect = geom.Rect{x: bar.x, y: bar.y + room * e.scroll.y / most, w: bw, h: thumb_h};
+        draw.round(?u.dl, thumb, paint.corner(u, thumb), th.shade(?u.theme, u.theme.border, br.hovered, br.held));
+    }
+
+    # the lines in view, with the selection behind them
+    draw.push_clip(?u.dl, view);
+    val lo: usize = field.sel_lo(e);
+    val hi: usize = field.sel_hi(e);
+    var wk: Walk;
+    var l:  Line;
+    var n:  usize = 0;
+    for (step(u, b, w, ?wk, ?l)) {
+        val y: f32 = view.y - e.scroll.y + n::f32 * lh;
+        if (y + lh >= view.y && y <= view.y + view.h) {
+            # a selection running past the line's end shows a little past it
+            if (rs.focused && hi > lo && lo <= l.end && hi >= l.start) {
+                val a: f32 = x_of(u, b, l, lo);
+                var z: f32 = x_of(u, b, l, hi);
+                if (hi > l.end) { z = z + 4.0; }
+                draw.rect(?u.dl, geom.Rect{x: view.x + a, y: y, w: z - a, h: lh}, th.selection(?u.theme));
+            }
+            text.draw_line(?u.text, ?u.dl, u.theme.font, ?b.data[l.start], l.end - l.start, view.x, y, u.theme.text);
+        }
+        n = n + 1;
+    }
+
+    # preedit underlined at the caret, then the caret after it
+    if (rs.focused) {
+        val cx: f32 = view.x + x_of(u, b, cl, e.caret);
+        val ty: f32 = view.y - e.scroll.y + cy;
+        var px: f32 = 0.0;
+        if (u.in.preedit != nil) {
+            val pn: usize = str_len(u.in.preedit);
+            px = text.width_n(?u.text, u.theme.font, u.scale, u.in.preedit, pn);
+            draw.rect(?u.dl, geom.Rect{x: cx, y: ty, w: px, h: lh}, u.theme.raised);
+            text.draw_line(?u.text, ?u.dl, u.theme.font, u.in.preedit, pn, cx, ty, u.theme.text);
+            draw.rect(?u.dl, geom.Rect{x: cx, y: ty + lh - 1.0, w: px, h: 1.0}, u.theme.text);
+        }
+
+        val caret: geom.Rect = geom.Rect{x: cx + px, y: ty, w: 1.0, h: lh};
+        draw.rect(?u.dl, caret, u.theme.text);
+        ui.set_caret(u, caret);
+    }
+
+    draw.pop_clip(?u.dl);
+
+    ret rs;
+}
+
+# one frame of a text area 120 tall
+#[testing]
+fun frame(u: *ui.Ui, t: f64, s: probe.Step, b: *field.Buffer) ui.Response {
+    probe.begin(u, t, s);
+    val rs: ui.Response = textarea(u, "notes", b, layout.px(120.0));
+    ui.end(u);
+
+    ret rs;
+}
+
+test textarea__enter_inserts_and_down_moves_a_line {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var bytes: [32]u8;
+    bytes[0] = 'a';
+    bytes[1] = 'b';
+    bytes[2] = 0;
+    var b:  field.Buffer = field.buffer(?bytes[0], 32);
+    val r0: ui.Response  = frame(?u, 0.0, probe.at(1.0, 1.0), ?b);
+    val x:  f32          = r0.rect.x + 7.0;
+    val y:  f32          = r0.rect.y + 9.0;
+
+    frame(?u, 0.1, probe.at(x, y), ?b);
+    frame(?u, 0.2, probe.press(x, y), ?b);
+    val r3: ui.Response = frame(?u, 0.3, probe.release(x, y), ?b);
+    if (!r3.focused || ui.get[field.Edit](?u, r3.id).caret != 0) { ret 2; }
+
+    var keys: [1]io.Key;
+    keys[0] = io.Key{code: io.KEY_ENTER, mods: 0};
+    val r4: ui.Response = frame(?u, 0.4, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1}, ?b);
+    if (!r4.changed || b.len != 3 || bytes[0] != '\n') { ret 3; }
+
+    keys[0] = io.Key{code: io.KEY_UP, mods: 0};
+    val r5: ui.Response = frame(?u, 0.5, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1}, ?b);
+    if (ui.get[field.Edit](?u, r5.id).caret != 0) { ret 4; }
+
+    keys[0] = io.Key{code: io.KEY_DOWN, mods: 0};
+    val r6: ui.Response = frame(?u, 0.6, probe.Step{x: x, y: y, keys: ?keys[0], nkeys: 1}, ?b);
+    if (ui.get[field.Edit](?u, r6.id).caret != 1) { ret 5; }
+}

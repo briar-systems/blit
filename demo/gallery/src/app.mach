@@ -1,404 +1,435 @@
-# the blit gallery: one window showing every widget, layout and style
-# feature blit has, each section beside the code that builds it
+# the gallery's interface: every widget shown once, over the gallery's own state
 #
-# the screen is a dock space, the desk, and the gallery is a window docked
-# in it: a list of sections on the left, the chosen section's widgets in the
-# middle and its source on the right, in a read-only text area. each section
-# is a file of its own under src/sections, and the code shown is that file,
-# embedded, so what you read is what runs. a section that puts things
-# outside the gallery (windows, overlays, toasts) does it in a root hook
-# drawn every frame, so they stay up while another section is shown.
-#
-# a host with a window and a renderer makes a Gallery once and runs ui every
-# frame between blit.context.begin and end. script drives it headless
-# through blit.driver instead, visiting every section (see bin/main.mach).
+# frame draws a menu bar, three panels of basic controls, a dock holding
+# a few windows, and the floating windows, modal and toasts on top.
 
-use allo: std.allocator;
-use std.allocator.page;
 use std.types.bool.bool;
 use std.types.bool.false;
 use std.types.bool.true;
-use std.types.error.err;
-use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
 
-use blit.lib.blit;
+use blit.core;
+use w: blit.widgets;
+use blit.widgets.dock;
+use blit.widgets.menu;
+use blit.widgets.modal;
+use blit.widgets.plot;
+use blit.widgets.table;
+use blit.widgets.tabs;
+use blit.widgets.toast;
+use blit.widgets.tooltip;
+use blit.widgets.window;
 
-use gallery.sections.charts;
-use gallery.sections.controls;
-use gallery.sections.disabled;
-use gallery.sections.dnd;
-use gallery.sections.docking;
-use gallery.sections.icons;
-use gallery.sections.ids;
-use gallery.sections.inspector;
-use gallery.sections.keyboard;
-use gallery.sections.layout;
-use gallery.sections.lists;
-use gallery.sections.menus;
-use gallery.sections.modals;
-use gallery.sections.motion;
-use gallery.sections.overlays;
-use gallery.sections.shapes;
-use gallery.sections.style;
-use gallery.sections.tables;
-use gallery.sections.tabs;
-use gallery.sections.text;
-use gallery.sections.toasts;
-use gallery.sections.tooltips;
-use gallery.sections.trees;
-use gallery.sections.values;
-use gallery.sections.widgets;
-use gallery.sections.windows;
-
-# the code of each section, shown beside it
-#[embed("sections/widgets.mach")]
-val CODE_WIDGETS:   [_]u8;
-#[embed("sections/layout.mach")]
-val CODE_LAYOUT:    [_]u8;
-#[embed("sections/ids.mach")]
-val CODE_IDS:       [_]u8;
-#[embed("sections/controls.mach")]
-val CODE_CONTROLS:  [_]u8;
-#[embed("sections/values.mach")]
-val CODE_VALUES:    [_]u8;
-#[embed("sections/text.mach")]
-val CODE_TEXT:      [_]u8;
-#[embed("sections/lists.mach")]
-val CODE_LISTS:     [_]u8;
-#[embed("sections/trees.mach")]
-val CODE_TREES:     [_]u8;
-#[embed("sections/tables.mach")]
-val CODE_TABLES:    [_]u8;
-#[embed("sections/tabs.mach")]
-val CODE_TABS:      [_]u8;
-#[embed("sections/menus.mach")]
-val CODE_MENUS:     [_]u8;
-#[embed("sections/windows.mach")]
-val CODE_WINDOWS:   [_]u8;
-#[embed("sections/docking.mach")]
-val CODE_DOCKING:   [_]u8;
-#[embed("sections/modals.mach")]
-val CODE_MODALS:    [_]u8;
-#[embed("sections/overlays.mach")]
-val CODE_OVERLAYS:  [_]u8;
-#[embed("sections/toasts.mach")]
-val CODE_TOASTS:    [_]u8;
-#[embed("sections/tooltips.mach")]
-val CODE_TOOLTIPS:  [_]u8;
-#[embed("sections/dnd.mach")]
-val CODE_DND:       [_]u8;
-#[embed("sections/charts.mach")]
-val CODE_CHARTS:    [_]u8;
-#[embed("sections/icons.mach")]
-val CODE_ICONS:     [_]u8;
-#[embed("sections/shapes.mach")]
-val CODE_SHAPES:    [_]u8;
-#[embed("sections/style.mach")]
-val CODE_STYLE:     [_]u8;
-#[embed("sections/motion.mach")]
-val CODE_MOTION:    [_]u8;
-#[embed("sections/keyboard.mach")]
-val CODE_KEYBOARD:  [_]u8;
-#[embed("sections/disabled.mach")]
-val CODE_DISABLED:  [_]u8;
-#[embed("sections/inspector.mach")]
-val CODE_INSPECTOR: [_]u8;
-
-# how many sections there are
-pub val COUNT: usize = 26;
-
-# the gallery window's title and key
-val TITLE: str = "blit gallery";
-
-# bytes the code view holds, more than the longest section's file
-val CODE_CAP: usize = 32768;
-
-# one section of the gallery
+# everything the gallery's widgets edit
 # ---
-# name:  what the list of sections calls it
-# show:  draws its widgets in the gallery's middle column
-# root:  draws what it keeps outside the gallery, every frame, nil for none
-# user:  its state, handed to show and root
-# code:  its source
-# len:   bytes of source
-# moves: it animates on its own, so it asks for frames while shown and idle
-rec Section {
-    name:  str;
-    show:  fun(*blit.context.Context, ptr);
-    root:  fun(*blit.context.Context, ptr);
-    user:  ptr;
-    code:  *u8;
-    len:   usize;
-    moves: bool;
+# quit:    the quit item was chosen
+# about:   the about dialog is open
+# inspect: the inspector window is open
+# presses: times the button was pressed
+# enabled: the check box
+# compact: the toggle
+# volume:  the first slider
+# steps:   the stepped slider
+# amount:  the number field
+# align:   the segmented choice
+# view:    the radio choice
+# size:    the select choice
+# tab:     the shown tab
+# item:    the list selection
+# name:    the name field's bytes
+# nbuf:    the name field's buffer
+# secret:  the password field's bytes
+# pw:      the password field's buffer
+# notes:   the text area's bytes
+# tbuf:    the text area's buffer
+# tint:    the color picker's color
+# pan:     the canvas's offset
+# zoom:    the canvas's scale
+# mark:    the canvas marker, in canvas units
+# toasts:  posted notifications
+pub rec App {
+    quit:    bool;
+    about:   bool;
+    inspect: bool;
+    presses: u32;
+    enabled: bool;
+    compact: bool;
+    volume:  f32;
+    steps:   f32;
+    amount:  f32;
+    align:   usize;
+    view:    usize;
+    size:    usize;
+    tab:     usize;
+    item:    usize;
+    name:    [64]u8;
+    nbuf:    w.Buffer;
+    secret:  [32]u8;
+    pw:      w.Buffer;
+    notes:   [256]u8;
+    tbuf:    w.Buffer;
+    tint:    core.Color;
+    pan:     core.Vec2;
+    zoom:    f32;
+    mark:    core.Vec2;
+    toasts:  toast.Toasts;
 }
 
-# every section's state
-rec States {
-    widgets:   widgets.State;
-    layout:    layout.State;
-    ids:       ids.State;
-    controls:  controls.State;
-    values:    values.State;
-    text:      text.State;
-    lists:     lists.State;
-    trees:     trees.State;
-    tables:    tables.State;
-    tabs:      tabs.State;
-    menus:     menus.State;
-    windows:   windows.State;
-    docking:   docking.State;
-    modals:    modals.State;
-    overlays:  overlays.State;
-    toasts:    toasts.State;
-    tooltips:  tooltips.State;
-    dnd:       dnd.State;
-    charts:    charts.State;
-    icons:     icons.State;
-    shapes:    shapes.State;
-    style:     style.State;
-    motion:    motion.State;
-    keyboard:  keyboard.State;
-    disabled:  disabled.State;
-    inspector: inspector.State;
-}
-
-# the gallery, kept across frames
+# seed the gallery's state
 # ---
-# secs:  the sections, in the order the list shows them
-# names: their names, for the list
-# nav:   the list of sections, its selection the section shown
-# shown: the section whose code the code view holds, COUNT for none yet
-# code:  the code view's text
-# buf:   the bytes the code view's text lives in
-# view:  the code view's wrapped rows and scroll
-# body:  the middle column's scroll state
-# insp:  the interface inspector
-# st:    every section's state
-pub rec Gallery {
-    secs:  [26]Section;
-    names: [26]str;
-    nav:   blit.list.List;
-    shown: usize;
-    code:  blit.field.Field;
-    buf:   *u8;
-    view:  blit.textarea.TextArea;
-    body:  blit.widget.Scroll;
-    insp:  blit.inspect.Inspector;
-    st:    States;
+# s: the state to seed
+pub fun init(s: *App) {
+    s.inspect = true;
+    s.enabled = true;
+    s.volume  = 0.4;
+    s.steps   = 2.0;
+    s.amount  = 12.0;
+
+    s.nbuf = w.buffer(?s.name[0], 64);
+    s.pw   = w.buffer(?s.secret[0], 32);
+    s.tbuf = w.buffer(?s.notes[0], 256);
+
+    s.tint = core.rgba(1.0, 0.0, 1.0, 1.0);
+    s.zoom = 1.0;
+    s.mark = core.Vec2{x: 72.0, y: 40.0};
 }
 
-# a section of the table
-fun sec(name: str, show: fun(*blit.context.Context, ptr), root: fun(*blit.context.Context, ptr), user: ptr, code: *u8, len: usize) Section {
-    ret Section{name: name, show: show, root: root, user: user, code: code, len: len, moves: false};
+# one row of the table
+# ---
+# name: the first column
+# size: the second column
+# kind: the third column
+rec Entry {
+    name: str;
+    size: str;
+    kind: str;
 }
 
-# set the gallery up: every section's state and the table that lists them
-pub fun make(g: *Gallery, a: *allo.Allocator) bool {
-    val r: res[*u8, allo.Error] = allo.allocate[u8](a, CODE_CAP);
-    if (sel r.err) { ret false; }
-    g.buf = r.ok;
-    blit.field.init(?g.code, g.buf, CODE_CAP, 0, nil);
-    g.code.flags = blit.field.READ_ONLY | blit.field.LINES;
-    blit.textarea.init(?g.view, a);
-    blit.inspect.init(?g.insp, a);
-    g.shown = COUNT;
+val ALIGNS: [3]str = [3]str{"left", "center", "right"};
+val SIZES:  [4]str = [4]str{"small", "medium", "large", "huge"};
+val ITEMS:  [6]str = [6]str{"alpha", "beta", "gamma", "delta", "epsilon", "zeta"};
 
-    val s: *States = ?g.st;
-    widgets.init(?s.widgets);
-    layout.init(?s.layout);
-    ids.init(?s.ids, a);
-    controls.init(?s.controls);
-    values.init(?s.values);
-    text.init(?s.text, a);
-    lists.init(?s.lists);
-    trees.init(?s.trees);
-    tables.init(?s.tables);
-    tabs.init(?s.tabs);
-    menus.init(?s.menus);
-    windows.init(?s.windows);
-    docking.init(?s.docking);
-    modals.init(?s.modals);
-    overlays.init(?s.overlays);
-    toasts.init(?s.toasts, a);
-    tooltips.init(?s.tooltips);
-    dnd.init(?s.dnd);
-    charts.init(?s.charts);
-    icons.init(?s.icons);
-    shapes.init(?s.shapes, a);
-    style.init(?s.style);
-    motion.init(?s.motion);
-    keyboard.init(?s.keyboard);
-    disabled.init(?s.disabled);
-    inspector.init(?s.inspector, ?g.insp);
+val WAVE: [16]f32 = [16]f32{0.2, 0.5, 0.4, 0.8, 0.6, 0.9, 0.3, 0.5, 0.7, 0.4, 0.6, 1.0, 0.8, 0.5, 0.6, 0.3};
 
-    g.secs[0]  = sec("Widgets", widgets.show, nil, (?s.widgets)::ptr, ?CODE_WIDGETS[0], $length_of(CODE_WIDGETS));
-    g.secs[1]  = sec("Layout", layout.show, nil, (?s.layout)::ptr, ?CODE_LAYOUT[0], $length_of(CODE_LAYOUT));
-    g.secs[2]  = sec("Ids and state", ids.show, nil, (?s.ids)::ptr, ?CODE_IDS[0], $length_of(CODE_IDS));
-    g.secs[3]  = sec("Controls", controls.show, nil, (?s.controls)::ptr, ?CODE_CONTROLS[0], $length_of(CODE_CONTROLS));
-    g.secs[4]  = sec("Values and colour", values.show, nil, (?s.values)::ptr, ?CODE_VALUES[0], $length_of(CODE_VALUES));
-    g.secs[5]  = sec("Text", text.show, nil, (?s.text)::ptr, ?CODE_TEXT[0], $length_of(CODE_TEXT));
-    g.secs[6]  = sec("Lists", lists.show, nil, (?s.lists)::ptr, ?CODE_LISTS[0], $length_of(CODE_LISTS));
-    g.secs[7]  = sec("Trees", trees.show, nil, (?s.trees)::ptr, ?CODE_TREES[0], $length_of(CODE_TREES));
-    g.secs[8]  = sec("Tables", tables.show, nil, (?s.tables)::ptr, ?CODE_TABLES[0], $length_of(CODE_TABLES));
-    g.secs[9]  = sec("Tabs", tabs.show, nil, (?s.tabs)::ptr, ?CODE_TABS[0], $length_of(CODE_TABS));
-    g.secs[10] = sec("Menus", menus.show, nil, (?s.menus)::ptr, ?CODE_MENUS[0], $length_of(CODE_MENUS));
-    g.secs[11] = sec("Windows", windows.show, windows.root, (?s.windows)::ptr, ?CODE_WINDOWS[0], $length_of(CODE_WINDOWS));
-    g.secs[12] = sec("Docking", docking.show, docking.root, (?s.docking)::ptr, ?CODE_DOCKING[0], $length_of(CODE_DOCKING));
-    g.secs[13] = sec("Modals", modals.show, nil, (?s.modals)::ptr, ?CODE_MODALS[0], $length_of(CODE_MODALS));
-    g.secs[14] = sec("Overlays", overlays.show, overlays.root, (?s.overlays)::ptr, ?CODE_OVERLAYS[0], $length_of(CODE_OVERLAYS));
-    g.secs[15] = sec("Toasts", toasts.show, toasts.root, (?s.toasts)::ptr, ?CODE_TOASTS[0], $length_of(CODE_TOASTS));
-    g.secs[16] = sec("Tooltips", tooltips.show, nil, (?s.tooltips)::ptr, ?CODE_TOOLTIPS[0], $length_of(CODE_TOOLTIPS));
-    g.secs[17] = sec("Drag and drop", dnd.show, nil, (?s.dnd)::ptr, ?CODE_DND[0], $length_of(CODE_DND));
-    g.secs[18] = sec("Charts", charts.show, nil, (?s.charts)::ptr, ?CODE_CHARTS[0], $length_of(CODE_CHARTS));
-    g.secs[19] = sec("Icons", icons.show, nil, (?s.icons)::ptr, ?CODE_ICONS[0], $length_of(CODE_ICONS));
-    g.secs[20] = sec("Shapes and paths", shapes.show, nil, (?s.shapes)::ptr, ?CODE_SHAPES[0], $length_of(CODE_SHAPES));
-    g.secs[21] = sec("Style and themes", style.show, nil, (?s.style)::ptr, ?CODE_STYLE[0], $length_of(CODE_STYLE));
-    g.secs[22] = sec("Animation", motion.show, nil, (?s.motion)::ptr, ?CODE_MOTION[0], $length_of(CODE_MOTION));
-    g.secs[23] = sec("Keyboard", keyboard.show, nil, (?s.keyboard)::ptr, ?CODE_KEYBOARD[0], $length_of(CODE_KEYBOARD));
-    g.secs[24] = sec("Disabled", disabled.show, nil, (?s.disabled)::ptr, ?CODE_DISABLED[0], $length_of(CODE_DISABLED));
-    g.secs[25] = sec("Inspector", inspector.show, nil, (?s.inspector)::ptr, ?CODE_INSPECTOR[0], $length_of(CODE_INSPECTOR));
+val COLS: [3]table.Column = [3]table.Column{
+    table.Column{title: "name", width: 120.0, min: 40.0},
+    table.Column{title: "size", width: 70.0, min: 40.0},
+    table.Column{title: "kind", width: 70.0, min: 40.0}
+};
 
-    # the busy progress bar runs for as long as it is drawn
-    g.secs[3].moves = true;
+val ROWS: [6]Entry = [6]Entry{
+    Entry{name: "readme.txt", size: "2 KB", kind: "text"},
+    Entry{name: "logo.png", size: "18 KB", kind: "image"},
+    Entry{name: "main.mach", size: "4 KB", kind: "source"},
+    Entry{name: "notes.md", size: "1 KB", kind: "text"},
+    Entry{name: "song.ogg", size: "3 MB", kind: "audio"},
+    Entry{name: "build.log", size: "9 KB", kind: "text"}
+};
 
-    var k: usize = 0;
-    for (k < COUNT) {
-        g.names[k] = g.secs[k].name;
-        k          = k + 1;
+# draw the whole interface for one frame
+# ---
+# u: the ui
+# s: the gallery's state
+pub fun frame(u: *core.Ui, s: *App) {
+    menus(u, s);
+
+    controls(u, s);
+    texts(u, s);
+    data(u, s);
+
+    docked(u, s);
+    floating(u, s);
+
+    about(u, s);
+    toast.show(u, ?s.toasts);
+}
+
+# the menu bar
+# ---
+# u: the ui
+# s: the gallery's state
+fun menus(u: *core.Ui, s: *App) {
+    val ctrl: u8       = core.io.MOD_CTRL;
+    val bar:  menu.Bar = menu.begin_bar(u);
+
+    val file: menu.Menu = menu.begin(u, "File");
+    if (menu.item(u, "New", menu.keys('N', ctrl)).clicked)  { toast.post(?s.toasts, "new", 3.0, u.time); }
+    if (menu.item(u, "Open", menu.keys('O', ctrl)).clicked) { toast.post(?s.toasts, "open", 3.0, u.time); }
+    if (menu.item(u, "Save", menu.keys('S', ctrl)).clicked) { toast.post(?s.toasts, "saved", 3.0, u.time); }
+    menu.separator(u);
+    if (menu.item(u, "Quit", menu.keys('Q', ctrl)).clicked) { s.quit = true; }
+    menu.end(u, file);
+
+    val view: menu.Menu = menu.begin(u, "View");
+    if (menu.item(u, "Inspector", menu.keys('I', ctrl)).clicked) { s.inspect = !s.inspect; }
+    val theme: menu.Menu = menu.begin(u, "Theme");
+    if (menu.item(u, "Dark", menu.NONE).clicked)  { u.theme = core.theme.dark(); }
+    if (menu.item(u, "Light", menu.NONE).clicked) { u.theme = core.theme.light(); }
+    menu.end(u, theme);
+    menu.end(u, view);
+
+    val help: menu.Menu = menu.begin(u, "Help");
+    if (menu.item(u, "About", menu.NONE).clicked) { s.about = true; }
+    menu.end(u, help);
+
+    menu.end_bar(u, bar);
+}
+
+# buttons, toggles, sliders and choices
+# ---
+# u: the ui
+# s: the gallery's state
+fun controls(u: *core.Ui, s: *App) {
+    core.layout.put(u, core.Rect{x: 16.0, y: 36.0, w: 360.0, h: 0.0});
+    val p: w.Panel = w.begin_panel(u, "controls");
+    w.label(u, "Controls");
+
+    val b: core.Response = w.button(u, "press");
+    if (b.clicked) { s.presses = s.presses + 1; }
+    tooltip.show(u, b, "a plain button with a tooltip");
+
+    w.check(u, "enabled", ?s.enabled);
+    w.toggle(u, "compact", ?s.compact);
+    w.slider(u, "volume", ?s.volume, w.Range{lo: 0.0, hi: 1.0, places: 2});
+    w.slider(u, "steps", ?s.steps, w.Range{lo: 1.0, hi: 8.0, step: 1.0});
+    w.number(u, "amount", ?s.amount, w.Range{lo: 0.0, hi: 100.0, step: 1.0});
+    w.separator(u);
+
+    w.segmented(u, ?ALIGNS[0], 3, ?s.align);
+    core.layout.row(u);
+    w.radio(u, "list", ?s.view, 0);
+    w.radio(u, "grid", ?s.view, 1);
+    core.layout.end(u);
+
+    w.progress(u, s.volume, "progress");
+
+    val sec: w.Section = w.begin_section(u, "more");
+    if (sec.open) { w.paragraph(u, "a section folds its content away. this one holds a paragraph that wraps to the panel's width."); }
+    w.end_section(u, sec);
+
+    w.end_panel(u, p);
+}
+
+# text entry and pickers
+# ---
+# u: the ui
+# s: the gallery's state
+fun texts(u: *core.Ui, s: *App) {
+    core.layout.put(u, core.Rect{x: 392.0, y: 36.0, w: 360.0, h: 0.0});
+    val p:  w.Panel   = w.begin_panel(u, "text");
+    val tb: tabs.Tabs = tabs.begin(u, "tabs", ?s.tab);
+    tabs.tab(u, ?tb, "fields", false);
+    tabs.tab(u, ?tb, "notes", false);
+    tabs.end(u, ?tb);
+
+    if (s.tab == 0) {
+        w.field(u, "name", ?s.nbuf, "type here");
+        w.field_with(u, "password", ?s.pw, w.Options{hint: "at most 16", masked: true, max: 16});
+        w.select(u, "size", ?s.size, ?SIZES[0], 4);
+
+        core.layout.row(u);
+        val a: core.Response = w.button(u, "notify");
+        if (a.clicked) { toast.post(?s.toasts, "hello from a toast", 4.0, u.time); }
+        val d: core.Response = w.button(u, "dialog");
+        if (d.clicked) { s.about = true; }
+        w.color.swatch(u, "primary", u.theme.primary);
+        w.color.swatch(u, "secondary", u.theme.secondary);
+        w.color.swatch(u, "tertiary", core.color.with_alpha(u.theme.tertiary, 0.5));
+        core.layout.end(u);
     }
-    g.nav.selected = 0;
-    ret true;
+    if (s.tab == 1) { w.textarea(u, "notes", ?s.tbuf, core.layout.px(u.theme.unit * 5.0)); }
+
+    w.end_panel(u, p);
 }
 
-# release what the gallery allocated
-pub fun unmake(g: *Gallery, a: *allo.Allocator) bool {
-    var ok: bool            = true;
-    val f1: err[allo.Error] = allo.deallocate[u8](a, g.buf, CODE_CAP);
-    if (sel f1.err) { ok = false; }
-    val f2: err[allo.Error] = blit.textarea.free(?g.view);
-    if (sel f2.err) { ok = false; }
-    val f3: err[allo.Error] = blit.inspect.free(?g.insp);
-    if (sel f3.err)                 { ok = false; }
-    if (!text.free(?g.st.text))     { ok = false; }
-    if (!ids.free(?g.st.ids))       { ok = false; }
-    if (!toasts.free(?g.st.toasts)) { ok = false; }
-    if (!shapes.free(?g.st.shapes)) { ok = false; }
-    ret ok;
-}
+# a list with a context menu, a table and a sparkline
+# ---
+# u: the ui
+# s: the gallery's state
+fun data(u: *core.Ui, s: *App) {
+    core.layout.put(u, core.Rect{x: 768.0, y: 36.0, w: 360.0, h: 0.0});
+    val p: w.Panel = w.begin_panel(u, "data");
 
-# put a section's source in the code view
-fun load_code(g: *Gallery, k: usize) {
-    val s: *Section = ?g.secs[k];
-    var n: usize    = s.len;
-    if (n > CODE_CAP - 1) { n = CODE_CAP - 1; }
-    var i: usize = 0;
-    for (i < n) {
-        g.buf[i] = s.code[i];
-        i        = i + 1;
+    val li: core.Response = w.list(u, "items", ?ITEMS[0], 6, ?s.item, core.layout.px(u.theme.unit * 4.0));
+    val cm: menu.Menu     = menu.begin_context(u, li);
+    menu.item(u, "Rename", menu.NONE);
+    menu.item(u, "Duplicate", menu.NONE);
+    menu.separator(u);
+    menu.item(u, "Delete", menu.NONE);
+    menu.end(u, cm);
+
+    var t: table.Table = table.begin(u, "files", ?COLS[0], 3, 6, core.layout.px(u.theme.unit * 5.0));
+    for (table.next(u, ?t)) {
+        val e: Entry = ROWS[t.rows.index];
+        core.ui.label_in(u, e.name, table.cell(u, ?t, 0), u.theme.text);
+        core.ui.label_in(u, e.size, table.cell(u, ?t, 1), u.theme.muted);
+        core.ui.label_in(u, e.kind, table.cell(u, ?t, 2), u.theme.muted);
     }
-    g.buf[n] = 0;
+    table.end(u, ?t);
 
-    # the field is read-only, so the text goes in under it, as set would
-    # type it, and its revision moves so the view lays it out again
-    var chars: usize = 0;
-    i = 0;
-    for (i < n) {
-        if ((g.buf[i] & 0xC0u8) != 0x80u8) { chars = chars + 1; }
+    plot.sparkline(u, ?WAVE[0], 16, u.theme.unit * 2.0);
+
+    w.end_panel(u, p);
+}
+
+# the dock and the windows it starts with
+# ---
+# u: the ui
+# s: the gallery's state
+fun docked(u: *core.Ui, s: *App) {
+    val space: u64 = dock.space(u, "dock", core.Rect{x: 16.0, y: 400.0, w: 736.0, h: 380.0});
+
+    # first run: split it and seat the windows
+    if (dock.empty(u, space)) {
+        val left:  u64 = dock.root(u, space);
+        val right: u64 = dock.split(u, left, dock.Side.right{}, 0.4);
+        dock.add(u, left, core.ui.id(u, "Color"));
+        dock.add(u, left, core.ui.id(u, "Help"));
+        dock.add(u, right, core.ui.id(u, "Plot"));
+        dock.select(u, core.ui.id(u, "Color"));
+    }
+
+    val at: window.Window = window.Window{rect: core.Rect{x: 784.0, y: 600.0, w: 280.0, h: 180.0}};
+
+    val color: window.Win = window.begin(u, "Color", at);
+    if (color.open) {
+        w.color.picker(u, "tint", ?s.tint, true);
+        core.layout.row(u);
+        w.color.swatch(u, "picked", s.tint);
+        w.label(u, "picked");
+        core.layout.end(u);
+    }
+    window.end(u, color);
+
+    val help: window.Win = window.begin(u, "Help", at);
+    if (help.open) {
+        w.paragraph(u, "drag a tab or a window's title bar over the dock to see its drop zones. release over a zone to dock, or a tab away from them to float it. hold shift to move a window without docking. windows resize from any edge.");
+    }
+    window.end(u, help);
+
+    val chart: window.Win = window.begin(u, "Plot", at);
+    if (chart.open) {
+        var pl: plot.Plot = plot.begin(u, "wave", core.layout.fill(), plot.Axes{grid: true});
+        plot.bars(u, ?pl, plot.f32s(?WAVE[0], 16));
+        plot.line(u, ?pl, plot.f32s(?WAVE[0], 16));
+        plot.end(u, ?pl);
+    }
+    window.end(u, chart);
+}
+
+# the canvas and inspector windows, floating
+# ---
+# u: the ui
+# s: the gallery's state
+fun floating(u: *core.Ui, s: *App) {
+    val cw: window.Win = window.begin(u, "Canvas", window.Window{rect: core.Rect{x: 784.0, y: 560.0, w: 280.0, h: 220.0}});
+    if (cw.open) { canvas(u, s); }
+    window.end(u, cw);
+
+    val iw: window.Win = window.begin(u, "Inspector", window.Window{rect: core.Rect{x: 784.0, y: 400.0, w: 280.0, h: 140.0}, open: ?s.inspect});
+    if (iw.open) { inspector(u, s); }
+    window.end(u, iw);
+}
+
+# live facts about the ui
+# ---
+# u: the ui
+# s: the gallery's state
+fun inspector(u: *core.Ui, s: *App) {
+    var buf: [core.text.NUMBER]u8;
+    fact(u, "frame", core.text.number(?buf, u.frame::f64, 0));
+    fact(u, "pointer x", core.text.number(?buf, u.mouse.x::f64, 0));
+    fact(u, "pointer y", core.text.number(?buf, u.mouse.y::f64, 0));
+    fact(u, "presses", core.text.number(?buf, s.presses::f64, 0));
+}
+
+# a label and its value on one row
+# ---
+# u:     the ui
+# name:  the label
+# value: the value
+fun fact(u: *core.Ui, name: str, value: str) {
+    core.layout.row(u);
+    core.layout.width(u, core.layout.frac(0.5));
+    w.label(u, name);
+    w.label(u, value);
+    core.layout.end(u);
+}
+
+# a canvas: drag to pan, wheel to zoom, and a marker claimed inside it that drags on its own
+# ---
+# u: the ui
+# s: the gallery's state
+fun canvas(u: *core.Ui, s: *App) {
+    val c: w.Canvas  = w.begin_canvas(u, "view", core.layout.fill(), core.layout.fill());
+    val r: core.Rect = c.rect;
+
+    # zoom about the pointer
+    if (c.wheel.y != 0.0) {
+        val k: f32 = core.geom.clamp(s.zoom * (1.0 + core.ui.take_wheel(u, r).y * 0.1), 0.25, 8.0);
+        s.pan.x = c.mouse.x - (c.mouse.x - s.pan.x) * k / s.zoom;
+        s.pan.y = c.mouse.y - (c.mouse.y - s.pan.y) * k / s.zoom;
+        s.zoom  = k;
+    }
+
+    # any button pans
+    if (c.down != 0) {
+        s.pan.x = s.pan.x + c.delta.x;
+        s.pan.y = s.pan.y + c.delta.y;
+    }
+
+    core.draw.rect(?u.dl, r, u.theme.background);
+    checks(u, r, s);
+
+    # the marker, its own claim above the canvas
+    val at: core.Vec2     = core.Vec2{x: r.x + s.pan.x + s.mark.x * s.zoom, y: r.y + s.pan.y + s.mark.y * s.zoom};
+    val mr: core.Rect     = core.Rect{x: at.x - 6.0, y: at.y - 6.0, w: 12.0, h: 12.0};
+    val rs: core.Response = core.interact(u, core.ui.id(u, "mark"), mr, core.Sense{drag: true});
+    if (rs.held) {
+        s.mark.x = s.mark.x + rs.drag.x / s.zoom;
+        s.mark.y = s.mark.y + rs.drag.y / s.zoom;
+    }
+
+    core.draw.circle(?u.dl, at, 6.0, u.theme.primary);
+    if (rs.hovered || rs.held) { core.draw.ring(?u.dl, at, 8.0, 1.0, u.theme.text); }
+
+    w.end_canvas(u, c);
+}
+
+# a scattered grid of squares under the canvas's pan and zoom
+# ---
+# u: the ui
+# r: the canvas
+# s: the gallery's state
+fun checks(u: *core.Ui, r: core.Rect, s: *App) {
+    val step: f32 = 16.0 * s.zoom;
+
+    var i: i32 = -1;
+    for (i < 64) {
+        var j: i32 = -1;
+        for (j < 64) {
+            if (((i * 7 + j * 13) % 5) == 0) {
+                val x: f32 = r.x + s.pan.x + i::f32 * step;
+                val y: f32 = r.y + s.pan.y + j::f32 * step;
+                core.draw.rect(?u.dl, core.Rect{x: x, y: y, w: step - 1.0, h: step - 1.0}, u.theme.raised);
+            }
+            j = j + 1;
+        }
         i = i + 1;
     }
-    g.code.len           = n;
-    g.code.chars         = chars;
-    g.code.caret         = 0;
-    g.code.anchor        = 0;
-    g.code.first         = 0;
-    g.code.rev           = g.code.rev + 1;
-    g.view.scroll.offset = 0.0::f32;
-    g.shown              = k;
 }
 
-# the gallery's body: sections, the chosen one's widgets and its code
-fun body(ctx: *blit.context.Context, g: *Gallery, h: f32) {
-    val r:   blit.context.Area = blit.widget.place(ctx, blit.layout.fill(1.0::f32), blit.layout.fixed(h), 0.0::f32, h);
-    val gap: f32               = blit.widget.row_gap(ctx);
-    val nav: f32               = blit.context.px(ctx, 170.0::f32);
-    val mid: f32               = (r.x1 - r.x0 - nav - gap * 2.0::f32) * 0.5::f32;
-    val x1:  f32               = r.x0 + nav;
-    val x2:  f32               = x1 + gap;
-    val x3:  f32               = x2 + mid;
-    val x4:  f32               = x3 + gap;
-
-    blit.context.push_layout(ctx, blit.layout.column(r.x0, r.y0, nav, h, gap));
-    blit.list.show(ctx, "sections", ?g.nav, blit.list.rows(?g.names[0], COUNT), h);
-    blit.context.pop_layout(ctx);
-    if (g.nav.selected >= COUNT) { g.nav.selected = 0; }
-    val k: usize = g.nav.selected;
-
-    blit.context.push_layout(ctx, blit.layout.column(x2, r.y0, mid, h, gap));
-    blit.context.push_id_str(ctx, g.secs[k].name);
-    val sc: blit.widget.ScrollArea = blit.widget.begin_scroll(ctx, "demo", ?g.body, h);
-    g.secs[k].show(ctx, g.secs[k].user);
-    blit.widget.end_scroll(ctx, ?g.body, sc);
-    blit.context.pop_id(ctx);
-    blit.context.pop_layout(ctx);
-
-    if (g.shown != k) { load_code(g, k); }
-    blit.context.push_layout(ctx, blit.layout.column(x4, r.y0, r.x1 - x4, h, gap));
-    blit.textarea.text_area(ctx, "code", ?g.code, ?g.view, h);
-    blit.context.pop_layout(ctx);
-}
-
-# one frame of the gallery
-pub fun ui(ctx: *blit.context.Context, user: ptr) {
-    val g: *Gallery = user::*Gallery;
-
-    # the desk: a dock space over the screen, holding the gallery until a
-    # section docks more beside it
-    val desk: u64 = blit.context.id_of(ctx, "desk");
-    if (blit.dock.empty(ctx, desk)) { blit.dock.add(ctx, blit.dock.root(ctx, desk), blit.context.id_of(ctx, TITLE)); }
-    blit.dock.space(ctx, "desk", blit.context.free_area(ctx));
-
-    val wa: blit.widget.WindowArea = blit.widget.begin_window(ctx, blit.widget.window(TITLE, 0.0::f32, 0.0::f32, ctx.sw, ctx.sh));
-    if (wa.body != 0) { body(ctx, g, wa.scroll.h); }
-    blit.widget.end_window(ctx, wa);
-
-    var k: usize = 0;
-    for (k < COUNT) {
-        if (g.secs[k].root != nil) { g.secs[k].root(ctx, g.secs[k].user); }
-        k = k + 1;
+# the about dialog
+# ---
+# u: the ui
+# s: the gallery's state
+fun about(u: *core.Ui, s: *App) {
+    val md: modal.Modal = modal.begin(u, "About", ?s.about);
+    if (md.open) {
+        w.paragraph(u, "blit is a minimal immediate-mode ui toolkit written in mach.");
+        val ok: core.Response = w.button(u, "close");
+        if (ok.clicked) { s.about = false; }
     }
-
-    # last, so it reads the whole frame
-    blit.inspect.show(ctx, ?g.insp);
-}
-
-# the id of the row the list of sections shows section k on
-pub fun nav_row(d: *blit.driver.Driver, k: usize) u64 {
-    ret blit.id.child_int(blit.driver.find(d, "blit gallery/sections"), k::u64);
-}
-
-# visit every section, settling each, then come back to the first: true
-# when every section was drawn whole with no id drawn twice, and every
-# section that does not move came to rest
-pub fun script(d: *blit.driver.Driver, g: *Gallery) bool {
-    blit.driver.step(d);
-    blit.driver.settle(d);
-    var k: usize = 0;
-    for (k < COUNT) {
-        val row: u64 = nav_row(d, k);
-        if (!blit.driver.click(d, row)) { ret false; }
-        val ran: usize = blit.driver.settle(d);
-        if (ran == blit.driver.SETTLE_MAX && !g.secs[k].moves) { ret false; }
-        blit.driver.step(d);
-        if (g.nav.selected != k)                  { ret false; }
-        if (blit.context.ok(?d.ctx) == 0)         { ret false; }
-        if (blit.context.collisions(?d.ctx) != 0) { ret false; }
-        k = k + 1;
-    }
-    if (!blit.driver.click(d, nav_row(d, 0))) { ret false; }
-    blit.driver.settle(d);
-    blit.driver.leave(d);
-    blit.driver.step(d);
-    ret g.nav.selected == 0;
+    modal.end(u, md);
 }

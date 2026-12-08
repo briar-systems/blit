@@ -1,0 +1,222 @@
+# toasts: short notices stacked at the bottom right that fade out on their own
+#
+# the caller owns a Toasts and posts into it, and the text is copied into
+# fixed buffers, so nothing allocates. show draws the live ones, newest at the
+# bottom, each fading in and out over FADE seconds. a click dismisses one.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.layer;
+use blit.core.text;
+use blit.core.ui;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use allo: std.allocator;
+use std.memory;
+
+# most toasts shown at once, and the longest text one holds in bytes
+pub val COUNT: usize = 8;
+pub val TEXT:  usize = 128;
+
+# seconds a toast takes to fade in and out
+pub val FADE: f64 = 0.25;
+
+# widest a toast grows before its text wraps
+pub val WIDTH: f32 = 320.0;
+
+# one posted notice
+# ---
+# text:  its text, nul terminated
+# len:   its text length in bytes
+# start: when it was posted
+# until: when it expires
+# live:  it is showing
+rec Toast {
+    text:  [TEXT]u8;
+    len:   usize;
+    start: f64;
+    until: f64;
+    live:  bool;
+}
+
+# the caller's set of toasts
+# ---
+# items: every slot, live or not
+pub rec Toasts {
+    items: [COUNT]Toast;
+}
+
+# post s for seconds from now, replacing the oldest toast when all are live
+# ---
+# t:       the toasts to post into
+# s:       the text, cut to fit TEXT
+# seconds: how long it shows
+# now:     the current time
+pub fun post(t: *Toasts, s: str, seconds: f32, now: f64) {
+    # first free slot, or the oldest
+    var at: usize = 0;
+    var i:  usize = 0;
+    for (i < COUNT) {
+        if (!t.items[i].live) {
+            at = i;
+            brk;
+        }
+        if (t.items[i].start < t.items[at].start) { at = i; }
+        i = i + 1;
+    }
+
+    # cut long text on a utf-8 boundary
+    val e: *Toast = ?t.items[at];
+    var n: usize  = str_len(s);
+    if (n > TEXT - 1) {
+        n = TEXT - 1;
+        for (n > 0 && (s[n] & 0xC0) == 0x80) { n = n - 1; }
+    }
+
+    memory.copy[u8](?e.text[0], s, n);
+    e.text[n] = 0;
+    e.len     = n;
+    e.start   = now;
+    e.until   = now + seconds::f64;
+    e.live    = true;
+}
+
+# how many toasts are live
+# ---
+# t:   the toasts to count
+# ret: the live count
+pub fun count(t: *Toasts) usize {
+    var n: usize = 0;
+    var i: usize = 0;
+    for (i < COUNT) {
+        if (t.items[i].live) { n = n + 1; }
+        i = i + 1;
+    }
+
+    ret n;
+}
+
+# the newest live toast not yet drawn
+# ---
+# t:    the toasts to search
+# done: a bit per slot already drawn
+# ret:  its slot, or COUNT when none is left
+fun newest(t: *Toasts, done: u32) usize {
+    var best: usize = COUNT;
+    var i:    usize = 0;
+    for (i < COUNT) {
+        val e:     *Toast = ?t.items[i];
+        val drawn: bool   = (done & (1u32 << i::u32)) != 0;
+        if (e.live && !drawn && (best == COUNT || e.start > t.items[best].start)) { best = i; }
+        i = i + 1;
+    }
+
+    ret best;
+}
+
+# draw the live toasts stacked up from the bottom right corner
+# ---
+# u: the ui to draw into
+# t: the toasts to draw, expired and clicked ones made dead
+pub fun show(u: *ui.Ui, t: *Toasts) {
+    val base: u64   = bid.of_int(bid.of(bid.ROOT, "#toast"), t::usize::u64);
+    val pad:  f32   = u.theme.pad;
+    val k:    f32   = u.scale;
+    var y:    f32   = u.screen.y + u.screen.h - pad;
+    var wake: f64   = 0.0;
+    var i:    usize = 0;
+
+    # expire
+    for (i < COUNT) {
+        if (t.items[i].live && u.time >= t.items[i].until) { t.items[i].live = false; }
+        i = i + 1;
+    }
+
+    # newest first, stacking upward
+    var done: u32 = 0;
+    for {
+        val at: usize = newest(t, done);
+        if (at == COUNT) { brk; }
+
+        val e:     *Toast    = ?t.items[at];
+        val w:     f32       = geom.min(text.width_n(?u.text, u.theme.font, k, ?e.text[0], e.len), WIDTH);
+        val lines: f32       = text.lines(?u.text, u.theme.font, k, ?e.text[0], e.len, w + 1.0)::f32;
+        val h:     f32       = lines * ui.line_height(u);
+        val rx:    f32       = u.screen.x + u.screen.w - pad - w - pad * 2.0;
+        val ry:    f32       = y - h - pad * 2.0;
+        val r:     geom.Rect = geom.Rect{x: rx, y: ry, w: w + pad * 2.0, h: h + pad * 2.0};
+
+        # alpha from fading in and out
+        val fi: f64 = (u.time - e.start) / FADE;
+        val fo: f64 = (e.until - u.time) / FADE;
+        var a:  f64 = 1.0;
+        if (fi < a)  { a = fi; }
+        if (fo < a)  { a = fo; }
+        if (a < 0.0) { a = 0.0; }
+
+        # animate while fading, else wake when the fade out starts
+        if (a < 1.0) { ui.redraw(u); }
+        or {
+            val next: f64 = e.until - FADE;
+            if (wake == 0.0 || next < wake) { wake = next; }
+        }
+
+        val id:  u64         = bid.of_int(base, at::u64);
+        val l:   layer.Layer = layer.begin(u, id, layer.Order.tooltip{}, r);
+        val rs:  ui.Response = ui.interact(u, bid.of(id, "body"), r, ui.Sense{click: true});
+        val was: f32         = draw.set_alpha(?u.dl, u.dl.alpha * a::f32);
+        paint.overlay(u, r);
+        text.draw_wrapped(?u.text, ?u.dl, u.theme.font, ?e.text[0], e.len, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
+        draw.set_alpha(?u.dl, was);
+        layer.end(u, l);
+
+        if (rs.clicked) { e.live = false; }
+
+        y    = r.y - u.theme.gap;
+        done = done | (1u32 << at::u32);
+    }
+
+    if (wake > 0.0) { ui.wake_at(u, wake); }
+}
+
+test toast__posts_fade_and_expire {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    var t: Toasts;
+    post(?t, "saved", 1.0, 0.0);
+    post(?t, "again", 1.0, 0.1);
+    if (count(?t) != 2) { ret 2; }
+
+    probe.begin(?u, 0.1, probe.at(0.0, 0.0));
+    show(?u, ?t);
+    val o0: io.Output = ui.end(?u);
+    if (!o0.redraw) { ret 3; }
+
+    probe.begin(?u, 0.5, probe.at(0.0, 0.0));
+    show(?u, ?t);
+    val o1: io.Output = ui.end(?u);
+    if (o1.redraw || o1.wake <= 0.5) { ret 4; }
+
+    probe.begin(?u, 1.05, probe.at(0.0, 0.0));
+    show(?u, ?t);
+    ui.end(?u);
+    if (count(?t) != 1) { ret 5; }
+
+    var i: usize = 0;
+    for (i < 20) {
+        post(?t, "many", 5.0, 2.0 + i::f64);
+        i = i + 1;
+    }
+    if (count(?t) != COUNT) { ret 6; }
+}

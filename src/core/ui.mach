@@ -1,0 +1,1131 @@
+# the ui: one frame of input in, one draw list and output back
+#
+# a frame runs begin, the widgets, then end. widgets place themselves through
+# the layout frame stack (blit.core.layout), claim their rects through
+# interact, draw into dl and keep what must outlive a frame in the state
+# store under their id. input routes through the claims of the frame before:
+# the topmost claim under the pointer is hovered, whatever drew it, so paint
+# order and input order never disagree. everything here is in logical pixels.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+use std.types.string.str_len;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.state;
+use blit.core.text;
+use th:   blit.core.theme;
+use allo: std.allocator;
+use std.allocator.page;
+use vec: std.collections.vector;
+use std.memory;
+use std.print;
+
+# seconds and logical pixels within which a second press makes a double click
+pub val DOUBLE_TIME: f64 = 0.3;
+pub val DOUBLE_DIST: f32 = 6.0;
+
+# what a claimed rect answers to: hover alone when all are false
+# ---
+# click: presses and clicks of the left button
+# drag:  holding the left button and moving after a press on it
+# key:   keyboard focus, as a tab stop, with enter and space as a click
+pub rec Sense {
+    click: bool;
+    drag:  bool;
+    key:   bool;
+}
+
+# what one claimed rect did this frame, the value every control returns
+# ---
+# id:        the claim's id
+# rect:      the claimed rect
+# hovered:   the pointer is over it and nothing above it
+# pressed:   the left button went down on it this frame
+# held:      the left button is held since a press on it
+# clicked:   released over it after a press on it, or activated by key
+# double:    the press this frame is the second of a double click
+# secondary: the right button went down on it this frame
+# changed:   the control changed its value, set by the control
+# focused:   it holds the keyboard focus
+# drag:      pointer motion this frame while held
+pub rec Response {
+    id:        u64;
+    rect:      geom.Rect;
+    hovered:   bool;
+    pressed:   bool;
+    held:      bool;
+    clicked:   bool;
+    double:    bool;
+    secondary: bool;
+    changed:   bool;
+    focused:   bool;
+    drag:      geom.Vec2;
+}
+
+# a size a widget asks the layout for along one axis
+# ---
+# px:   exactly this many logical pixels
+# fill: the rest of the frame, needing at least this many to show its content
+# frac: this share of the frame, gaps counted so shares summing to 1 fill it exactly
+pub tag Size: u8 {
+    px:   f32;
+    fill: f32;
+    frac: f32;
+}
+
+# what a closed frame's items took
+# ---
+# used: the extent they covered, fill items counting the room they were given
+# fit:  the extent they need, fill items counting only their least size
+pub rec Extent {
+    used: geom.Vec2;
+    fit:  geom.Vec2;
+}
+
+# the direction a layout frame places items in
+# ---
+# column: one under another
+# row:    side by side
+pub tag Axis: u8 {
+    column;
+    row;
+}
+
+# one level of layout: a content box and a pen moving through it
+# ---
+# area:   the content box
+# axis:   the direction items advance in
+# gap:    space between items
+# cols:   columns of a grid, 0 for a line of items
+# col:    the grid column the next item takes
+# pen:    offset of the next item from the box's top-left
+# line:   the extent across the axis of the grid row being filled
+# used:   the extent the items took
+# fit:    the extent the items need, for a container that fits its content
+# put:    a rect pinned for the next item
+# pinned: whether put holds
+# want_w: a width overriding the next item's own
+# want_h: a height overriding the next item's own
+# has_w:  whether want_w holds
+# has_h:  whether want_h holds
+# across: where an item shorter than the frame sits across it, 0 start to 1 end
+# key:    the id an aligned frame keeps its last length under, 0 when unaligned
+# along:  where the items sit along an aligned frame, 0 start to 1 end
+# off:    the slack the alignment put before the first item
+pub rec Frame {
+    area:   geom.Rect;
+    axis:   Axis;
+    gap:    f32;
+    cols:   u32;
+    col:    u32;
+    pen:    geom.Vec2;
+    line:   f32;
+    used:   geom.Vec2;
+    fit:    geom.Vec2;
+    put:    geom.Rect;
+    pinned: bool;
+    want_w: Size;
+    want_h: Size;
+    has_w:  bool;
+    has_h:  bool;
+    across: f32;
+    key:    u64;
+    along:  f32;
+    off:    f32;
+}
+
+# an open floating layer, restored by its end
+# ---
+# id:    the layer's id
+# key:   the layer key its draws and claims carry
+# tier:  the rank of its order
+# z:     its window z, inherited by layers opened inside it
+# clip:  the clip it opened over
+# layer: the layer key it opened over
+# frame: the layout frame count it opened over
+pub rec Open {
+    id:    u64;
+    key:   u64;
+    tier:  u64;
+    z:     u64;
+    clip:  geom.Rect;
+    layer: u64;
+    frame: usize;
+}
+
+# a rect claimed for input this frame, ordered by layer key then claim order
+# ---
+# id:   the claiming id
+# rect: the claimed rect, cut to the clip
+# key:  the layer key it was claimed in
+# ord:  its place in the frame's claims
+pub rec Claim {
+    id:   u64;
+    rect: geom.Rect;
+    key:  u64;
+    ord:  u32;
+}
+
+# one ui: its input, output, drawing, state and the stacks a frame opens
+# ---
+# a:        the allocator
+# in:       this frame's input
+# out:      what this frame asks of the host
+# dl:       the draw list
+# text:     fonts and the glyph cache
+# theme:    the theme drawn with now
+# store:    state kept by id
+# themes:   the themes push_theme replaced
+# runs:     one per open push_disabled, whether it disabled
+# ids:      the id scope stack
+# frames:   the layout frame stack
+# layers:   the open floating layers
+# claims:   rects claimed this frame
+# prior:    rects claimed the frame before, which input routes through
+# stops:    tab stops this frame
+# before:   tab stops the frame before, which tab moves through
+# copy:     the clipboard text handed to the host
+# screen:   the window in logical pixels
+# scale:    device pixels per logical pixel
+# frame:    frames run so far
+# time:     seconds on the host's clock
+# dt:       seconds since the last frame
+# mouse:    the pointer in logical pixels
+# last:     the pointer the frame before
+# wheel:    wheel motion not yet taken
+# hover:    the id of the topmost claim under the pointer
+# over:     the layer key of that claim
+# active:   the id the left button was pressed on, while held
+# focus:    the id holding the keyboard focus
+# seen:     the focused id was reached this frame
+# ring:     the focus ring shows, as after tab
+# pressed:  where the last left press went down
+# clicked:  the id last pressed, for double clicks
+# click_at: when it was pressed
+# ordinal:  claims made this frame
+# seq:      layers opened this frame
+# z_top:    the highest window z given out
+# disabled: open push_disabled runs that disabled
+# faded:    the alpha before disabling, restored by the last pop
+# open:     the OPEN_ bits the last frame left
+# aligned:  aligned frames opened this frame
+# typing:   text input was active the frame before
+pub rec Ui {
+    a:        *allo.Allocator;
+    in:       io.Input;
+    out:      io.Output;
+    dl:       draw.List;
+    text:     text.Text;
+    theme:    th.Theme;
+    store:    state.Store;
+    themes:   vec.Vector[th.Theme];
+    runs:     vec.Vector[bool];
+    ids:      vec.Vector[u64];
+    frames:   vec.Vector[Frame];
+    layers:   vec.Vector[Open];
+    claims:   vec.Vector[Claim];
+    prior:    vec.Vector[Claim];
+    stops:    vec.Vector[u64];
+    before:   vec.Vector[u64];
+    copy:     vec.Vector[u8];
+    screen:   geom.Rect;
+    scale:    f32;
+    frame:    u64;
+    time:     f64;
+    dt:       f32;
+    mouse:    geom.Vec2;
+    last:     geom.Vec2;
+    wheel:    geom.Vec2;
+    hover:    u64;
+    over:     u64;
+    active:   u64;
+    focus:    u64;
+    seen:     bool;
+    ring:     bool;
+    pressed:  geom.Vec2;
+    clicked:  u64;
+    click_at: f64;
+    ordinal:  u32;
+    seq:      u32;
+    z_top:    u64;
+    disabled: u64;
+    faded:    f32;
+    open:     u8;
+    aligned:  u64;
+    typing:   bool;
+}
+
+# open a ui with the default theme over the built-in bitmap face
+# ---
+# ui:  the ui
+# a:   the allocator for everything it keeps
+# ret: the allocator's error, if any
+pub fun init(ui: *Ui, a: *allo.Allocator) err[allo.Error] {
+    memory.zero[Ui](ui, 1);
+    ui.a     = a;
+    ui.theme = th.DEFAULT;
+    ui.scale = 1.0;
+
+    val et: err[allo.Error] = text.init(?ui.text, a);
+    if (sel et.err) { ret et; }
+    val ed: err[allo.Error] = draw.init(?ui.dl, a);
+    if (sel ed.err) { ret ed; }
+    state.init(?ui.store, a);
+
+    ui.themes = vec.init[th.Theme](a);
+    ui.runs   = vec.init[bool](a);
+    ui.ids    = vec.init[u64](a);
+    ui.frames = vec.init[Frame](a);
+    ui.layers = vec.init[Open](a);
+    ui.claims = vec.init[Claim](a);
+    ui.prior  = vec.init[Claim](a);
+    ui.stops  = vec.init[u64](a);
+    ui.before = vec.init[u64](a);
+    ui.copy   = vec.init[u8](a);
+
+    ret err[allo.Error].ok{};
+}
+
+# keep e in first when it is the first error
+# ---
+# first: the first error so far
+# e:     the next result
+fun keep(first: *err[allo.Error], e: err[allo.Error]) {
+    if (sel e.err && sel first.ok) { @first = e; }
+}
+
+# release everything the ui keeps
+# ---
+# ui:  the ui
+# ret: the first error the allocator gave, if any
+pub fun free(ui: *Ui) err[allo.Error] {
+    var first: err[allo.Error] = err[allo.Error].ok{};
+    keep(?first, draw.free(?ui.dl));
+    keep(?first, text.free(?ui.text));
+    keep(?first, state.free(?ui.store));
+    keep(?first, vec.dnit[th.Theme](?ui.themes));
+    keep(?first, vec.dnit[bool](?ui.runs));
+    keep(?first, vec.dnit[u64](?ui.ids));
+    keep(?first, vec.dnit[Frame](?ui.frames));
+    keep(?first, vec.dnit[Open](?ui.layers));
+    keep(?first, vec.dnit[Claim](?ui.claims));
+    keep(?first, vec.dnit[Claim](?ui.prior));
+    keep(?first, vec.dnit[u64](?ui.stops));
+    keep(?first, vec.dnit[u64](?ui.before));
+    keep(?first, vec.dnit[u8](?ui.copy));
+
+    ret first;
+}
+
+# set the interface scale
+# ---
+# ui: the ui
+# s:  device pixels per logical pixel, ignored unless positive
+pub fun set_scale(ui: *Ui, s: f32) {
+    if (s > 0.0) { ui.scale = s; }
+}
+
+# whether a claim sits above a layer key and claim order
+# ---
+# a:   the claim
+# key: the other layer key
+# ord: the other claim order
+# ret: a is above
+fun above(a: *Claim, key: u64, ord: u32) bool {
+    if (a.key != key) { ret a.key > key; }
+
+    ret a.ord > ord;
+}
+
+# find the topmost prior claim under the pointer
+# ---
+# ui: the ui
+fun resolve(ui: *Ui) {
+    ui.hover = 0;
+    ui.over  = 0;
+    if (!ui.in.present) { ret; }
+
+    val n:    usize = ui.prior.len;
+    var best: usize = n;
+    var i:    usize = 0;
+    for (i < n) {
+        val c: *Claim = ?ui.prior.data[i];
+        if (geom.contains(c.rect, ui.mouse)) {
+            if (best == n || above(c, ui.prior.data[best].key, ui.prior.data[best].ord)) {
+                best = i;
+            }
+        }
+        i = i + 1;
+    }
+
+    if (best < n) {
+        ui.hover = ui.prior.data[best].id;
+        ui.over  = ui.prior.data[best].key;
+    }
+}
+
+# move the focus through the last frame's tab stops on tab
+# ---
+# ui: the ui
+fun tab(ui: *Ui) {
+    if (!key(ui, io.KEY_TAB)) { ret; }
+    val n: usize = ui.before.len;
+    if (n == 0) { ret; }
+
+    val back: bool  = (ui.in.mods & io.MOD_SHIFT) != 0;
+    var at:   usize = n;
+    var i:    usize = 0;
+    for (i < n) {
+        if (ui.before.data[i] == ui.focus) { at = i; }
+        i = i + 1;
+    }
+
+    # from no stop, the first or last
+    if (at == n) {
+        if (back) { at = n - 1; }
+        or        { at = 0; }
+    }
+    or (back) { at = (at + n - 1) % n; }
+    or        { at = (at + 1) % n; }
+
+    ui.focus = ui.before.data[at];
+    ui.ring  = true;
+}
+
+# make this frame's claims and stops the prior ones and start empty
+# ---
+# ui: the ui
+fun swap_claims(ui: *Ui) {
+    val c: vec.Vector[Claim] = ui.claims;
+    ui.claims = ui.prior;
+    ui.prior  = c;
+    vec.clear[Claim](?ui.claims);
+
+    val s: vec.Vector[u64] = ui.stops;
+    ui.stops  = ui.before;
+    ui.before = s;
+    vec.clear[u64](?ui.stops);
+}
+
+# push onto a vector, marking the store oom when it fails
+# ---
+# [T]: the element type
+# ui:  the ui
+# v:   the vector
+# x:   the element
+fun push[T](ui: *Ui, v: *vec.Vector[T], x: T) {
+    val r: res[usize, allo.Error] = vec.push[T](v, x);
+    if (sel r.err) { ui.store.oom = true; }
+}
+
+# start a frame
+# ---
+# ui: the ui
+# in: what the host gathered since the last frame
+# w:  the window width in device pixels
+# h:  the window height in device pixels
+pub fun begin(ui: *Ui, in: io.Input, w: f32, h: f32) {
+    val then: f64 = ui.time;
+    ui.in   = in;
+    ui.time = in.time;
+    ui.dt   = 0.0;
+    if (ui.frame > 0 && in.time > then) { ui.dt = (in.time - then)::f32; }
+
+    ui.last   = ui.mouse;
+    ui.mouse  = geom.Vec2{x: in.mouse.x / ui.scale, y: in.mouse.y / ui.scale};
+    ui.wheel  = in.wheel;
+    ui.screen = geom.Rect{x: 0.0, y: 0.0, w: w / ui.scale, h: h / ui.scale};
+    ui.typing = ui.out.ime;
+    ui.out    = io.Output{
+        cursor: io.Cursor.arrow{},
+        copy:   nil,
+        paste:  false,
+        ime:    false,
+        caret:  geom.Rect{},
+        wake:   0.0,
+        redraw: false,
+        open:   0
+    };
+
+    swap_claims(ui);
+    resolve(ui);
+
+    ui.ordinal  = 0;
+    ui.seq      = 0;
+    ui.disabled = 0;
+    ui.aligned  = 0;
+    ui.seen     = false;
+    vec.clear[u64](?ui.ids);
+    vec.clear[Frame](?ui.frames);
+    vec.clear[Open](?ui.layers);
+    vec.clear[th.Theme](?ui.themes);
+    vec.clear[bool](?ui.runs);
+    push[u64](ui, ?ui.ids, bid.ROOT);
+    push[Frame](ui, ?ui.frames, frame_of(ui.screen, Axis.column{}, ui.theme.gap, 0));
+
+    draw.begin(?ui.dl, ui.screen, ui.scale);
+    text.begin_frame(?ui.text);
+
+    # a press off the focused claim drops the focus
+    val buttons: u8 = io.BUTTON_LEFT | io.BUTTON_RIGHT;
+    if ((ui.in.pressed & buttons) != 0 && ui.hover != ui.focus) {
+        ui.focus = 0;
+        ui.ring  = false;
+    }
+
+    tab(ui);
+}
+
+# draw the focus ring around the focused claim
+# ---
+# ui: the ui
+fun draw_ring(ui: *Ui) {
+    if (ui.focus == 0 || !ui.ring) { ret; }
+
+    var i: usize = 0;
+    for (i < ui.claims.len) {
+        val c: *Claim = ?ui.claims.data[i];
+        if (c.id == ui.focus) {
+            val r: geom.Rect  = geom.expand(c.rect, 2.0);
+            val q: geom.Radii = geom.radii(ui.theme.radius + 2.0);
+            draw.set_layer(?ui.dl, c.key);
+            draw.set_clip(?ui.dl, ui.screen);
+            draw.stroke(?ui.dl, r, q, 2.0, ui.theme.primary);
+            ret;
+        }
+        i = i + 1;
+    }
+}
+
+# report the stacks the frame left open
+#
+# printed once in a debug build, on the frame they first go wrong.
+# ---
+# ui: the ui
+fun balance(ui: *Ui) {
+    var o: u8 = 0;
+    if (ui.frames.len != 1)   { o = o | io.OPEN_FRAME; }
+    if (ui.ids.len != 1)      { o = o | io.OPEN_ID; }
+    if (ui.layers.len != 0)   { o = o | io.OPEN_LAYER; }
+    if (ui.themes.len != 0)   { o = o | io.OPEN_THEME; }
+    if (ui.runs.len != 0)     { o = o | io.OPEN_DISABLED; }
+    if (ui.dl.clips.len != 0) { o = o | io.OPEN_CLIP; }
+
+    $if ($mach.build.mode == $mach.mode.debug) {
+        if (o != 0 && ui.open == 0) {
+            val bits: str = "1 layout, 2 id, 4 layer, 8 theme, 16 disabled, 32 clip";
+            print.eprintlnf("blit: frame {} left stacks open (bits {}: {})", ui.frame, o, bits);
+        }
+    }
+
+    ui.open     = o;
+    ui.out.open = o;
+}
+
+# finish the frame
+# ---
+# ui:  the ui
+# ret: what the frame asks of the host
+pub fun end(ui: *Ui) io.Output {
+    balance(ui);
+    draw_ring(ui);
+
+    if (!ui.seen)                           { ui.focus = 0; }
+    if ((ui.in.down & io.BUTTON_LEFT) == 0) { ui.active = 0; }
+
+    draw.finish(?ui.dl);
+    state.sweep(?ui.store);
+    ui.frame = ui.frame + 1;
+
+    ret ui.out;
+}
+
+# a fresh layout frame over a box
+# ---
+# area: the content box
+# axis: the direction items advance in
+# gap:  space between items
+# cols: columns of a grid, 0 for a line of items
+# ret:  the frame
+pub fun frame_of(area: geom.Rect, axis: Axis, gap: f32, cols: u32) Frame {
+    var f: Frame;
+    f.area = area;
+    f.axis = axis;
+    f.gap  = gap;
+    f.cols = cols;
+
+    ret f;
+}
+
+# the layer key claims and draws carry now
+# ---
+# ui:  the ui
+# ret: the current layer key
+pub fun layer_key(ui: *Ui) u64 {
+    ret draw.layer(?ui.dl);
+}
+
+# claim a rect for an id and report what the pointer and keyboard did to it
+# ---
+# ui:  the ui
+# id:  the claiming id
+# r:   the rect
+# s:   what it answers to
+# ret: what happened to it this frame
+pub fun interact(ui: *Ui, id: u64, r: geom.Rect, s: Sense) Response {
+    var rs: Response;
+    rs.id   = id;
+    rs.rect = r;
+
+    val vis: geom.Rect = geom.intersect(r, draw.clip(?ui.dl));
+    push[Claim](ui, ?ui.claims, Claim{id: id, rect: vis, key: draw.layer(?ui.dl), ord: ui.ordinal});
+    ui.ordinal = ui.ordinal + 1;
+
+    # a disabled claim still blocks, but takes no stop or input
+    if (s.key && ui.disabled == 0) { push[u64](ui, ?ui.stops, id); }
+    if (ui.disabled != 0)          { ret rs; }
+
+    rs.hovered = ui.hover == id && geom.contains(vis, ui.mouse);
+
+    if (s.click || s.drag) {
+        if (rs.hovered && io.pressed(?ui.in, io.BUTTON_LEFT)) {
+            ui.active  = id;
+            rs.pressed = true;
+
+            # near the last press, soon enough after it
+            val d:     geom.Vec2 = geom.Vec2{x: ui.mouse.x - ui.pressed.x, y: ui.mouse.y - ui.pressed.y};
+            val soon:  bool      = ui.time - ui.click_at < DOUBLE_TIME;
+            val close: bool      = geom.abs(d.x) < DOUBLE_DIST && geom.abs(d.y) < DOUBLE_DIST;
+            rs.double   = ui.clicked == id && soon && close;
+            ui.clicked  = id;
+            ui.click_at = ui.time;
+            if (rs.double) { ui.clicked = 0; }
+            ui.pressed = ui.mouse;
+
+            if (s.key) {
+                ui.focus = id;
+                ui.ring  = false;
+            }
+        }
+
+        if (ui.active == id) {
+            rs.held = io.held(?ui.in, io.BUTTON_LEFT);
+            if (!rs.pressed) {
+                rs.drag = geom.Vec2{x: ui.mouse.x - ui.last.x, y: ui.mouse.y - ui.last.y};
+            }
+            if (io.released(?ui.in, io.BUTTON_LEFT)) { rs.clicked = rs.hovered && s.click; }
+        }
+
+        rs.secondary = rs.hovered && io.pressed(?ui.in, io.BUTTON_RIGHT);
+    }
+
+    if (s.key && ui.focus == id) {
+        rs.focused = true;
+        ui.seen    = true;
+        if (s.click && (key(ui, io.KEY_ENTER) || key(ui, io.KEY_SPACE))) { rs.clicked = true; }
+    }
+
+    ret rs;
+}
+
+# take the keyboard focus for an id, as a field does when opened by code
+# ---
+# ui: the ui
+# id: the id to focus
+pub fun focus(ui: *Ui, id: u64) {
+    ui.focus = id;
+    ui.seen  = true;
+}
+
+# keep the keyboard focus on an id this frame without a claim of its own
+# ---
+# ui: the ui
+# id: the id that may hold the focus
+pub fun hold_focus(ui: *Ui, id: u64) {
+    if (ui.focus == id) { ui.seen = true; }
+}
+
+# drop the keyboard focus
+# ---
+# ui: the ui
+pub fun unfocus(ui: *Ui) {
+    ui.focus = 0;
+}
+
+# whether an id holds the keyboard focus
+# ---
+# ui:  the ui
+# id:  the id
+# ret: it holds the focus, never for id 0
+pub fun focused(ui: *Ui, id: u64) bool {
+    ret ui.focus == id && id != 0;
+}
+
+# whether the pointer is over r within the clip with nothing above the current layer
+# ---
+# ui:  the ui
+# r:   the rect
+# ret: the pointer is over it
+pub fun hovering(ui: *Ui, r: geom.Rect) bool {
+    if (!ui.in.present || ui.disabled != 0) { ret false; }
+
+    val vis: geom.Rect = geom.intersect(r, draw.clip(?ui.dl));
+    if (!geom.contains(vis, ui.mouse)) { ret false; }
+
+    ret ui.over <= draw.layer(?ui.dl);
+}
+
+# take the wheel motion if the pointer is over r, so the innermost scroller gets it
+# ---
+# ui:  the ui
+# r:   the scroller's rect
+# ret: the wheel motion, or zero when not over r or already taken
+pub fun take_wheel(ui: *Ui, r: geom.Rect) geom.Vec2 {
+    if ((ui.wheel.x == 0.0 && ui.wheel.y == 0.0) || !hovering(ui, r)) { ret geom.Vec2{}; }
+
+    val w: geom.Vec2 = ui.wheel;
+    ui.wheel = geom.Vec2{};
+
+    ret w;
+}
+
+# whether a key was pressed or repeated this frame, with any modifiers
+# ---
+# ui:   the ui
+# code: the key code
+# ret:  it was pressed
+pub fun key(ui: *Ui, code: u32) bool {
+    var i: usize = 0;
+    for (i < ui.in.nkeys) {
+        if (ui.in.keys[i].code == code) { ret true; }
+        i = i + 1;
+    }
+
+    ret false;
+}
+
+# whether a key was pressed this frame with exactly these modifiers
+# ---
+# ui:   the ui
+# code: the key code
+# mods: the MOD_ bits that must be held, and no others
+# ret:  it was pressed so
+pub fun chord(ui: *Ui, code: u32, mods: u8) bool {
+    var i: usize = 0;
+    for (i < ui.in.nkeys) {
+        if (ui.in.keys[i].code == code && ui.in.keys[i].mods == mods) { ret true; }
+        i = i + 1;
+    }
+
+    ret false;
+}
+
+# the id of a key under the current scope
+#
+# text after ## in a label keeps its id apart without showing, and ### makes
+# only the text after it the id, so a label can change while its id holds.
+# ---
+# ui:  the ui
+# key: the key, often a label
+# ret: the id
+pub fun id(ui: *Ui, key: str) u64 {
+    val parent: u64 = ui.ids.data[ui.ids.len - 1];
+    if (key == nil) { ret bid.of(parent, key); }
+
+    val n: usize = str_len(key);
+    var i: usize = 0;
+    for (i + 2 < n) {
+        if (key[i] == '#' && key[i + 1] == '#' && key[i + 2] == '#') {
+            ret bid.of(parent, ?key[i + 3]);
+        }
+        i = i + 1;
+    }
+
+    ret bid.of_n(parent, key, n);
+}
+
+# the bytes of a label that show, those before any ##
+# ---
+# s:   the label
+# ret: how many bytes show
+pub fun shown(s: str) usize {
+    if (s == nil) { ret 0; }
+
+    var i: usize = 0;
+    for (s[i] != 0) {
+        if (s[i] == '#' && s[i + 1] == '#') { ret i; }
+        i = i + 1;
+    }
+
+    ret i;
+}
+
+# the id of an integer key under the current scope
+# ---
+# ui:  the ui
+# n:   the key
+# ret: the id
+pub fun id_int(ui: *Ui, n: u64) u64 {
+    ret bid.of_int(ui.ids.data[ui.ids.len - 1], n);
+}
+
+# scope the ids made until pop_id under a key, so repeated labels stay distinct
+# ---
+# ui:  the ui
+# key: the scope's key
+pub fun push_id(ui: *Ui, key: str) {
+    push[u64](ui, ?ui.ids, id(ui, key));
+}
+
+# scope the ids made until pop_id under an integer key
+# ---
+# ui: the ui
+# n:  the scope's key
+pub fun push_id_int(ui: *Ui, n: u64) {
+    push[u64](ui, ?ui.ids, id_int(ui, n));
+}
+
+# scope ids under an id already made
+# ---
+# ui:  the ui
+# sid: the scope's id
+pub fun push_scope(ui: *Ui, sid: u64) {
+    push[u64](ui, ?ui.ids, sid);
+}
+
+# close the scope a push_id, push_id_int or push_scope opened
+# ---
+# ui: the ui
+pub fun pop_id(ui: *Ui) {
+    if (ui.ids.len > 1) { ui.ids.len = ui.ids.len - 1; }
+}
+
+# draw with t until pop_theme
+# ---
+# ui: the ui
+# t:  the theme
+pub fun push_theme(ui: *Ui, t: th.Theme) {
+    push[th.Theme](ui, ?ui.themes, ui.theme);
+    ui.theme = t;
+}
+
+# restore the theme push_theme replaced
+# ---
+# ui: the ui
+pub fun pop_theme(ui: *Ui) {
+    if (ui.themes.len == 0) { ret; }
+
+    ui.themes.len = ui.themes.len - 1;
+    ui.theme      = ui.themes.data[ui.themes.len];
+}
+
+# disable the widgets drawn until pop_disabled when on is true
+# ---
+# ui: the ui
+# on: disable, or leave as is
+pub fun push_disabled(ui: *Ui, on: bool) {
+    val had: usize = ui.runs.len;
+    push[bool](ui, ?ui.runs, on);
+    if (!on || ui.runs.len == had) { ret; }
+
+    # fade on entering
+    if (ui.disabled == 0) { ui.faded = draw.set_alpha(?ui.dl, ui.dl.alpha * 0.5); }
+    ui.disabled = ui.disabled + 1;
+}
+
+# close the run push_disabled opened
+# ---
+# ui: the ui
+pub fun pop_disabled(ui: *Ui) {
+    if (ui.runs.len == 0) { ret; }
+
+    ui.runs.len = ui.runs.len - 1;
+    if (!ui.runs.data[ui.runs.len]) { ret; }
+
+    # unfade on leaving
+    ui.disabled = ui.disabled - 1;
+    if (ui.disabled == 0) { draw.set_alpha(?ui.dl, ui.faded); }
+}
+
+# whether the widgets drawn now are disabled
+# ---
+# ui:  the ui
+# ret: they are disabled
+pub fun disabled(ui: *Ui) bool {
+    ret ui.disabled != 0;
+}
+
+# the T an id keeps across frames (see blit.core.state)
+# ---
+# [T]: the type kept
+# ui:  the ui
+# id:  the id
+# ret: the kept T
+pub fun get[T](ui: *Ui, id: u64) *T {
+    ret state.get[T](?ui.store, id);
+}
+
+# set the pointer shape the host shows
+# ---
+# ui: the ui
+# c:  the shape
+pub fun set_cursor(ui: *Ui, c: io.Cursor) {
+    ui.out.cursor = c;
+}
+
+# ask for another frame right away, as an animation does
+# ---
+# ui: the ui
+pub fun redraw(ui: *Ui) {
+    ui.out.redraw = true;
+}
+
+# ask for a frame at time t even with no input
+# ---
+# ui: the ui
+# t:  the time, on the input's clock
+pub fun wake_at(ui: *Ui, t: f64) {
+    if (ui.out.wake == 0.0 || t < ui.out.wake) { ui.out.wake = t; }
+}
+
+# hand the host n bytes of text for the clipboard
+# ---
+# ui: the ui
+# s:  the text
+# n:  how many bytes of it
+pub fun set_copy(ui: *Ui, s: str, n: usize) {
+    vec.clear[u8](?ui.copy);
+    val r: res[usize, allo.Error] = vec.ensure[u8](?ui.copy, n + 1);
+    if (sel r.err) { ret; }
+
+    memory.copy[u8](ui.copy.data, s, n);
+    ui.copy.data[n] = 0;
+    ui.copy.len     = n + 1;
+    ui.out.copy     = ui.copy.data;
+}
+
+# ask the host for the clipboard, delivered in the next frame's input
+# ---
+# ui: the ui
+pub fun request_paste(ui: *Ui) {
+    ui.out.paste = true;
+}
+
+# mark text input active with the caret at r, for the host's input method
+# ---
+# ui: the ui
+# r:  the caret in logical pixels
+pub fun set_caret(ui: *Ui, r: geom.Rect) {
+    val k: f32 = ui.scale;
+    ui.out.ime   = true;
+    ui.out.caret = geom.Rect{x: r.x * k, y: r.y * k, w: r.w * k, h: r.h * k};
+}
+
+# the height of a line of body text
+# ---
+# ui:  the ui
+# ret: the line height
+pub fun line_height(ui: *Ui) f32 {
+    ret text.height(?ui.text, ui.theme.font, ui.scale);
+}
+
+# the width of the shown part of a label in body text
+# ---
+# ui:  the ui
+# s:   the label
+# ret: its shown width
+pub fun text_width(ui: *Ui, s: str) f32 {
+    if (s == nil) { ret 0.0; }
+
+    ret text.width_n(?ui.text, ui.theme.font, ui.scale, s, shown(s));
+}
+
+# draw body text with its top-left at p
+# ---
+# ui: the ui
+# s:  the text
+# p:  its top-left
+# c:  its color
+pub fun label(ui: *Ui, s: str, p: geom.Vec2, c: color.Color) {
+    text.draw_text(?ui.text, ?ui.dl, ui.theme.font, s, p.x, p.y, c);
+}
+
+# draw the shown part of a label left in r, centred vertically, cut to fit with an ellipsis
+# ---
+# ui: the ui
+# s:  the label
+# r:  the rect
+# c:  its color
+pub fun label_in(ui: *Ui, s: str, r: geom.Rect, c: color.Color) {
+    val y: f32 = r.y + (r.h - line_height(ui)) * 0.5;
+    text.draw_fit_n(?ui.text, ?ui.dl, ui.theme.font, s, shown(s), r.x, y, r.w, c);
+}
+
+# draw the shown part of a label centred in r
+# ---
+# ui: the ui
+# s:  the label
+# r:  the rect
+# c:  its color
+pub fun label_center(ui: *Ui, s: str, r: geom.Rect, c: color.Color) {
+    val w:  f32       = geom.min(text_width(ui, s), r.w);
+    val at: geom.Rect = geom.Rect{x: r.x + (r.w - w) * 0.5, y: r.y, w: w + 1.0, h: r.h};
+    label_in(ui, s, at, c);
+}
+
+# an input with the pointer at x, y and the given button bits
+#[testing]
+fun click_input(t: f64, x: f32, y: f32, pressed: u8, released: u8, down: u8) io.Input {
+    var in: io.Input;
+    in.time     = t;
+    in.mouse    = geom.Vec2{x: x, y: y};
+    in.present  = true;
+    in.pressed  = pressed;
+    in.released = released;
+    in.down     = down;
+
+    ret in;
+}
+
+# hover, press and click route through the frame before
+test interact__hover_routes_through_the_prior_frame {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+
+    val r:  geom.Rect = geom.rect(10.0, 10.0, 50.0, 20.0);
+    val bt: Sense     = Sense{click: true};
+
+    begin(?ui, click_input(0.0, 20.0, 20.0, 0, 0, 0), 200.0, 200.0);
+    val r0: Response = interact(?ui, 7, r, bt);
+    end(?ui);
+    if (r0.hovered) { ret 2; }
+
+    begin(?ui, click_input(0.1, 20.0, 20.0, 1, 0, 1), 200.0, 200.0);
+    val r1: Response = interact(?ui, 7, r, bt);
+    end(?ui);
+    if (!r1.hovered || !r1.pressed || !r1.held || r1.clicked) { ret 3; }
+
+    begin(?ui, click_input(0.2, 20.0, 20.0, 0, 1, 0), 200.0, 200.0);
+    val r2: Response = interact(?ui, 7, r, bt);
+    end(?ui);
+    if (!r2.clicked || r2.held) { ret 4; }
+
+    val fe: err[allo.Error] = free(?ui);
+    if (sel fe.err) { ret 1; }
+}
+
+# the topmost claim takes the hover and tab moves the focus
+test interact__topmost_claim_wins_and_tab_moves_focus {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+
+    val r: geom.Rect = geom.rect(0.0, 0.0, 50.0, 50.0);
+    val k: Sense     = Sense{click: true, key: true};
+
+    begin(?ui, click_input(0.0, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
+    interact(?ui, 1, r, k);
+    interact(?ui, 2, r, k);
+    end(?ui);
+
+    begin(?ui, click_input(0.1, 5.0, 5.0, 0, 0, 0), 100.0, 100.0);
+    val a1: Response = interact(?ui, 1, r, k);
+    val b1: Response = interact(?ui, 2, r, k);
+    end(?ui);
+    if (a1.hovered || !b1.hovered) { ret 2; }
+
+    var tabkey: [1]io.Key;
+    tabkey[0] = io.Key{code: io.KEY_TAB, mods: 0};
+    var in: io.Input = click_input(0.2, 5.0, 5.0, 0, 0, 0);
+    in.keys  = ?tabkey[0];
+    in.nkeys = 1;
+
+    begin(?ui, in, 100.0, 100.0);
+    val a2: Response = interact(?ui, 1, r, k);
+    val b2: Response = interact(?ui, 2, r, k);
+    end(?ui);
+    if (!a2.focused || b2.focused) { ret 3; }
+
+    val fe: err[allo.Error] = free(?ui);
+    if (sel fe.err) { ret 1; }
+}
+
+# ## hides text but keeps it in the id, ### keeps only what follows
+test id__hashes_hide_and_triple_hashes_keep_the_id {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+
+    var in: io.Input;
+    begin(?ui, in, 100.0, 100.0);
+    if (id(?ui, "x##a") == id(?ui, "x##b"))                 { ret 2; }
+    if (id(?ui, "Save 3###doc") != id(?ui, "Save 9###doc")) { ret 3; }
+    if (shown("x##a") != 1 || shown("plain") != 5)          { ret 4; }
+    if (text_width(?ui, "x##abc") != text_width(?ui, "x"))  { ret 5; }
+    end(?ui);
+
+    free(?ui);
+}
+
+test disabled__nests_past_sixty_four_and_reports_an_open_run {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    var u:  Ui;
+    val ie: err[allo.Error] = init(?u, ?a);
+    if (sel ie.err) { ret 1; }
+
+    # seventy runs deep, the outermost one still disables
+    var in: io.Input;
+    begin(?u, in, 100.0, 100.0);
+    push_disabled(?u, true);
+    var i: u64 = 0;
+    for (i < 70) {
+        push_disabled(?u, false);
+        i = i + 1;
+    }
+    i = 0;
+    for (i < 70) {
+        pop_disabled(?u);
+        i = i + 1;
+    }
+    if (!disabled(?u)) { ret 2; }
+
+    pop_disabled(?u);
+    if (disabled(?u)) { ret 3; }
+
+    val o: io.Output = end(?u);
+    if (o.open != 0) { ret 4; }
+
+    # a run that disabled nothing still has to be closed
+    begin(?u, in, 100.0, 100.0);
+    push_disabled(?u, false);
+    val left: io.Output = end(?u);
+    if (left.open != io.OPEN_DISABLED) { ret 5; }
+
+    free(?u);
+}

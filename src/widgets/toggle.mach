@@ -1,0 +1,45 @@
+# an on/off switch sized to its label, the label on the right
+
+use std.types.bool.bool;
+use std.types.bool.true;
+use std.types.string.str;
+
+use blit.core.anim;
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use blit.core.layout;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.paint;
+
+# a two unit track whose grab slides to the on side, flipping v when clicked
+# ---
+# u:   the ui to draw into
+# s:   the label, also the switch's id
+# v:   the bool the switch shows and flips
+# ret: the switch's response, changed when v flipped
+pub fun toggle(u: *ui.Ui, s: str, v: *bool) ui.Response {
+    val b:  f32         = u.theme.unit;
+    val w:  f32         = b * 2.0 + u.theme.gap + geom.ceil(ui.text_width(u, s));
+    val r:  geom.Rect   = layout.next(u, layout.px(w), layout.px(b));
+    var rs: ui.Response = ui.interact(u, ui.id(u, s), r, ui.Sense{click: true, key: true});
+    if (rs.clicked) {
+        @v         = !@v;
+        rs.changed = true;
+    }
+
+    # grab eased along the track
+    val c:  geom.Rect   = paint.cell(u, r);
+    val tr: geom.Rect   = geom.Rect{x: c.x, y: c.y, w: b * 2.0, h: b};
+    val k:  f32         = anim.fade(u, rs.id, @v);
+    val gx: f32         = tr.x + b * 0.5 + b * k;
+    val gc: color.Color = color.mix(u.theme.muted, paint.lit(u, rs), k);
+    paint.control(u, tr, rs);
+    paint.grab(u, tr, gx, gc);
+
+    val lr: geom.Rect = geom.Rect{x: tr.x + tr.w + u.theme.gap, y: r.y, w: r.w - tr.w - u.theme.gap, h: r.h};
+    ui.label_in(u, s, lr, u.theme.text);
+
+    ret rs;
+}

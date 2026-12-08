@@ -1,0 +1,1494 @@
+# docking: windows dock into a dock space, split it, stack as tabs and float
+# out again, with the layout kept in the state store
+#
+# a dock space fills a rect with a tree of nodes. a split node divides its
+# rect between two children along an axis by a ratio, and a leaf is a tab
+# stack of windows. the tree lives in the state store, a Space under the
+# space's id and a Node under each node's id, and each docked window keeps a
+# window.Docked under its own id naming its leaf. every part is pinned, and
+# none of it outgrows a store entry however large the layout gets.
+#
+# space(u, key, rect) draws a space once a frame: it lays the tree out, draws
+# a splitter between the two children of every split, a tab bar across the
+# top of every leaf, and tells each docked window where its body goes. the
+# windows draw themselves with window.begin as when they float, with the same
+# content code and ids, so their widgets' state carries over. draw the space
+# before its windows, or they draw one frame behind it. a leaf whose windows
+# are all closed or not drawn gives its room to its sibling, so closing a
+# window leaves no hole, and its place comes back when it opens again.
+#
+# a splitter drags the ratio of its split, keeping each side at least the
+# least size of what it holds. a tab bar selects, reorders and closes its
+# windows, takes tabs dropped from other leaves' bars, and a tab released
+# away from every bar and zone floats its window again where it was released.
+#
+# while a window's title bar (window.KIND) or a docked window's tab
+# (tabs.KIND) is dragged over a space, the space shows its drop zones: over
+# the leaf under the pointer a centre zone, docking as a tab, and four edge
+# zones, splitting the leaf, and near the space's outer edges four zones
+# splitting the whole space. the zone under the pointer previews where the
+# window would land, and releasing over it docks the window there. a floating
+# window released over a leaf's tab bar docks as a tab too. holding the
+# space's suppress modifiers (shift by default, see set_suppress) shows no
+# zones and docks nothing, so a window can be moved across a space freely.
+#
+# a layout is built in code with root, split and add, typically once while
+# empty says the space holds nothing. a space can keep one leaf open for what
+# the app draws beneath it, its central node (see central): it stays laid out
+# at its share while it holds no window, where an ordinary leaf gives its room
+# away, and while empty it paints nothing and takes no input, so the app's
+# own pixels and claims show through. central_area says where it lies.
+
+use std.types.bool.bool;
+use std.types.bool.false;
+use std.types.bool.true;
+use std.types.error.err;
+use std.types.option.opt;
+use std.types.result.res;
+use std.types.size.usize;
+use std.types.string.str;
+
+use blit.core.color;
+use blit.core.draw;
+use blit.core.geom;
+use bid: blit.core.id;
+use blit.core.io;
+use blit.core.layout;
+use blit.core.state;
+use th: blit.core.theme;
+use blit.core.ui;
+use blit.widgets.dnd;
+use blit.widgets.paint;
+use blit.widgets.probe;
+use blit.widgets.tabs;
+use blit.widgets.window;
+use allo: std.allocator;
+use vec:  std.collections.vector;
+
+# the share of a leaf a window docked at one of its edges takes
+pub val SHARE: f32 = 0.5;
+
+# the share of the whole space a window docked at one of its outer edges takes
+pub val OUTER: f32 = 0.25;
+
+# the modifiers that, held, keep a drag from docking, unless set_suppress says
+# otherwise
+pub val SUPPRESS: u8 = 1;
+
+# the side of a node a split puts its new leaf on
+# ---
+# left:   before it along x
+# right:  after it along x
+# top:    before it along y
+# bottom: after it along y
+pub tag Side: u8 {
+    left;
+    right;
+    top;
+    bottom;
+}
+
+# a split's axis: a left of b along x, a above b along y
+val AXIS_X: u8 = 0;
+val AXIS_Y: u8 = 1;
+
+# drop zones: none, a leaf's centre and edges, then the space's outer edges
+val ZONE_NONE:    u8 = 0;
+val ZONE_CENTER:  u8 = 1;
+val ZONE_LEFT:    u8 = 2;
+val ZONE_RIGHT:   u8 = 3;
+val ZONE_TOP:     u8 = 4;
+val ZONE_BOTTOM:  u8 = 5;
+val OUTER_LEFT:   u8 = 6;
+val OUTER_RIGHT:  u8 = 7;
+val OUTER_TOP:    u8 = 8;
+val OUTER_BOTTOM: u8 = 9;
+
+# what a pass asks of the tree once drawn
+val ACT_NONE:  u8 = 0;
+val ACT_FLOAT: u8 = 1;
+val ACT_MOVE:  u8 = 2;
+val ACT_DOCK:  u8 = 3;
+
+# a tab arrived from another bar, resolved to ACT_MOVE once every bar is laid out
+val ACT_ARRIVE: u8 = 4;
+
+# rank a window docked at the end of a stack takes, past any real index
+val LAST: f64 = 1.0e9;
+
+# the layer key drop zones draw in, above every window and below a drag's
+# preview
+val TOP: u64 = 0x04FFFFFFFFFFFF00;
+
+# what a dock space keeps in the store under its id
+# ---
+# root:     the root node, 0 before the first is made
+# central:  the central node, 0 while it has none
+# next:     node ids handed out so far
+# suppress: the io.MOD_* bits that, held, keep a drag from docking
+# custom:   set_suppress chose them, else SUPPRESS applies
+pub rec Space {
+    root:     u64;
+    central:  u64;
+    next:     u64;
+    suppress: u8;
+    custom:   bool;
+}
+
+# what a node keeps in the store under its id
+#
+# a leaf has no children. the rest is this frame's layout, written as the
+# space draws.
+# ---
+# space:  the space it belongs to
+# parent: its parent, 0 for the root
+# a:      its first child, 0 for a leaf
+# b:      its second child
+# axis:   a left of b along x, a above b along y
+# ratio:  a's share of the split
+# front:  a leaf's shown window, 0 for none
+# live:   it holds a window drawn this frame or the last, or is the open central node
+# open:   it is the central node and holds no live window
+# laid:   the stamp it was last laid out in
+# min:    least size it can take
+# rect:   its rect
+# strip:  bottom of a leaf's tab bar, its top when it shows none
+# bar:    a leaf's tab bar id this frame
+pub rec Node {
+    space:  u64;
+    parent: u64;
+    a:      u64;
+    b:      u64;
+    axis:   u8;
+    ratio:  f32;
+    front:  u64;
+    live:   bool;
+    open:   bool;
+    laid:   u64;
+    min:    geom.Vec2;
+    rect:   geom.Rect;
+    strip:  f32;
+    bar:    u64;
+}
+
+# a splitter's drag, kept under its id
+# ---
+# at: the split's ratio when the drag began
+rec Hold {
+    at: f32;
+}
+
+# a space's state, made and pinned the first time
+# ---
+# u:   the ui
+# sid: the space's id
+# ret: its state
+fun space_of(u: *ui.Ui, sid: u64) *Space {
+    val have: *Space = state.find_of[Space](?u.store, sid);
+    if (have != nil) { ret have; }
+
+    val sp: *Space = ui.get[Space](u, sid);
+    state.pin[Space](?u.store, sid, true);
+
+    ret sp;
+}
+
+# a node by id
+# ---
+# u:   the ui
+# id:  the node's id
+# ret: the node, nil for 0 or no node
+fun node(u: *ui.Ui, id: u64) *Node {
+    if (id == 0) { ret nil; }
+
+    ret state.find_of[Node](?u.store, id);
+}
+
+# make an empty leaf in a space under an unused id
+# ---
+# u:   the ui
+# sid: the space's id
+# ret: the new node's id
+fun new_node(u: *ui.Ui, sid: u64) u64 {
+    val sp: *Space = space_of(u, sid);
+    var id: u64    = 0;
+    for (id == 0 || node(u, id) != nil) {
+        sp.next = sp.next + 1;
+        id      = bid.of_int(sid, sp.next);
+    }
+
+    val n: *Node = ui.get[Node](u, id);
+    state.pin[Node](?u.store, id, true);
+    n.space = sid;
+    n.ratio = 0.5;
+
+    ret id;
+}
+
+# a window's dock record
+# ---
+# u:         the ui
+# window_id: the window's id
+# ret:       its record, nil when it has none
+fun docked_of(u: *ui.Ui, window_id: u64) *window.Docked {
+    ret state.find_of[window.Docked](?u.store, window_id);
+}
+
+# the root node of a dock space, made as an empty leaf when it has none
+# ---
+# u:     the ui
+# space: the space's id
+# ret:   the root's id
+pub fun root(u: *ui.Ui, space: u64) u64 {
+    val sp: *Space = space_of(u, space);
+    if (sp.root == 0 || node(u, sp.root) == nil) { sp.root = new_node(u, space); }
+
+    ret sp.root;
+}
+
+# the central node of a dock space, made from the root the first time it is
+# asked for
+#
+# ask for it before splitting the root, and split it to dock panels around
+# it: it keeps its id through every split, so it stays the centre.
+# ---
+# u:     the ui
+# space: the space's id
+# ret:   its id, 0 when the space has none and its root is already split
+pub fun central(u: *ui.Ui, space: u64) u64 {
+    val sp: *Space = space_of(u, space);
+    if (sp.central != 0 && node(u, sp.central) != nil) { ret sp.central; }
+
+    sp.central = 0;
+    val r: u64 = root(u, space);
+    if (node(u, r).a != 0) { ret 0; }
+
+    sp.central = r;
+
+    ui.redraw(u);
+
+    ret r;
+}
+
+# where a space's empty central node lies this frame, for the app to draw into
+# ---
+# u:     the ui
+# space: the space's id
+# ret:   its rect, none while it holds a window or was not laid out
+pub fun central_area(u: *ui.Ui, space: u64) opt[geom.Rect] {
+    val sp: *Space = state.find_of[Space](?u.store, space);
+    if (sp == nil) { ret opt[geom.Rect].none{}; }
+
+    val n: *Node = node(u, sp.central);
+    if (n == nil || !n.open || n.laid != window.stamp(u)) { ret opt[geom.Rect].none{}; }
+
+    ret opt[geom.Rect].some{n.rect};
+}
+
+# put node to in the place node old holds in the tree
+# ---
+# u:   the ui
+# old: the node taken out
+# to:  the node put in its place
+fun replace(u: *ui.Ui, old: u64, to: u64) {
+    val o: *Node = node(u, old);
+    val t: *Node = node(u, to);
+    if (o == nil || t == nil) { ret; }
+
+    t.parent = o.parent;
+    val p: *Node = node(u, o.parent);
+    if (p == nil) {
+        space_of(u, o.space).root = to;
+        ret;
+    }
+
+    if (p.a == old) { p.a = to; }
+    or              { p.b = to; }
+}
+
+# split a node, making a new empty leaf on one side of it
+#
+# the node keeps its id and everything it holds, and takes what the new leaf
+# leaves. a new split node takes its place in the tree, holding both.
+# ---
+# u:     the ui
+# id:    the node to split
+# side:  the side the new leaf goes on
+# share: the new leaf's share of the node's rect, in (0, 1)
+# ret:   the new leaf's id, 0 when id is no node
+pub fun split(u: *ui.Ui, id: u64, side: Side, share: f32) u64 {
+    val n: *Node = node(u, id);
+    if (n == nil) { ret 0; }
+
+    val sid: u64 = n.space;
+    val s:   u64 = new_node(u, sid);
+    val f:   u64 = new_node(u, sid);
+    replace(u, id, s);
+
+    val sn: *Node = node(u, s);
+    val sh: f32   = geom.clamp(share, 0.05, 0.95);
+    sn.axis = AXIS_X;
+    if ((sel side.top) || (sel side.bottom)) { sn.axis = AXIS_Y; }
+    if ((sel side.left) || (sel side.top)) {
+        sn.a     = f;
+        sn.b     = id;
+        sn.ratio = sh;
+    }
+    or {
+        sn.a     = id;
+        sn.b     = f;
+        sn.ratio = 1.0 - sh;
+    }
+    node(u, id).parent = s;
+    node(u, f).parent  = s;
+
+    ui.redraw(u);
+
+    ret f;
+}
+
+# windows docked in a node, but one
+# ---
+# u:    the ui
+# id:   the node
+# skip: a window not to count, or 0
+# ret:  how many
+fun held(u: *ui.Ui, id: u64, skip: u64) usize {
+    var n:  usize          = 0;
+    var it: usize          = 0;
+    var dk: *window.Docked = state.next[window.Docked](?u.store, ?it);
+    for (dk != nil) {
+        if (dk.node == id && dk.id != skip) { n = n + 1; }
+        dk = state.next[window.Docked](?u.store, ?it);
+    }
+
+    ret n;
+}
+
+# take an empty leaf out of the tree, its sibling taking its parent's place
+#
+# the root and the central node stay, as empty leaves.
+# ---
+# u:  the ui
+# id: the leaf
+fun collapse(u: *ui.Ui, id: u64) {
+    val n: *Node = node(u, id);
+    if (n == nil)                           { ret; }
+    if (space_of(u, n.space).central == id) { ret; }
+
+    val p: *Node = node(u, n.parent);
+    if (p == nil) { ret; }
+
+    val pid: u64 = n.parent;
+    var sib: u64 = p.a;
+    if (sib == id) { sib = p.b; }
+    replace(u, pid, sib);
+
+    state.drop[Node](?u.store, id);
+    state.drop[Node](?u.store, pid);
+}
+
+# take a window out of its leaf, collapsing the leaf when it held only it
+# ---
+# u:  the ui
+# dk: the window's dock record
+fun leave(u: *ui.Ui, dk: *window.Docked) {
+    val old: u64 = dk.node;
+    dk.node  = 0;
+    dk.front = false;
+
+    val n: *Node = node(u, old);
+    if (n == nil)                 { ret; }
+    if (n.front == dk.id)         { n.front = 0; }
+    if (held(u, old, dk.id) == 0) { collapse(u, old); }
+}
+
+# put a window in a leaf at a rank, shown
+# ---
+# u:         the ui
+# leaf:      the leaf
+# window_id: the window
+# rank:      its rank among the leaf's tabs
+fun place(u: *ui.Ui, leaf: u64, window_id: u64, rank: f64) {
+    val n: *Node = node(u, leaf);
+    if (n == nil || n.a != 0 || window_id == 0) { ret; }
+
+    var dk: *window.Docked = docked_of(u, window_id);
+    if (dk == nil) {
+        dk = ui.get[window.Docked](u, window_id);
+        state.pin[window.Docked](?u.store, window_id, true);
+    }
+    dk.id = window_id;
+
+    # never drew, so counts as drawn until it fails to
+    if (dk.drawn == 0) { dk.drawn = window.stamp(u); }
+
+    if (dk.node != leaf) {
+        if (dk.node != 0) { leave(u, dk); }
+        dk.node = leaf;
+    }
+    dk.rank = rank;
+    n.front = window_id;
+
+    ui.redraw(u);
+}
+
+# dock a window into a leaf as its last tab, shown
+#
+# a window docked elsewhere moves, and the leaf it left collapses when it
+# held only it. a window is its title's id, ui.id(u, title).
+# ---
+# u:         the ui
+# leaf:      the leaf
+# window_id: the window
+pub fun add(u: *ui.Ui, leaf: u64, window_id: u64) {
+    insert(u, leaf, window_id, LAST::usize);
+}
+
+# whether a goes before b in a stack, by rank then id
+# ---
+# a:   one window
+# b:   another
+# ret: true when a goes first
+fun ahead(a: *window.Docked, b: *window.Docked) bool {
+    if (a.rank != b.rank) { ret a.rank < b.rank; }
+
+    ret a.id < b.id;
+}
+
+# dock a window into a leaf at index at among its tabs, shown
+#
+# 0 puts it first and an index past the last tab puts it last. a window
+# already in the leaf moves there.
+# ---
+# u:         the ui
+# leaf:      the leaf
+# window_id: the window
+# at:        its index among the leaf's tabs
+pub fun insert(u: *ui.Ui, leaf: u64, window_id: u64, at: usize) {
+    val n: *Node = node(u, leaf);
+    if (n == nil || n.a != 0 || window_id == 0) { ret; }
+
+    # the leaf's other windows, in order
+    var m:  vec.Vector[*window.Docked] = vec.init[*window.Docked](u.a);
+    var it: usize                      = 0;
+    var dk: *window.Docked             = state.next[window.Docked](?u.store, ?it);
+    for (dk != nil) {
+        if (dk.node == leaf && dk.id != window_id) {
+            val e: res[usize, allo.Error] = vec.push[*window.Docked](?m, dk);
+            if (sel e.err) { u.store.oom = true; }
+        }
+        dk = state.next[window.Docked](?u.store, ?it);
+    }
+    sort(?m);
+
+    # rerank them around a gap at to
+    var to: usize = at;
+    if (to > m.len) { to = m.len; }
+    var i: usize = 0;
+    for (i < m.len) {
+        var r: f64 = i::f64;
+        if (i >= to) { r = r + 1.0; }
+        m.data[i].rank = r;
+        i              = i + 1;
+    }
+    val f: err[allo.Error] = vec.dnit[*window.Docked](?m);
+
+    place(u, leaf, window_id, to::f64);
+}
+
+# sort windows into stack order
+# ---
+# m: the windows
+fun sort(m: *vec.Vector[*window.Docked]) {
+    var i: usize = 1;
+    for (i < m.len) {
+        val x: *window.Docked = m.data[i];
+        var j: usize          = i;
+        for (j > 0 && ahead(x, m.data[j - 1])) {
+            m.data[j] = m.data[j - 1];
+            j         = j - 1;
+        }
+        m.data[j] = x;
+        i         = i + 1;
+    }
+}
+
+# bring a docked window to the front of its leaf, its tab shown
+# ---
+# u:         the ui
+# window_id: the window
+pub fun select(u: *ui.Ui, window_id: u64) {
+    val dk: *window.Docked = docked_of(u, window_id);
+    if (dk == nil) { ret; }
+
+    val n: *Node = node(u, dk.node);
+    if (n == nil || n.front == window_id) { ret; }
+
+    n.front = window_id;
+
+    ui.redraw(u);
+}
+
+# float a docked window again, as it last floated
+# ---
+# u:         the ui
+# window_id: the window
+pub fun remove(u: *ui.Ui, window_id: u64) {
+    val dk: *window.Docked = docked_of(u, window_id);
+    if (dk == nil)    { ret; }
+    if (dk.node != 0) { leave(u, dk); }
+
+    state.drop[window.Docked](?u.store, window_id);
+
+    ui.redraw(u);
+}
+
+# the leaf a window is docked in
+# ---
+# u:         the ui
+# window_id: the window
+# ret:       its leaf, 0 while it floats
+pub fun node_of(u: *ui.Ui, window_id: u64) u64 {
+    val dk: *window.Docked = docked_of(u, window_id);
+    if (dk == nil) { ret 0; }
+
+    ret dk.node;
+}
+
+# whether a space holds no layout yet, no split and no window, as before a
+# default layout is built
+# ---
+# u:     the ui
+# space: the space's id
+# ret:   true when empty
+pub fun empty(u: *ui.Ui, space: u64) bool {
+    val sp: *Space = state.find_of[Space](?u.store, space);
+    if (sp == nil) { ret true; }
+
+    val r: *Node = node(u, sp.root);
+    if (r == nil) { ret true; }
+
+    ret r.a == 0 && held(u, sp.root, 0) == 0;
+}
+
+# choose the io.MOD_* bits that, held while dragging, keep a drag from docking
+# ---
+# u:     the ui
+# space: the space's id
+# mods:  the modifier bits, 0 for none
+pub fun set_suppress(u: *ui.Ui, space: u64, mods: u8) {
+    val sp: *Space = space_of(u, space);
+    sp.suppress = mods;
+    sp.custom   = true;
+}
+
+# a window docked in the space being drawn
+# ---
+# dk:   its dock record
+# live: it drew this frame or the last
+rec Member {
+    dk:   *window.Docked;
+    live: bool;
+}
+
+# what the tree is asked to do once the space is drawn
+# ---
+# kind:   ACT_*
+# window: the window it moves
+# node:   the leaf it goes to
+# zone:   where in the leaf or the space, for ACT_DOCK
+# rank:   its rank there, for ACT_MOVE and ACT_ARRIVE
+# at:     where it floats, for ACT_FLOAT
+# size:   the size it floats at when it never floated
+# bar:    the bar the tab left, for ACT_ARRIVE
+# index:  its index in that bar, for ACT_ARRIVE
+rec Act {
+    kind:   u8;
+    window: u64;
+    node:   u64;
+    zone:   u8;
+    rank:   f64;
+    at:     geom.Vec2;
+    size:   geom.Vec2;
+    bar:    u64;
+    index:  usize;
+}
+
+# one frame's drawing of a space
+# ---
+# sid:   the space's id
+# sp:    its state
+# stamp: this frame's stamp
+# rh:    a tab bar's height
+# gap:   a splitter's thickness
+# zone:  a drop zone's side
+# m:     the windows docked in it, by leaf and rank
+# act:   what to do once drawn
+# rect:  the space's rect
+rec Pass {
+    sid:   u64;
+    sp:    *Space;
+    stamp: u64;
+    rh:    f32;
+    gap:   f32;
+    zone:  f32;
+    m:     vec.Vector[Member];
+    act:   Act;
+    rect:  geom.Rect;
+}
+
+# whether a docked window drew this frame or the last
+# ---
+# dk:    its dock record
+# stamp: this frame's stamp
+# ret:   true when live
+fun alive(dk: *window.Docked, stamp: u64) bool {
+    ret dk.drawn + 1 >= stamp;
+}
+
+# whether a goes before b in a pass, by leaf then stack order
+# ---
+# a:   one member
+# b:   another
+# ret: true when a goes first
+fun before(a: *Member, b: *Member) bool {
+    if (a.dk.node != b.dk.node) { ret a.dk.node < b.dk.node; }
+
+    ret ahead(a.dk, b.dk);
+}
+
+# gather the windows docked in the pass's space, sorted by leaf and rank
+# ---
+# u: the ui
+# p: the pass
+fun members(u: *ui.Ui, p: *Pass) {
+    var it: usize          = 0;
+    var dk: *window.Docked = state.next[window.Docked](?u.store, ?it);
+    for (dk != nil) {
+        val n: *Node = node(u, dk.node);
+        if (n != nil && n.space == p.sid) {
+            val mb: Member                 = Member{dk: dk, live: alive(dk, p.stamp)};
+            val e:  res[usize, allo.Error] = vec.push[Member](?p.m, mb);
+            if (sel e.err) { u.store.oom = true; }
+        }
+        dk = state.next[window.Docked](?u.store, ?it);
+    }
+
+    var i: usize = 1;
+    for (i < p.m.len) {
+        val x: Member = p.m.data[i];
+        var j: usize  = i;
+        for (j > 0 && before(?x, ?p.m.data[j - 1])) {
+            p.m.data[j] = p.m.data[j - 1];
+            j           = j - 1;
+        }
+        p.m.data[j] = x;
+        i           = i + 1;
+    }
+}
+
+# the index of a leaf's first member
+# ---
+# p:    the pass
+# leaf: the leaf
+# ret:  its first member's index, the member count when it has none
+fun first_of(p: *Pass, leaf: u64) usize {
+    var i: usize = 0;
+    for (i < p.m.len) {
+        if (p.m.data[i].dk.node == leaf) { ret i; }
+        i = i + 1;
+    }
+
+    ret p.m.len;
+}
+
+# work out which nodes hold a live window and the least size each can take
+# ---
+# u:  the ui
+# p:  the pass
+# id: the node to measure, with everything below it
+fun measure(u: *ui.Ui, p: *Pass, id: u64) {
+    val n: *Node = node(u, id);
+    if (n == nil) { ret; }
+
+    if (n.a == 0) {
+        n.live = false;
+        n.min  = geom.Vec2{x: p.rh * 3.0, y: p.rh * 2.0};
+        var i: usize = first_of(p, id);
+        for (i < p.m.len && p.m.data[i].dk.node == id) {
+            if (p.m.data[i].live) {
+                n.live  = true;
+                n.min.x = geom.max(n.min.x, p.m.data[i].dk.min.x);
+                n.min.y = geom.max(n.min.y, p.m.data[i].dk.min.y + p.rh);
+            }
+            i = i + 1;
+        }
+
+        # an empty central node stays laid out
+        n.open = false;
+        if (!n.live && id == p.sp.central) {
+            n.live = true;
+            n.open = true;
+        }
+
+        ret;
+    }
+
+    measure(u, p, n.a);
+    measure(u, p, n.b);
+
+    val a: *Node = node(u, n.a);
+    val b: *Node = node(u, n.b);
+    n.live = false;
+    n.min  = geom.Vec2{};
+    if (a == nil || b == nil) { ret; }
+
+    n.live = a.live || b.live;
+    if (a.live && b.live) {
+        if (n.axis == AXIS_X) {
+            n.min = geom.Vec2{x: a.min.x + b.min.x + p.gap, y: geom.max(a.min.y, b.min.y)};
+        }
+        or {
+            n.min = geom.Vec2{x: geom.max(a.min.x, b.min.x), y: a.min.y + b.min.y + p.gap};
+        }
+    }
+    or (a.live) { n.min = a.min; }
+    or          { n.min = b.min; }
+}
+
+# a's share of a split, kept so each side gets at least its least size
+# ---
+# ratio: the share asked for
+# avail: the length both sides share
+# amin:  a's least length
+# bmin:  b's least length
+# ret:   the share a gets
+fun fair(ratio: f32, avail: f32, amin: f32, bmin: f32) f32 {
+    if (avail <= 0.0) { ret ratio; }
+
+    var lo: f32 = amin / avail;
+    var hi: f32 = 1.0 - bmin / avail;
+
+    # too small for both, share by least sizes
+    if (lo > hi) {
+        lo = amin / geom.max(amin + bmin, 1.0);
+        hi = lo;
+    }
+
+    ret geom.clamp(ratio, lo, hi);
+}
+
+# lay a node out over a rect and draw it: a split's splitter, a leaf's tabs
+# ---
+# u:  the ui
+# p:  the pass
+# id: the node
+# r:  the rect it fills
+fun lay(u: *ui.Ui, p: *Pass, id: u64, r: geom.Rect) {
+    val n: *Node = node(u, id);
+    if (n == nil) { ret; }
+
+    n.rect  = r;
+    n.strip = r.y;
+    n.bar   = 0;
+    n.laid  = p.stamp;
+    if (n.a == 0) {
+        leaf(u, p, id, n);
+        ret;
+    }
+
+    val a: *Node = node(u, n.a);
+    val b: *Node = node(u, n.b);
+    if (a == nil || b == nil) { ret; }
+
+    # one side dead, the other takes it all
+    if (!a.live || !b.live) {
+        if (!b.live) { lay(u, p, n.a, r); }
+        or           { lay(u, p, n.b, r); }
+        ret;
+    }
+
+    val t:     f32  = p.gap;
+    val along: bool = n.axis == AXIS_X;
+    var avail: f32  = r.h - t;
+    var amin:  f32  = a.min.y;
+    var bmin:  f32  = b.min.y;
+    if (along) {
+        avail = r.w - t;
+        amin  = a.min.x;
+        bmin  = b.min.x;
+    }
+
+    val cut: f32       = geom.round(geom.max(avail, 0.0) * fair(n.ratio, avail, amin, bmin));
+    var bar: geom.Rect = geom.Rect{x: r.x, y: r.y + cut, w: r.w, h: t};
+    if (along) { bar = geom.Rect{x: r.x + cut, y: r.y, w: t, h: r.h}; }
+
+    # splitter drag, from the ratio at the press
+    val sid: u64         = bid.of(id, "#split");
+    val rs:  ui.Response = ui.interact(u, sid, bar, ui.Sense{drag: true});
+    val h:   *Hold       = ui.get[Hold](u, sid);
+    if (rs.pressed) { h.at = fair(n.ratio, avail, amin, bmin); }
+    var d: f32 = u.mouse.y - u.pressed.y;
+    if (along) { d = u.mouse.x - u.pressed.x; }
+    var cut2: f32 = cut;
+    if (rs.held && !rs.pressed && avail > 0.0) {
+        n.ratio = fair(h.at + d / avail, avail, amin, bmin);
+        cut2    = geom.round(avail * n.ratio);
+        if (along) { bar.x = r.x + cut2; }
+        or         { bar.y = r.y + cut2; }
+    }
+
+    if (rs.hovered || rs.held) {
+        if (along) { ui.set_cursor(u, io.Cursor.resize_h{}); }
+        or         { ui.set_cursor(u, io.Cursor.resize_v{}); }
+        draw.rect(?u.dl, bar, th.shade(?u.theme, u.theme.border, rs.hovered, rs.held));
+    }
+
+    if (along) {
+        val ra: geom.Rect = geom.Rect{x: r.x, y: r.y, w: cut2, h: r.h};
+        val rb: geom.Rect = geom.Rect{x: r.x + cut2 + t, y: r.y, w: geom.max(r.w - cut2 - t, 0.0), h: r.h};
+        lay(u, p, n.a, ra);
+        lay(u, p, n.b, rb);
+    }
+    or {
+        val ra: geom.Rect = geom.Rect{x: r.x, y: r.y, w: r.w, h: cut2};
+        val rb: geom.Rect = geom.Rect{x: r.x, y: r.y + cut2 + t, w: r.w, h: geom.max(r.h - cut2 - t, 0.0)};
+        lay(u, p, n.a, ra);
+        lay(u, p, n.b, rb);
+    }
+}
+
+# the index of a leaf's k-th live member
+# ---
+# p:   the pass
+# lo:  the leaf's first member
+# hi:  past its last member
+# k:   which live member
+# ret: its index, hi when the leaf has fewer
+fun nth(p: *Pass, lo: usize, hi: usize, k: usize) usize {
+    var i: usize = lo;
+    var c: usize = 0;
+    for (i < hi) {
+        if (p.m.data[i].live) {
+            if (c == k) { ret i; }
+            c = c + 1;
+        }
+        i = i + 1;
+    }
+
+    ret hi;
+}
+
+# draw a leaf's tab bar and place its windows below it
+# ---
+# u:  the ui
+# p:  the pass
+# id: the leaf's id
+# n:  the leaf
+fun leaf(u: *ui.Ui, p: *Pass, id: u64, n: *Node) {
+    # its members, how many live and which is shown
+    val lo:   usize = first_of(p, id);
+    var hi:   usize = lo;
+    var k:    usize = 0;
+    var pick: usize = 0;
+    for (hi < p.m.len && p.m.data[hi].dk.node == id) {
+        if (p.m.data[hi].live) {
+            if (p.m.data[hi].dk.id == n.front) { pick = k; }
+            k = k + 1;
+        }
+        hi = hi + 1;
+    }
+    if (k == 0) { ret; }
+
+    # tab bar
+    val top: geom.Rect = geom.Rect{x: n.rect.x, y: n.rect.y, w: n.rect.w, h: geom.min(p.rh, n.rect.h)};
+    layout.push(u, top, ui.Axis.column{}, 0.0);
+    ui.push_scope(u, id);
+    var tb: tabs.Tabs = tabs.begin(u, "#tabs", ?pick);
+    var i:  usize     = 0;
+    for (i < k) {
+        val dk: *window.Docked = p.m.data[nth(p, lo, hi, i)].dk;
+        tabs.tab(u, ?tb, ?dk.label[0], dk.closable);
+        i = i + 1;
+    }
+    tabs.end(u, ?tb);
+    ui.pop_id(u);
+    val used: geom.Vec2 = layout.pop(u).used;
+    n.bar   = tb.id;
+    n.strip = geom.min(n.rect.y + p.rh, n.rect.y + n.rect.h);
+
+    # what the bar did
+    if (pick >= k) { pick = 0; }
+    n.front = p.m.data[nth(p, lo, hi, pick)].dk.id;
+    i       = 0;
+    for (i < k) {
+        p.m.data[nth(p, lo, hi, i)].dk.rank = i::f64;
+        i                                   = i + 1;
+    }
+    if (tb.closed < k) {
+        p.m.data[nth(p, lo, hi, tb.closed)].dk.shut = true;
+        ui.redraw(u);
+    }
+    if (tb.moved_from < k && tb.moved_to < k) {
+        var r: f64 = tb.moved_to::f64 + 0.5;
+        if (tb.moved_to < tb.moved_from) { r = tb.moved_to::f64 - 0.5; }
+        p.m.data[nth(p, lo, hi, tb.moved_from)].dk.rank = r;
+        ui.redraw(u);
+    }
+    # the bar it came from may be laid out later this pass, so resolve it in arrive
+    if (tb.arrived_at != tabs.NONE) {
+        val rank: f64 = tb.arrived_at::f64 - 0.5;
+        p.act = Act{kind: ACT_ARRIVE, node: id, rank: rank, bar: tb.from_bar, index: tb.from_index};
+    }
+
+    # place its windows below the bar
+    val bh:   f32       = geom.max(n.rect.y + n.rect.h - n.strip, 0.0);
+    val body: geom.Rect = geom.Rect{x: n.rect.x, y: n.strip, w: n.rect.w, h: bh};
+    var j:    usize     = lo;
+    for (j < hi) {
+        val dk: *window.Docked = p.m.data[j].dk;
+        dk.front = false;
+        if (p.m.data[j].live) {
+            dk.placed = p.stamp;
+            dk.rect   = body;
+            dk.front  = dk.id == n.front;
+        }
+        j = j + 1;
+    }
+}
+
+# the window whose tab sits at index in the bar with an id this frame
+# ---
+# u:     the ui
+# p:     the pass
+# bar:   the tab bar's id
+# index: the tab's index among the bar's live tabs
+# ret:   the window, nil for none
+fun by_bar(u: *ui.Ui, p: *Pass, bar: u64, index: usize) *window.Docked {
+    var i: usize = 0;
+    for (i < p.m.len) {
+        val n: *Node = node(u, p.m.data[i].dk.node);
+        if (n != nil && n.bar == bar && n.laid == p.stamp) {
+            val lo: usize = first_of(p, p.m.data[i].dk.node);
+            var hi: usize = lo;
+            for (hi < p.m.len && p.m.data[hi].dk.node == p.m.data[i].dk.node) { hi = hi + 1; }
+
+            val at: usize = nth(p, lo, hi, index);
+            if (at < hi) { ret p.m.data[at].dk; }
+
+            ret nil;
+        }
+        i = i + 1;
+    }
+
+    ret nil;
+}
+
+# turn a tab's arrival into a move, now that every bar is laid out
+# ---
+# u: the ui
+# p: the pass
+fun arrive(u: *ui.Ui, p: *Pass) {
+    if (p.act.kind != ACT_ARRIVE) { ret; }
+
+    val from: *window.Docked = by_bar(u, p, p.act.bar, p.act.index);
+    if (from == nil) {
+        p.act = Act{};
+        ret;
+    }
+
+    p.act = Act{kind: ACT_MOVE, window: from.id, node: p.act.node, rank: p.act.rank};
+}
+
+# the leaf under a point among the nodes laid out this pass
+# ---
+# u:   the ui
+# p:   the pass
+# id:  the node to search from
+# at:  the point
+# ret: the leaf, 0 for none
+fun leaf_at(u: *ui.Ui, p: *Pass, id: u64, at: geom.Vec2) u64 {
+    val n: *Node = node(u, id);
+    if (n == nil || n.laid != p.stamp || !geom.contains(n.rect, at)) { ret 0; }
+    if (n.a == 0)                                                    { ret id; }
+
+    val a: u64 = leaf_at(u, p, n.a, at);
+    if (a != 0) { ret a; }
+
+    ret leaf_at(u, p, n.b, at);
+}
+
+# a whole-pixel square of side s centred on c
+# ---
+# c:   its centre
+# s:   its side
+# ret: the square
+fun square(c: geom.Vec2, s: f32) geom.Rect {
+    ret geom.Rect{x: geom.round(c.x - s * 0.5), y: geom.round(c.y - s * 0.5), w: s, h: s};
+}
+
+# the square of a leaf's zone, the centre or one beside it towards an edge
+# ---
+# p:   the pass
+# n:   the leaf
+# z:   a ZONE_CENTER to ZONE_BOTTOM zone
+# ret: its square
+fun leaf_zone(p: *Pass, n: *Node, z: u8) geom.Rect {
+    val s: f32       = p.zone;
+    val g: f32       = geom.round(s * 0.25);
+    var c: geom.Vec2 = geom.center(n.rect);
+    if (z == ZONE_LEFT)   { c.x = c.x - s - g; }
+    if (z == ZONE_RIGHT)  { c.x = c.x + s + g; }
+    if (z == ZONE_TOP)    { c.y = c.y - s - g; }
+    if (z == ZONE_BOTTOM) { c.y = c.y + s + g; }
+
+    ret square(c, s);
+}
+
+# the square of an outer zone, by the middle of one of the space's edges
+# ---
+# p:   the pass
+# z:   an OUTER_* zone
+# ret: its square
+fun outer_zone(p: *Pass, z: u8) geom.Rect {
+    val s: f32       = p.zone;
+    val g: f32       = geom.round(s * 0.25);
+    var c: geom.Vec2 = geom.center(p.rect);
+    if (z == OUTER_LEFT)   { c.x = p.rect.x + g + s * 0.5; }
+    if (z == OUTER_RIGHT)  { c.x = p.rect.x + p.rect.w - g - s * 0.5; }
+    if (z == OUTER_TOP)    { c.y = p.rect.y + g + s * 0.5; }
+    if (z == OUTER_BOTTOM) { c.y = p.rect.y + p.rect.h - g - s * 0.5; }
+
+    ret square(c, s);
+}
+
+# the side an edge zone splits on
+# ---
+# z:   a leaf edge or outer zone
+# ret: its side
+fun side_of(z: u8) Side {
+    if (z == ZONE_LEFT || z == OUTER_LEFT)   { ret Side.left{}; }
+    if (z == ZONE_RIGHT || z == OUTER_RIGHT) { ret Side.right{}; }
+    if (z == ZONE_TOP || z == OUTER_TOP)     { ret Side.top{}; }
+
+    ret Side.bottom{};
+}
+
+# the part of a rect a share of it on one side takes
+# ---
+# r:     the rect
+# side:  the side the part sits on
+# share: the part's share of r
+# ret:   the part
+fun part(r: geom.Rect, side: Side, share: f32) geom.Rect {
+    var o: geom.Rect = r;
+    if (sel side.left) { o.w = geom.round(r.w * share); }
+    or (sel side.right) {
+        o.w = geom.round(r.w * share);
+        o.x = r.x + r.w - o.w;
+    }
+    or (sel side.top) { o.h = geom.round(r.h * share); }
+    or {
+        o.h = geom.round(r.h * share);
+        o.y = r.y + r.h - o.h;
+    }
+
+    ret o;
+}
+
+# where a window docked at a zone lands
+# ---
+# u:    the ui
+# p:    the pass
+# leaf: the leaf under the pointer, for a leaf zone
+# z:    the zone
+# ret:  the rect it would take
+fun preview(u: *ui.Ui, p: *Pass, leaf: u64, z: u8) geom.Rect {
+    if (z >= OUTER_LEFT) { ret part(p.rect, side_of(z), OUTER); }
+
+    val r: geom.Rect = node(u, leaf).rect;
+    if (z == ZONE_CENTER) { ret r; }
+
+    ret part(r, side_of(z), SHARE);
+}
+
+# a zone's square, primary while the pointer is over it, with a mark of where
+# it docks
+# ---
+# u:  the ui
+# r:  the square
+# z:  the zone its mark shows, a leaf zone
+# on: the pointer is over it
+fun zone_box(u: *ui.Ui, r: geom.Rect, z: u8, on: bool) {
+    var bg: color.Color = u.theme.raised;
+    var fg: color.Color = u.theme.muted;
+    if (on) {
+        bg = u.theme.primary;
+        fg = u.theme.on_primary;
+    }
+
+    draw.rect(?u.dl, r, bg);
+    draw.stroke(?u.dl, r, geom.radii(0.0), u.theme.border_w, u.theme.border);
+
+    val inner: geom.Rect = geom.inset(r, paint.margin(u));
+    if (z == ZONE_CENTER) {
+        draw.rect(?u.dl, inner, fg);
+        ret;
+    }
+
+    draw.stroke(?u.dl, inner, geom.radii(0.0), u.theme.border_w, fg);
+    draw.rect(?u.dl, part(inner, side_of(z), 0.5), fg);
+}
+
+# the window a drag in flight would dock
+# ---
+# u:   the ui
+# p:   the pass
+# up:  its button came up this frame
+# tab: it is a docked window's tab rather than a title bar
+# ret: the window, 0 for none
+fun dragged(u: *ui.Ui, p: *Pass, up: *bool, tab: *bool) u64 {
+    @up  = false;
+    @tab = false;
+
+    # a title bar
+    val w: *u64 = dnd.peek(u, window.KIND)::*u64;
+    if (w != nil) {
+        @up = dnd.released(u, window.KIND);
+        ret @w;
+    }
+
+    # a tab
+    val t: *tabs.TabDrag = dnd.peek(u, tabs.KIND)::*tabs.TabDrag;
+    if (t == nil) { ret 0; }
+
+    val dk: *window.Docked = by_bar(u, p, t.bar, t.index);
+    if (dk == nil) { ret 0; }
+
+    @up  = dnd.released(u, tabs.KIND);
+    @tab = true;
+
+    ret dk.id;
+}
+
+# show the drop zones under a drag over the space with where the window
+# would land, dock it when released over one, and float a tab released away
+# from every bar and zone
+# ---
+# u:   the ui
+# p:   the pass
+# rid: the root node
+fun zones(u: *ui.Ui, p: *Pass, rid: u64) {
+    var up:  bool;
+    var tab: bool;
+    val wid: u64 = dragged(u, p, ?up, ?tab);
+    if (wid == 0) { ret; }
+
+    var mods: u8 = SUPPRESS;
+    if (p.sp.custom) { mods = p.sp.suppress; }
+    val free: bool      = (u.in.mods & mods) != 0;
+    val m:    geom.Vec2 = u.mouse;
+    val in:   bool      = geom.contains(p.rect, m);
+
+    var t: u64 = 0;
+    if (in) { t = leaf_at(u, p, rid, m); }
+    val n:     *Node = node(u, t);
+    val r:     *Node = node(u, rid);
+    val strip: bool  = n != nil && m.y < n.strip;
+
+    # no centre on a tab's own leaf, no edges there when it is the only tab,
+    # and none over a tab bar, which takes a tab itself
+    var centre: bool = n != nil && !free;
+    var edges:  bool = n != nil && n.live && !free;
+    if (n != nil && tab && node_of(u, wid) == t) {
+        centre = false;
+        if (held(u, t, wid) == 0) { edges = false; }
+    }
+    if (strip && tab) {
+        centre = false;
+        edges  = false;
+    }
+    val outer: bool = in && r != nil && r.live && !free;
+
+    # the zone under the pointer, outer zones first
+    var hit: u8 = ZONE_NONE;
+    var z:   u8 = OUTER_LEFT;
+    for (outer && hit == ZONE_NONE && z <= OUTER_BOTTOM) {
+        if (geom.contains(outer_zone(p, z), m)) { hit = z; }
+        z = z + 1;
+    }
+    if (hit == ZONE_NONE && centre && strip) { hit = ZONE_CENTER; }
+    z = ZONE_CENTER;
+    for (hit == ZONE_NONE && z <= ZONE_BOTTOM) {
+        val on: bool = (z == ZONE_CENTER && centre) || (z != ZONE_CENTER && edges);
+        if (on && geom.contains(leaf_zone(p, n, z), m)) { hit = z; }
+        z = z + 1;
+    }
+
+    # draw above every window
+    val was: u64       = draw.layer(?u.dl);
+    val cl:  geom.Rect = draw.clip(?u.dl);
+    draw.set_layer(?u.dl, TOP);
+    draw.set_clip(?u.dl, u.screen);
+
+    if (hit != ZONE_NONE) {
+        val pv: geom.Rect = preview(u, p, t, hit);
+        draw.rect(?u.dl, pv, color.fade(u.theme.primary, 0.25));
+        draw.stroke(?u.dl, pv, geom.radii(0.0), u.theme.border_w, u.theme.primary);
+    }
+
+    z = ZONE_CENTER;
+    for (z <= ZONE_BOTTOM) {
+        val on: bool = (z == ZONE_CENTER && centre) || (z != ZONE_CENTER && edges);
+        if (on) { zone_box(u, leaf_zone(p, n, z), z, hit == z); }
+        z = z + 1;
+    }
+    z = OUTER_LEFT;
+    for (outer && z <= OUTER_BOTTOM) {
+        zone_box(u, outer_zone(p, z), side_zone(z), hit == z);
+        z = z + 1;
+    }
+
+    draw.set_layer(?u.dl, was);
+    draw.set_clip(?u.dl, cl);
+
+    # on release, dock at the zone or float a tab torn away
+    if (!up) { ret; }
+    if (hit != ZONE_NONE) {
+        p.act = Act{kind: ACT_DOCK, window: wid, node: t, zone: hit, rank: LAST};
+        ret;
+    }
+    if (tab && !strip && node_of(u, wid) != 0) {
+        val home: *Node     = node(u, node_of(u, wid));
+        val size: geom.Vec2 = geom.Vec2{x: home.rect.w, y: home.rect.h};
+        p.act = Act{kind: ACT_FLOAT, window: wid, at: m, size: size};
+    }
+}
+
+# the leaf zone an outer zone's mark is drawn as
+# ---
+# z:   an OUTER_* zone
+# ret: the matching ZONE_* edge
+fun side_zone(z: u8) u8 {
+    ret z - OUTER_LEFT + ZONE_LEFT;
+}
+
+# do what the pass asked of the tree, after drawing so nothing it drew moves
+# ---
+# u: the ui
+# p: the pass
+fun apply(u: *ui.Ui, p: *Pass) {
+    val a: Act = p.act;
+    if (a.kind == ACT_FLOAT) {
+        remove(u, a.window);
+        window.float(u, a.window, a.at, a.size);
+        ret;
+    }
+    if (a.kind == ACT_MOVE) {
+        place(u, a.node, a.window, a.rank);
+        ret;
+    }
+    if (a.kind != ACT_DOCK) { ret; }
+
+    if (a.zone == ZONE_CENTER) {
+        add(u, a.node, a.window);
+        ret;
+    }
+
+    # an edge, split there
+    val dk: *window.Docked = docked_of(u, a.window);
+    if (dk != nil && dk.node != 0) { leave(u, dk); }
+    var to: u64 = 0;
+    if (a.zone >= OUTER_LEFT) { to = split(u, root(u, p.sid), side_of(a.zone), OUTER); }
+    or                        { to = split(u, a.node, side_of(a.zone), SHARE); }
+    add(u, to, a.window);
+}
+
+# paint the space's background and claim it, around the central node while
+# it is open
+# ---
+# u: the ui
+# p: the pass
+fun ground(u: *ui.Ui, p: *Pass) {
+    val a: geom.Rect = p.rect;
+    val c: *Node     = node(u, p.sp.central);
+    if (c == nil || !c.open || c.laid + 1 < p.stamp) {
+        draw.rect(?u.dl, a, u.theme.background);
+        ui.interact(u, p.sid, a, ui.Sense{});
+        ret;
+    }
+
+    # above, below, left and right of the central node
+    val cr: geom.Rect = c.rect;
+    var r:  [4]geom.Rect;
+    r[0] = geom.Rect{x: a.x, y: a.y, w: a.w, h: cr.y - a.y};
+    r[1] = geom.Rect{x: a.x, y: cr.y + cr.h, w: a.w, h: a.y + a.h - cr.y - cr.h};
+    r[2] = geom.Rect{x: a.x, y: cr.y, w: cr.x - a.x, h: cr.h};
+    r[3] = geom.Rect{x: cr.x + cr.w, y: cr.y, w: a.x + a.w - cr.x - cr.w, h: cr.h};
+
+    var i: usize = 0;
+    for (i < 4) {
+        if (r[i].w > 0.0 && r[i].h > 0.0) {
+            draw.rect(?u.dl, r[i], u.theme.background);
+            ui.interact(u, bid.of_int(p.sid, i::u64), r[i], ui.Sense{});
+        }
+        i = i + 1;
+    }
+}
+
+# draw a dock space filling rect, once a frame, before its windows
+#
+# it lays its tree out over the rect, draws its splitters, its tab bars and,
+# under a window being dragged, its drop zones, and places every window
+# docked in it for their window.begin calls this frame.
+# ---
+# u:    the ui
+# key:  the space's key in the current id scope
+# rect: the rect it fills
+# ret:  the space's id, for root, central, empty and set_suppress
+pub fun space(u: *ui.Ui, key: str, rect: geom.Rect) u64 {
+    var p: Pass;
+    p.sid   = ui.id(u, key);
+    p.sp    = space_of(u, p.sid);
+    p.stamp = window.stamp(u);
+    p.rh    = u.theme.unit;
+    p.gap   = u.theme.gap;
+    p.zone  = geom.round(u.theme.unit * 1.5);
+    p.rect  = rect;
+    p.m     = vec.init[Member](u.a);
+    val rid: u64 = root(u, p.sid);
+
+    ground(u, ?p);
+    members(u, ?p);
+    measure(u, ?p, rid);
+    lay(u, ?p, rid, rect);
+    zones(u, ?p, rid);
+    arrive(u, ?p);
+    vec.dnit[Member](?p.m);
+
+    apply(u, ?p);
+
+    ret p.sid;
+}
+
+# one test frame of a space holding windows A and B, writing where each drew
+#[testing]
+fun frame(u: *ui.Ui, at: f64, s: probe.Step, ra: *geom.Rect, rb: *geom.Rect) u64 {
+    probe.begin(u, at, s);
+    val sid: u64 = space(u, "dock", geom.Rect{x: 0.0, y: 0.0, w: probe.W, h: probe.H});
+    if (empty(u, sid)) {
+        val r: u64 = root(u, sid);
+        add(u, r, ui.id(u, "A"));
+        add(u, r, ui.id(u, "B"));
+    }
+
+    val opts: window.Window = window.Window{rect: geom.Rect{x: 20.0, y: 20.0, w: 160.0, h: 120.0}};
+    val wa:   window.Win    = window.begin(u, "A", opts);
+    window.end(u, wa);
+    val wb: window.Win = window.begin(u, "B", opts);
+    window.end(u, wb);
+
+    @ra = geom.Rect{};
+    @rb = geom.Rect{};
+    if (wa.open) { @ra = wa.rect; }
+    if (wb.open) { @rb = wb.rect; }
+    ui.end(u);
+
+    ret sid;
+}
+
+# a probe step with the left button held at x, y
+#[testing]
+fun held_at(x: f32, y: f32) probe.Step {
+    var s: probe.Step = probe.at(x, y);
+    s.down = io.BUTTON_LEFT;
+
+    ret s;
+}
+
+test dock__tab_drops_on_an_edge_zone_to_split_and_splitter_resizes {
+    var al: allo.Allocator;
+    var u:  ui.Ui;
+    if (!probe.open(?u, ?al)) { ret 1; }
+
+    var a: geom.Rect;
+    var b: geom.Rect;
+    frame(?u, 0.0, probe.at(30.0, 14.0), ?a, ?b);
+    frame(?u, 0.1, probe.at(30.0, 14.0), ?a, ?b);
+
+    # B was added last, so it is shown
+    if (b.w != probe.W || a.w != 0.0) { ret 2; }
+
+    # tab A spans 0 to 22 and tab B 22 to 44. drag A onto the right zone of the leaf
+    frame(?u, 0.2, probe.press(10.0, 14.0), ?a, ?b);
+    frame(?u, 0.3, held_at(100.0, 100.0), ?a, ?b);
+
+    # the leaf's zones centre on it, 42 square with a gap of a quarter of that
+    val zx: f32 = probe.W * 0.5 + 52.0;
+    val zy: f32 = probe.H * 0.5;
+    frame(?u, 0.4, held_at(zx, zy), ?a, ?b);
+    frame(?u, 0.5, probe.release(zx, zy), ?a, ?b);
+    frame(?u, 0.6, probe.at(zx, zy), ?a, ?b);
+    frame(?u, 0.7, probe.at(zx, zy), ?a, ?b);
+    if (a.w == 0.0 || b.w == 0.0)          { ret 3; }
+    if (a.x <= b.x || a.w > probe.W * 0.6) { ret 4; }
+
+    val before: f32 = b.w;
+    val sx:     f32 = b.x + b.w + 2.0;
+    frame(?u, 0.8, probe.at(sx, 150.0), ?a, ?b);
+    frame(?u, 0.9, probe.press(sx, 150.0), ?a, ?b);
+    frame(?u, 1.0, held_at(sx - 40.0, 150.0), ?a, ?b);
+    frame(?u, 1.1, probe.release(sx - 40.0, 150.0), ?a, ?b);
+    frame(?u, 1.2, probe.at(sx - 40.0, 150.0), ?a, ?b);
+    if (b.w != before - 40.0) { ret 5; }
+
+    # A's leaf is laid out after B's, so dragging A's tab onto B's bar crosses back
+    val ax: f32 = a.x + 10.0;
+    frame(?u, 1.3, probe.at(ax, 14.0), ?a, ?b);
+    frame(?u, 1.4, probe.press(ax, 14.0), ?a, ?b);
+    frame(?u, 1.5, held_at(ax - 40.0, 14.0), ?a, ?b);
+    frame(?u, 1.6, held_at(b.x + 30.0, 14.0), ?a, ?b);
+    frame(?u, 1.7, probe.release(b.x + 30.0, 14.0), ?a, ?b);
+    frame(?u, 1.8, probe.at(b.x + 30.0, 14.0), ?a, ?b);
+    if (node_of(?u, ui.id(?u, "A")) != node_of(?u, ui.id(?u, "B"))) { ret 6; }
+}
+
+test dock__torn_tab_floats_and_its_title_bar_docks_it_back {
+    var al: allo.Allocator;
+    var u:  ui.Ui;
+    if (!probe.open(?u, ?al)) { ret 1; }
+
+    var a: geom.Rect;
+    var b: geom.Rect;
+    frame(?u, 0.0, probe.at(30.0, 14.0), ?a, ?b);
+    frame(?u, 0.1, probe.at(30.0, 14.0), ?a, ?b);
+
+    # tear B off and release it away from every zone
+    frame(?u, 0.2, probe.press(30.0, 14.0), ?a, ?b);
+    frame(?u, 0.3, held_at(60.0, 80.0), ?a, ?b);
+    frame(?u, 0.4, held_at(60.0, 250.0), ?a, ?b);
+    frame(?u, 0.5, probe.release(60.0, 250.0), ?a, ?b);
+    frame(?u, 0.6, probe.at(60.0, 250.0), ?a, ?b);
+    frame(?u, 0.7, probe.at(60.0, 250.0), ?a, ?b);
+    if (node_of(?u, ui.id(?u, "B")) != 0) { ret 2; }
+    if (a.w != probe.W)                   { ret 3; }
+
+    # it never floated, so it floats at its leaf's size with its title bar under the pointer
+    if (b.w != probe.W || b.y != 250.0 - 14.0) { ret 4; }
+
+    # drag B by its title bar onto the centre zone
+    val tx: f32 = 20.0;
+    val ty: f32 = b.y + 14.0;
+    frame(?u, 0.8, probe.at(tx, ty), ?a, ?b);
+    frame(?u, 0.9, probe.press(tx, ty), ?a, ?b);
+
+    val cx: f32 = probe.W * 0.5;
+    val cy: f32 = probe.H * 0.5;
+    frame(?u, 1.0, held_at(cx - 20.0, cy), ?a, ?b);
+    frame(?u, 1.1, held_at(cx, cy), ?a, ?b);
+    frame(?u, 1.2, probe.release(cx, cy), ?a, ?b);
+    frame(?u, 1.3, probe.at(cx, cy), ?a, ?b);
+    if (node_of(?u, ui.id(?u, "B")) == 0) { ret 5; }
+    if (b.w != probe.W)                   { ret 6; }
+}
