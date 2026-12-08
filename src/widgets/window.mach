@@ -818,7 +818,7 @@ fun faded(u: *ui.Ui, t: f64, fade: f32, outer: f32) geom.Vec2 {
 
     if (back != outer) { ret geom.Vec2{x: -1.0, y: 0.0}; }
 
-    ret geom.Vec2{x: in, y: tess.coverage(?u.dl.mesh)};
+    ret geom.Vec2{x: in, y: tess.coverage(?ui.triangles(u).mesh)};
 }
 
 # whether a is within a hundredth of b, as a vertex holds its alpha in a byte

@@ -18,6 +18,7 @@ use std.types.string.str_len;
 
 use blit.core.color;
 use blit.core.draw;
+use blit.core.expand;
 use blit.core.geom;
 use bid: blit.core.id;
 use blit.core.io;
@@ -182,6 +183,7 @@ pub rec Claim {
 # in:       this frame's input
 # out:      what this frame asks of the host
 # dl:       the draw list
+# ex:       the triangles dl expands into, built on demand
 # text:     fonts and the glyph cache
 # theme:    the theme drawn with now
 # store:    state kept by id
@@ -220,11 +222,13 @@ pub rec Claim {
 # open:     the OPEN_ bits the last frame left
 # aligned:  aligned frames opened this frame
 # typing:   text input was active the frame before
+# built:    ex holds this frame's finished list
 pub rec Ui {
     a:        *allo.Allocator;
     in:       io.Input;
     out:      io.Output;
     dl:       draw.List;
+    ex:       expand.Expander;
     text:     text.Text;
     theme:    th.Theme;
     store:    state.Store;
@@ -264,6 +268,7 @@ pub rec Ui {
     open:     u8;
     aligned:  u64;
     typing:   bool;
+    built:    bool;
 }
 
 # open a ui with the default theme over the built-in bitmap face
@@ -281,6 +286,8 @@ pub fun init(ui: *Ui, a: *allo.Allocator) err[allo.Error] {
     if (sel et.err) { ret et; }
     val ed: err[allo.Error] = draw.init(?ui.dl, a);
     if (sel ed.err) { ret ed; }
+    val ee: err[allo.Error] = expand.init(?ui.ex, a);
+    if (sel ee.err) { ret ee; }
     state.init(?ui.store, a);
 
     ui.themes = vec.init[th.Theme](a);
@@ -313,6 +320,7 @@ fun keep(first: *err[allo.Error], e: err[allo.Error]) {
 pub fun free(ui: *Ui) err[allo.Error] {
     var first: err[allo.Error] = err[allo.Error].ok{};
     keep(?first, draw.free(?ui.dl));
+    keep(?first, expand.free(?ui.ex));
     keep(?first, text.free(?ui.text));
     keep(?first, state.free(?ui.store));
     keep(?first, vec.dnit[th.Theme](?ui.themes));
@@ -477,6 +485,7 @@ pub fun begin(ui: *Ui, in: io.Input, w: f32, h: f32) {
     push[Frame](ui, ?ui.frames, frame_of(ui.screen, Axis.column{}, ui.theme.gap, 0));
 
     draw.begin(?ui.dl, ui.screen, ui.scale);
+    ui.built = false;
     text.begin_frame(?ui.text);
 
     # a press off the focused claim drops the focus
@@ -547,10 +556,27 @@ pub fun end(ui: *Ui) io.Output {
     if ((ui.in.down & io.BUTTON_LEFT) == 0) { ui.active = 0; }
 
     draw.finish(?ui.dl);
+    ui.built = false;
     state.sweep(?ui.store);
     ui.frame = ui.frame + 1;
 
     ret ui.out;
+}
+
+# the frame's triangles, expanded from the finished draw list on the first ask
+#
+# for a host that draws the stock triangles, after end. a host drawing the
+# list's primitives itself never calls it and never pays for the expansion.
+# ---
+# ui:  the ui
+# ret: the expander holding this frame's vertices, indices and commands
+pub fun triangles(ui: *Ui) *expand.Expander {
+    if (!ui.built) {
+        expand.build(?ui.ex, ?ui.dl);
+        ui.built = true;
+    }
+
+    ret ?ui.ex;
 }
 
 # a fresh layout frame over a box
@@ -1146,4 +1172,38 @@ test disabled__nests_past_sixty_four_and_reports_an_open_run {
     if (left.open != io.OPEN_DISABLED) { ret 5; }
 
     free(?u);
+}
+
+test triangles__built_on_the_first_ask_after_end_and_never_by_end {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+
+    begin(?ui, click_input(0.0, 20.0, 20.0, 0, 0, 0), 200.0, 200.0);
+    draw.rect(?ui.dl, geom.rect(10.0, 10.0, 20.0, 20.0), color.rgb(1.0, 1.0, 1.0));
+    end(?ui);
+
+    # end records and orders, and expands nothing
+    if (draw.prim_count(?ui.dl) != 1)   { ret 2; }
+    if (expand.vert_count(?ui.ex) != 0) { ret 3; }
+
+    val ex: *expand.Expander = triangles(?ui);
+    if (expand.vert_count(ex) != 4 || expand.cmd_count(ex) != 1) { ret 4; }
+    # a second ask in the frame reuses the build
+    ui.ex.mesh.verts.len = 0;
+    if (expand.vert_count(triangles(?ui)) != 0) { ret 5; }
+
+    # the next frame builds afresh
+    begin(?ui, click_input(0.1, 20.0, 20.0, 0, 0, 0), 200.0, 200.0);
+    draw.rect(?ui.dl, geom.rect(10.0, 10.0, 20.0, 20.0), color.rgb(1.0, 1.0, 1.0));
+    draw.rect(?ui.dl, geom.rect(40.0, 10.0, 20.0, 20.0), color.rgb(1.0, 1.0, 1.0));
+    end(?ui);
+    if (expand.vert_count(triangles(?ui)) != 8) { ret 6; }
+
+    val fe: err[allo.Error] = free(?ui);
+    if (sel fe.err) { ret 1; }
 }
