@@ -3,12 +3,20 @@
 use std.types.bool.bool;
 
 # a point or a 2d extent
+# ---
+# x: horizontal, rightward
+# y: vertical, downward
 pub rec Vec2 {
     x: f32;
     y: f32;
 }
 
 # an axis-aligned rect from its top-left corner and size
+# ---
+# x: left edge
+# y: top edge
+# w: width
+# h: height
 pub rec Rect {
     x: f32;
     y: f32;
@@ -17,6 +25,11 @@ pub rec Rect {
 }
 
 # distances in from each side of a rect
+# ---
+# l: left
+# t: top
+# r: right
+# b: bottom
 pub rec Edges {
     l: f32;
     t: f32;
@@ -25,6 +38,11 @@ pub rec Edges {
 }
 
 # a radius per corner, clockwise from top-left
+# ---
+# tl: top-left
+# tr: top-right
+# br: bottom-right
+# bl: bottom-left
 pub rec Radii {
     tl: f32;
     tr: f32;
@@ -32,169 +50,321 @@ pub rec Radii {
     bl: f32;
 }
 
+# a point from its coordinates
+# ---
+# x:   horizontal
+# y:   vertical
+# ret: the point
 pub fun vec2(x: f32, y: f32) Vec2 {
     ret Vec2{x: x, y: y};
 }
 
+# a rect from its top-left corner and size
+# ---
+# x:   left edge
+# y:   top edge
+# w:   width
+# h:   height
+# ret: the rect
 pub fun rect(x: f32, y: f32, w: f32, h: f32) Rect {
     ret Rect{x: x, y: y, w: w, h: h};
 }
 
 # the rect spanning two corners in any order
+# ---
+# a:   one corner
+# b:   the opposite corner
+# ret: the rect between them
 pub fun span(a: Vec2, b: Vec2) Rect {
-    ret Rect{x: min(a.x, b.x), y: min(a.y, b.y), w: abs(b.x - a.x), h: abs(b.y - a.y)};
+    val x: f32 = min(a.x, b.x);
+    val y: f32 = min(a.y, b.y);
+    val w: f32 = abs(b.x - a.x);
+    val h: f32 = abs(b.y - a.y);
+
+    ret Rect{x: x, y: y, w: w, h: h};
 }
 
 # the same distance on every side
+# ---
+# v:   the distance
+# ret: edges of v all round
 pub fun edges(v: f32) Edges {
     ret Edges{l: v, t: v, r: v, b: v};
 }
 
 # the same radius on every corner
+# ---
+# v:   the radius
+# ret: radii of v on every corner
 pub fun radii(v: f32) Radii {
     ret Radii{tl: v, tr: v, br: v, bl: v};
 }
 
+# the right edge of a rect
+# ---
+# r:   the rect
+# ret: x + w
 pub fun right(r: Rect) f32 {
     ret r.x + r.w;
 }
 
+# the bottom edge of a rect
+# ---
+# r:   the rect
+# ret: y + h
 pub fun bottom(r: Rect) f32 {
     ret r.y + r.h;
 }
 
+# the middle of a rect
+# ---
+# r:   the rect
+# ret: its center point
 pub fun center(r: Rect) Vec2 {
     ret Vec2{x: r.x + r.w * 0.5, y: r.y + r.h * 0.5};
 }
 
+# whether a rect has no area
+# ---
+# r:   the rect
+# ret: true when its width or height is not positive
 pub fun empty(r: Rect) bool {
     ret r.w <= 0.0 || r.h <= 0.0;
 }
 
+# whether a point lies in a rect, right and bottom edges excluded
+# ---
+# r:   the rect
+# p:   the point
+# ret: true when p is inside r
 pub fun contains(r: Rect, p: Vec2) bool {
     ret p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
 }
 
 # the overlap of two rects, zero-sized when they do not meet
+# ---
+# a:   one rect
+# b:   the other
+# ret: their overlap
 pub fun intersect(a: Rect, b: Rect) Rect {
     val x0: f32 = max(a.x, b.x);
     val y0: f32 = max(a.y, b.y);
     val x1: f32 = min(a.x + a.w, b.x + b.w);
     val y1: f32 = min(a.y + a.h, b.y + b.h);
+
     ret Rect{x: x0, y: y0, w: max(x1 - x0, 0.0), h: max(y1 - y0, 0.0)};
 }
 
-# the smallest rect holding both
+# the smallest rect holding both, an empty one ignored
+# ---
+# a:   one rect
+# b:   the other
+# ret: their bounding rect
 pub fun union(a: Rect, b: Rect) Rect {
     if (empty(a)) { ret b; }
     if (empty(b)) { ret a; }
+
     val x0: f32 = min(a.x, b.x);
     val y0: f32 = min(a.y, b.y);
-    ret Rect{x: x0, y: y0, w: max(a.x + a.w, b.x + b.w) - x0, h: max(a.y + a.h, b.y + b.h) - y0};
+    val x1: f32 = max(a.x + a.w, b.x + b.w);
+    val y1: f32 = max(a.y + a.h, b.y + b.h);
+
+    ret Rect{x: x0, y: y0, w: x1 - x0, h: y1 - y0};
 }
 
 # the rect moved in by d on every side, never negative in size
+# ---
+# r:   the rect
+# d:   the distance in
+# ret: the shrunk rect
 pub fun inset(r: Rect, d: f32) Rect {
     ret pad(r, edges(d));
 }
 
-# the rect moved in by e
+# the rect moved in by e, never negative in size
+# ---
+# r:   the rect
+# e:   the distance in from each side
+# ret: the shrunk rect
 pub fun pad(r: Rect, e: Edges) Rect {
-    ret Rect{x: r.x + e.l, y: r.y + e.t, w: max(r.w - e.l - e.r, 0.0), h: max(r.h - e.t - e.b, 0.0)};
+    val w: f32 = max(r.w - e.l - e.r, 0.0);
+    val h: f32 = max(r.h - e.t - e.b, 0.0);
+
+    ret Rect{x: r.x + e.l, y: r.y + e.t, w: w, h: h};
 }
 
 # the rect moved out by d on every side
+# ---
+# r:   the rect
+# d:   the distance out
+# ret: the grown rect
 pub fun expand(r: Rect, d: f32) Rect {
     ret Rect{x: r.x - d, y: r.y - d, w: r.w + d + d, h: r.h + d + d};
 }
 
+# the rect moved by d
+# ---
+# r:   the rect
+# d:   the shift
+# ret: the moved rect
 pub fun offset(r: Rect, d: Vec2) Rect {
     ret Rect{x: r.x + d.x, y: r.y + d.y, w: r.w, h: r.h};
 }
 
 # cut a strip of width w off the left of r, shrinking r
+# ---
+# r:   the rect to cut from
+# w:   the strip width, clamped to r's
+# ret: the strip
 pub fun cut_left(r: *Rect, w: f32) Rect {
     val k:   f32  = clamp(w, 0.0, r.w);
     val out: Rect = Rect{x: r.x, y: r.y, w: k, h: r.h};
+
     r.x = r.x + k;
     r.w = r.w - k;
+
     ret out;
 }
 
 # cut a strip of width w off the right of r, shrinking r
+# ---
+# r:   the rect to cut from
+# w:   the strip width, clamped to r's
+# ret: the strip
 pub fun cut_right(r: *Rect, w: f32) Rect {
     val k: f32 = clamp(w, 0.0, r.w);
     r.w = r.w - k;
+
     ret Rect{x: r.x + r.w, y: r.y, w: k, h: r.h};
 }
 
 # cut a strip of height h off the top of r, shrinking r
+# ---
+# r:   the rect to cut from
+# h:   the strip height, clamped to r's
+# ret: the strip
 pub fun cut_top(r: *Rect, h: f32) Rect {
     val k:   f32  = clamp(h, 0.0, r.h);
     val out: Rect = Rect{x: r.x, y: r.y, w: r.w, h: k};
+
     r.y = r.y + k;
     r.h = r.h - k;
+
     ret out;
 }
 
 # cut a strip of height h off the bottom of r, shrinking r
+# ---
+# r:   the rect to cut from
+# h:   the strip height, clamped to r's
+# ret: the strip
 pub fun cut_bottom(r: *Rect, h: f32) Rect {
     val k: f32 = clamp(h, 0.0, r.h);
     r.h = r.h - k;
+
     ret Rect{x: r.x, y: r.y + r.h, w: r.w, h: k};
 }
 
 # a rect of size (w, h) centred in r
+# ---
+# r:   the rect to centre in
+# w:   width
+# h:   height
+# ret: the centred rect
 pub fun centered(r: Rect, w: f32, h: f32) Rect {
     ret Rect{x: r.x + (r.w - w) * 0.5, y: r.y + (r.h - h) * 0.5, w: w, h: h};
 }
 
 # r shifted to lie inside bounds where it fits
+# ---
+# r:      the rect
+# bounds: the rect to keep it in
+# ret:    the shifted rect, top-left pinned when it does not fit
 pub fun keep_inside(r: Rect, bounds: Rect) Rect {
     var o: Rect = r;
+
     if (o.x + o.w > bounds.x + bounds.w) { o.x = bounds.x + bounds.w - o.w; }
     if (o.y + o.h > bounds.y + bounds.h) { o.y = bounds.y + bounds.h - o.h; }
     if (o.x < bounds.x)                  { o.x = bounds.x; }
     if (o.y < bounds.y)                  { o.y = bounds.y; }
+
     ret o;
 }
 
+# the smaller of two numbers
+# ---
+# a:   one number
+# b:   the other
+# ret: the smaller
 pub fun min(a: f32, b: f32) f32 {
     if (a < b) { ret a; }
     ret b;
 }
 
+# the larger of two numbers
+# ---
+# a:   one number
+# b:   the other
+# ret: the larger
 pub fun max(a: f32, b: f32) f32 {
     if (a > b) { ret a; }
     ret b;
 }
 
+# v held to a range
+# ---
+# v:   the number
+# lo:  the lowest it may be
+# hi:  the highest it may be
+# ret: v clamped to [lo, hi]
 pub fun clamp(v: f32, lo: f32, hi: f32) f32 {
     if (v < lo) { ret lo; }
     if (v > hi) { ret hi; }
     ret v;
 }
 
+# the magnitude of a number
+# ---
+# v:   the number
+# ret: v without its sign
 pub fun abs(v: f32) f32 {
     if (v < 0.0) { ret 0.0 - v; }
     ret v;
 }
 
 # the largest whole number not above v, for values within i64 range
+# ---
+# v:   the number
+# ret: v rounded down
 pub fun floor(v: f32) f32 {
     val i: f32 = v::i64::f32;
+
     if (i > v) { ret i - 1.0; }
     ret i;
 }
 
+# the smallest whole number not below v, for values within i64 range
+# ---
+# v:   the number
+# ret: v rounded up
 pub fun ceil(v: f32) f32 {
     ret 0.0 - floor(0.0 - v);
 }
 
+# the nearest whole number, halves rounded up
+# ---
+# v:   the number
+# ret: v rounded
 pub fun round(v: f32) f32 {
     ret floor(v + 0.5);
 }
 
+# the number t of the way from a to b
+# ---
+# a:   at t 0
+# b:   at t 1
+# t:   how far, usually 0 to 1
+# ret: a + (b - a) * t
 pub fun lerp(a: f32, b: f32, t: f32) f32 {
     ret a + (b - a) * t;
 }
@@ -204,6 +374,7 @@ test intersect__overlap_and_disjoint {
     val b: Rect = rect(5.0, 5.0, 10.0, 10.0);
     val i: Rect = intersect(a, b);
     if (i.x != 5.0 || i.w != 5.0 || i.h != 5.0) { ret 1; }
+
     val d: Rect = intersect(a, rect(20.0, 0.0, 5.0, 5.0));
     if (!empty(d)) { ret 2; }
 }
@@ -213,6 +384,7 @@ test cut__strips_shrink_the_source {
     val l: Rect = cut_left(?r, 30.0);
     val t: Rect = cut_top(?r, 10.0);
     val b: Rect = cut_right(?r, 200.0);
+
     if (l.w != 30.0 || r.x != 30.0) { ret 1; }
     if (t.h != 10.0 || r.y != 10.0) { ret 2; }
     if (b.w != 70.0 || r.w != 0.0)  { ret 3; }

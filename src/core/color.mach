@@ -2,6 +2,12 @@
 
 use std.types.bool.bool;
 
+# a straight-alpha color
+# ---
+# r: red, 0 to 1
+# g: green, 0 to 1
+# b: blue, 0 to 1
+# a: alpha, 0 to 1
 pub rec Color {
     r: f32;
     g: f32;
@@ -9,53 +15,101 @@ pub rec Color {
     a: f32;
 }
 
+# a color from its four channels
+# ---
+# r:   red, 0 to 1
+# g:   green, 0 to 1
+# b:   blue, 0 to 1
+# a:   alpha, 0 to 1
+# ret: the color
 pub fun rgba(r: f32, g: f32, b: f32, a: f32) Color {
     ret Color{r: r, g: g, b: b, a: a};
 }
 
+# an opaque color from its three color channels
+# ---
+# r:   red, 0 to 1
+# g:   green, 0 to 1
+# b:   blue, 0 to 1
+# ret: the color at full alpha
 pub fun rgb(r: f32, g: f32, b: f32) Color {
     ret Color{r: r, g: g, b: b, a: 1.0};
 }
 
 # a color from 0xRRGGBBAA
+# ---
+# v:   the packed channels, red in the top byte
+# ret: the color
 pub fun hex(v: u32) Color {
-    ret Color{
-        r: ((v >> 24) & 0xFF)::f32 / 255.0, g: ((v >> 16) & 0xFF)::f32 / 255.0,
-        b: ((v >> 8) & 0xFF)::f32 / 255.0, a: (v & 0xFF)::f32 / 255.0
-    };
+    val r: f32 = ((v >> 24) & 0xFF)::f32 / 255.0;
+    val g: f32 = ((v >> 16) & 0xFF)::f32 / 255.0;
+    val b: f32 = ((v >> 8) & 0xFF)::f32 / 255.0;
+    val a: f32 = (v & 0xFF)::f32 / 255.0;
+
+    ret Color{r: r, g: g, b: b, a: a};
 }
 
 # the color a fraction t of the way from a to b
+# ---
+# a:   at t 0
+# b:   at t 1
+# t:   how far, usually 0 to 1
+# ret: the mixed color, channel by channel
 pub fun mix(a: Color, b: Color, t: f32) Color {
-    ret Color{r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t};
+    val r:  f32 = a.r + (b.r - a.r) * t;
+    val g:  f32 = a.g + (b.g - a.g) * t;
+    val bl: f32 = a.b + (b.b - a.b) * t;
+    val al: f32 = a.a + (b.a - a.a) * t;
+
+    ret Color{r: r, g: g, b: bl, a: al};
 }
 
 # c with its alpha scaled by k
+# ---
+# c:   the color
+# k:   the alpha scale
+# ret: c with alpha c.a * k
 pub fun fade(c: Color, k: f32) Color {
     ret Color{r: c.r, g: c.g, b: c.b, a: c.a * k};
 }
 
 # c with its alpha replaced
+# ---
+# c:   the color
+# a:   the new alpha
+# ret: c with alpha a
 pub fun with_alpha(c: Color, a: f32) Color {
     ret Color{r: c.r, g: c.g, b: c.b, a: a};
 }
 
 # c with its color scaled by its alpha, as vertices carry it
+# ---
+# c:   the straight-alpha color
+# ret: the premultiplied color
 pub fun premultiply(c: Color) Color {
     ret Color{r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a};
 }
 
 # relative luminance, for picking legible text over a fill
+# ---
+# c:   the color
+# ret: its luminance, 0 to 1, alpha ignored
 pub fun luma(c: Color) f32 {
     ret c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
 }
 
+# whether two colors match channel for channel
+# ---
+# a:   one color
+# b:   the other
+# ret: true when every channel is equal
 pub fun same(a: Color, b: Color) bool {
     ret a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
 }
 
 test hex__splits_channels {
     val c: Color = hex(0xFF800040);
+
     if (c.r != 1.0 || c.b != 0.0)                    { ret 1; }
     if (c.g != 128.0 / 255.0 || c.a != 64.0 / 255.0) { ret 2; }
 }
@@ -63,6 +117,7 @@ test hex__splits_channels {
 test mix__ends_and_middle {
     val a: Color = rgb(0.0, 0.0, 0.0);
     val b: Color = rgb(1.0, 1.0, 1.0);
+
     if (!same(mix(a, b, 0.0), a) || !same(mix(a, b, 1.0), b)) { ret 1; }
     if (mix(a, b, 0.5).r != 0.5)                              { ret 2; }
 }
