@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-08
+
+### Fixed
+- The library archive no longer carries the std runtime's process entry (#250). The runtime is imported for the tests only, with `#[testing] use std.runtime;`.
+
 ## [0.16.1] - 2026-12-08
 
 ### Changed
