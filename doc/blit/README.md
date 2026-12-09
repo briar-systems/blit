@@ -1,6 +1,6 @@
 # blit
 
-Version 0.16.1.
+Version 0.16.2.
 
 | Artifact | Kind | Entry |
 | :--- | :--- | :--- |
