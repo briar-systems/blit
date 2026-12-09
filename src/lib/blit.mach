@@ -3,6 +3,8 @@
 # blit.core holds the base definitions every widget is built from, and
 # blit.widgets the widgets, one module each.
 
+# the process entry the library's tests start from, left out of the library itself
+#[testing]
 use std.runtime;
 use std.types.string.str;
 
