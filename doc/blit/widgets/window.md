@@ -7,7 +7,9 @@ by a press, collapsed to the title bar, or docked into a dock space
 
 a floating window keeps a State in the store under its id, seeded from
 Window.rect the first time and pinned, so it outlives frames the window is
-closed in and saves with blit.widgets.persist. its title bar always stays
+closed in and saves with blit.widgets.persist. a double click on an edge
+puts its axis back to the size Window.rect seeds, and one on a corner puts
+both back. its title bar always stays
 reachable on screen. the chevron or a double click on the title collapses
 it, a pinned window stays above every unpinned one and a locked one neither
 moves, resizes nor docks. draw the content only while the window is open,
@@ -177,7 +179,7 @@ a window's options
 
 | Field | Type | |
 | :--- | :--- | :--- |
-| `rect` | `blit.core.geom.Rect` | where it first opens |
+| `rect` | `blit.core.geom.Rect` | where it first opens, and the size a double click on an edge puts back |
 | `open` | `*bool` | a flag the close button clears, or nil for no close button |
 | `fixed` | `bool` | its edges do not resize it |
 | `fade` | `f32` | how far its chrome and content fade this frame, 0 opaque to 1 unseen |
@@ -199,6 +201,7 @@ pub rec Win {
     fixed:     bool;
     header:    blit.core.ui.Response;
     outer:     f32;
+    seed:      blit.core.geom.Vec2;
 }
 ```
 
@@ -216,6 +219,7 @@ an open window
 | `fixed` | `bool` | its edges do not resize it |
 | `header` | `blit.core.ui.Response` | the title bar's response, a drag past dnd.THRESHOLD never a click, zero while docked or closed |
 | `outer` | `f32` | the opacity drawing had before begin, restored by end |
+| `seed` | `blit.core.geom.Vec2` | the size Window.rect asks for, which a double click on an edge puts back |
 
 ### State
 

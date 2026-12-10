@@ -1,6 +1,6 @@
 [project]
 id      = "blit"
-version = "0.16.2"
+version = "0.17.0"
 mach    = "^7"
 src     = "src"
 work    = "out/{target.name}/{profile.name}"
