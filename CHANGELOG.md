@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-10
+
+### Added
+- A double click on a floating window's edge puts that axis back to the size `Window.rect` seeds, and one on a corner puts both back (#253). The opposite edge stays put. `Win.seed` carries the size, and `ui.release` ends a grab so holding on afterwards drags nothing.
+- Resting the pointer on a label `ui.label_in` cut with an ellipsis shows its full text in a tip (#254). Every widget that draws its label through `label_in` gets it. A widget's own tooltip takes its place.
+- `ui.overlay`, `ui.tip_size`, `ui.tip_rect` and `ui.draw_tip` give the tooltip surface, size and placement in core, with `TIP_DELAY`, `TIP_WIDTH` and `TIP_LAYER`. `tooltip` and `paint.overlay` draw through them.
+
+### Changed
+- Formatted with mach 7.14.
+
 ## [0.16.2] - 2026-12-08
 
 ### Fixed

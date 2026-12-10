@@ -25,6 +25,7 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`bl
 | [`Frame`](#frame) | `rec` | one level of layout: a content box and a pen moving through it |
 | [`Open`](#open) | `rec` | an open floating layer, restored by its end |
 | [`Claim`](#claim) | `rec` | a rect claimed for input this frame, ordered by layer key then claim order |
+| [`Cut`](#cut) | `rec` | the label cut with an ellipsis under the pointer, whose whole text a tip shows once the pointer rests on it |
 | [`Ui`](#ui) | `rec` | one ui: its input, output, drawing, state and the stacks a frame opens |
 
 | Functions | |
@@ -41,6 +42,7 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`bl
 | [`focus`](#focus) | take the keyboard focus for an id, as a field does when opened by code |
 | [`hold_focus`](#hold_focus) | keep the keyboard focus on an id this frame without a claim of its own |
 | [`unfocus`](#unfocus) | drop the keyboard focus |
+| [`release`](#release) | end the left button's grab on an id, so it reads as not held until its next press |
 | [`focused`](#focused) | whether an id holds the keyboard focus |
 | [`hovering`](#hovering) | whether the pointer is over r within the clip with nothing above the current layer |
 | [`take_wheel`](#take_wheel) | take the wheel motion if the pointer is over r, so the innermost scroller gets it |
@@ -70,6 +72,10 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`bl
 | [`text_width`](#text_width) | the width of the shown part of a label in body text |
 | [`label`](#label) | draw body text with its top-left at p |
 | [`label_in`](#label_in) | draw the shown part of a label left in r, centred vertically, cut to fit with an ellipsis |
+| [`overlay`](#overlay) | an overlay surface over r, as a popup, menu or tooltip draws one: shadowed, filled and bordered |
+| [`tip_size`](#tip_size) | the size of a text tip, its text wrapped at TIP_WIDTH and padded |
+| [`tip_rect`](#tip_rect) | where a w x h tooltip goes beside the pointer |
+| [`draw_tip`](#draw_tip) | draw a text tip in r, as tip_size measured it |
 | [`label_center`](#label_center) | draw the shown part of a label centred in r |
 
 ---
@@ -80,6 +86,9 @@ Uses types from [`blit.core.color`](color.md), [`blit.core.draw`](draw.md), [`bl
 | :--- | :--- | :--- | :--- |
 | `DOUBLE_TIME` | `f64` | `0.3` | seconds and logical pixels within which a second press makes a double click |
 | `DOUBLE_DIST` | `f32` | `6.0` |  |
+| `TIP_DELAY` | `f64` | `0.5` | seconds the pointer rests on a widget before its tooltip shows |
+| `TIP_WIDTH` | `f32` | `280.0` | widest a text tooltip grows before it wraps |
+| `TIP_LAYER` | `u64` | `0xFFFF_FFFF_FFFF_FFFF` | the layer key above every layer, where a cut label's tip draws |
 
 ## Types
 
@@ -281,6 +290,35 @@ a rect claimed for input this frame, ordered by layer key then claim order
 | `key` | `u64` | the layer key it was claimed in |
 | `ord` | `u32` | its place in the frame's claims |
 
+### Cut
+
+```mach
+pub rec Cut {
+    text:  std.collections.vector.Vector[u8];
+    rect:  blit.core.geom.Rect;
+    on:    bool;
+    was:   bool;
+    rest:  blit.core.geom.Rect;
+    since: f64;
+    at:    blit.core.geom.Vec2;
+    shown: bool;
+}
+```
+
+the label cut with an ellipsis under the pointer, whose whole text a tip
+shows once the pointer rests on it
+
+| Field | Type | |
+| :--- | :--- | :--- |
+| `text` | `std.collections.vector.Vector[u8]` | its whole shown text, NUL-terminated, copied since a label need not outlive its draw |
+| `rect` | `blit.core.geom.Rect` | where it drew this frame |
+| `on` | `bool` | one drew under the pointer this frame |
+| `was` | `bool` | one drew under the pointer the frame before |
+| `rest` | `blit.core.geom.Rect` | the rect of the label the rest began on |
+| `since` | `f64` | when the rest began |
+| `at` | `blit.core.geom.Vec2` | where the pointer was when it began |
+| `shown` | `bool` | its tip drew this frame |
+
 ### Ui
 
 ```mach
@@ -330,6 +368,8 @@ pub rec Ui {
     aligned:  u64;
     typing:   bool;
     built:    bool;
+    cut:      Cut;
+    tipped:   bool;
 }
 ```
 
@@ -381,6 +421,8 @@ one ui: its input, output, drawing, state and the stacks a frame opens
 | `aligned` | `u64` | aligned frames opened this frame |
 | `typing` | `bool` | text input was active the frame before |
 | `built` | `bool` | ex holds this frame's finished list |
+| `cut` | `Cut` | the cut label under the pointer and the rest on it |
+| `tipped` | `bool` | a tooltip layer opened this frame, so a cut label shows no tip of its own |
 
 ## Functions
 
@@ -550,6 +592,19 @@ drop the keyboard focus
 | Parameter | |
 | :--- | :--- |
 | `ui` | the ui |
+
+### release
+
+```mach
+pub fun release(ui: *Ui, id: u64)
+```
+
+end the left button's grab on an id, so it reads as not held until its next press
+
+| Parameter | |
+| :--- | :--- |
+| `ui` | the ui |
+| `id` | the id that may hold the grab |
 
 ### focused
 
@@ -945,6 +1000,64 @@ draw the shown part of a label left in r, centred vertically, cut to fit with an
 | `s` | the label |
 | `r` | the rect |
 | `c` | its color |
+
+### overlay
+
+```mach
+pub fun overlay(ui: *Ui, r: blit.core.geom.Rect)
+```
+
+an overlay surface over r, as a popup, menu or tooltip draws one: shadowed, filled and bordered
+
+| Parameter | |
+| :--- | :--- |
+| `ui` | the ui |
+| `r` | the surface |
+
+### tip_size
+
+```mach
+pub fun tip_size(ui: *Ui, s: str, n: usize) blit.core.geom.Vec2
+```
+
+the size of a text tip, its text wrapped at TIP_WIDTH and padded
+
+| Parameter | |
+| :--- | :--- |
+| `ui` | the ui |
+| `s` | the text |
+| `n` | how many bytes of it |
+| **returns** | the tip's size |
+
+### tip_rect
+
+```mach
+pub fun tip_rect(ui: *Ui, w: f32, h: f32) blit.core.geom.Rect
+```
+
+where a w x h tooltip goes beside the pointer
+
+| Parameter | |
+| :--- | :--- |
+| `ui` | the ui whose pointer and screen place it |
+| `w` | the tooltip's width |
+| `h` | the tooltip's height |
+| **returns** | the tooltip's rect, on screen and clear of the pointer |
+
+### draw_tip
+
+```mach
+pub fun draw_tip(ui: *Ui, s: str, n: usize, r: blit.core.geom.Rect)
+```
+
+draw a text tip in r, as tip_size measured it
+
+| Parameter | |
+| :--- | :--- |
+| `ui` | the ui |
+| `s` | the text |
+| `n` | how many bytes of it |
+| `r` | the tip |
 
 ### label_center
 

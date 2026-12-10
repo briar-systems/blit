@@ -29,8 +29,8 @@ Uses types from [`blit.core.geom`](../core/geom.md), [`blit.core.layer`](../core
 
 | Name | Type | Value | |
 | :--- | :--- | :--- | :--- |
-| `DELAY` | `f64` | `0.5` | seconds the pointer rests before a tooltip shows |
-| `WIDTH` | `f32` | `280.0` | widest a text tooltip grows before it wraps |
+| `DELAY` | `f64` | `ui.TIP_DELAY` | seconds the pointer rests before a tooltip shows |
+| `WIDTH` | `f32` | `ui.TIP_WIDTH` | widest a text tooltip grows before it wraps |
 
 ## Types
 
