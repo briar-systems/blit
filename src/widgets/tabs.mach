@@ -28,8 +28,8 @@ use blit.widgets.paint;
 use blit.widgets.probe;
 use allo: std.allocator;
 
-pub val NONE: usize = 0xFFFFFFFFFFFFFFFF; # no index, as closed and moved_from report when nothing happened
-pub val KIND: str   = "blit.tab"; # the drag kind tabs carry
+pub val NONE: usize = 0xFFFFFFFFFFFFFFFF;  # no index, as closed and moved_from report when nothing happened
+pub val KIND: str   = "blit.tab";          # the drag kind tabs carry
 
 # the payload of a dragged tab
 # ---

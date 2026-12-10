@@ -17,11 +17,11 @@ use allo: std.allocator;
 use std.allocator.page;
 use vec: std.collections.vector;
 
-pub val MOVE:  u8 = 0; # start a contour at (x, y)
-pub val LINE:  u8 = 1; # a line to (x, y)
-pub val QUAD:  u8 = 2; # a quadratic curve through control (cx0, cy0) to (x, y)
-pub val CUBIC: u8 = 3; # a cubic curve through controls (cx0, cy0) and (cx1, cy1) to (x, y)
-pub val CLOSE: u8 = 4; # close the contour with a line back to its start
+pub val MOVE:  u8 = 0;  # start a contour at (x, y)
+pub val LINE:  u8 = 1;  # a line to (x, y)
+pub val QUAD:  u8 = 2;  # a quadratic curve through control (cx0, cy0) to (x, y)
+pub val CUBIC: u8 = 3;  # a cubic curve through controls (cx0, cy0) and (cx1, cy1) to (x, y)
+pub val CLOSE: u8 = 4;  # close the contour with a line back to its start
 
 # one path command
 # ---

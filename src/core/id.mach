@@ -6,7 +6,7 @@ use std.types.string.str_len;
 
 use fnv: std.crypto.hash.fnv1a;
 
-pub val ROOT: u64 = fnv.FNV_OFFSET; # the scope every frame starts in
+pub val ROOT: u64 = fnv.FNV_OFFSET;  # the scope every frame starts in
 
 # mix a running hash into its final id
 # ---
