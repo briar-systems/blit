@@ -14,6 +14,7 @@ use std.types.error.err;
 use std.types.result.res;
 use std.types.size.usize;
 use std.types.string.str;
+use std.types.string.str_equals;
 use std.types.string.str_len;
 
 use blit.core.color;
@@ -34,6 +35,10 @@ use std.print;
 # seconds and logical pixels within which a second press makes a double click
 pub val DOUBLE_TIME: f64 = 0.3;
 pub val DOUBLE_DIST: f32 = 6.0;
+
+pub val TIP_DELAY: f64 = 0.5;                    # seconds the pointer rests on a widget before its tooltip shows
+pub val TIP_WIDTH: f32 = 280.0;                  # widest a text tooltip grows before it wraps
+pub val TIP_LAYER: u64 = 0xFFFF_FFFF_FFFF_FFFF;  # the layer key above every layer, where a cut label's tip draws
 
 # what a claimed rect answers to: hover alone when all are false
 # ---
@@ -177,6 +182,28 @@ pub rec Claim {
     ord:  u32;
 }
 
+# the label cut with an ellipsis under the pointer, whose whole text a tip
+# shows once the pointer rests on it
+# ---
+# text:  its whole shown text, NUL-terminated, copied since a label need not outlive its draw
+# rect:  where it drew this frame
+# on:    one drew under the pointer this frame
+# was:   one drew under the pointer the frame before
+# rest:  the rect of the label the rest began on
+# since: when the rest began
+# at:    where the pointer was when it began
+# shown: its tip drew this frame
+pub rec Cut {
+    text:  vec.Vector[u8];
+    rect:  geom.Rect;
+    on:    bool;
+    was:   bool;
+    rest:  geom.Rect;
+    since: f64;
+    at:    geom.Vec2;
+    shown: bool;
+}
+
 # one ui: its input, output, drawing, state and the stacks a frame opens
 # ---
 # a:        the allocator
@@ -223,6 +250,8 @@ pub rec Claim {
 # aligned:  aligned frames opened this frame
 # typing:   text input was active the frame before
 # built:    ex holds this frame's finished list
+# cut:      the cut label under the pointer and the rest on it
+# tipped:   a tooltip layer opened this frame, so a cut label shows no tip of its own
 pub rec Ui {
     a:        *allo.Allocator;
     in:       io.Input;
@@ -269,6 +298,8 @@ pub rec Ui {
     aligned:  u64;
     typing:   bool;
     built:    bool;
+    cut:      Cut;
+    tipped:   bool;
 }
 
 # open a ui with the default theme over the built-in bitmap face
@@ -302,6 +333,8 @@ pub fun init(ui: *Ui, a: *allo.Allocator) err[allo.Error] {
     ui.copy   = vec.init[u8](a);
     ui.points = vec.init[geom.Vec2](a);
 
+    ui.cut.text = vec.init[u8](a);
+
     ret err[allo.Error].ok{};
 }
 
@@ -334,6 +367,7 @@ pub fun free(ui: *Ui) err[allo.Error] {
     keep(?first, vec.dnit[u64](?ui.before));
     keep(?first, vec.dnit[u8](?ui.copy));
     keep(?first, vec.dnit[geom.Vec2](?ui.points));
+    keep(?first, vec.dnit[u8](?ui.cut.text));
 
     ret first;
 }
@@ -452,12 +486,16 @@ pub fun begin(ui: *Ui, in: io.Input, w: f32, h: f32) {
     ui.dt   = 0.0;
     if (ui.frame > 0 && in.time > then) { ui.dt = (in.time - then)::f32; }
 
-    ui.last   = ui.mouse;
-    ui.mouse  = geom.Vec2{x: in.mouse.x / ui.scale, y: in.mouse.y / ui.scale};
-    ui.wheel  = in.wheel;
-    ui.screen = geom.Rect{x: 0.0, y: 0.0, w: w / ui.scale, h: h / ui.scale};
-    ui.typing = ui.out.ime;
-    ui.out    = io.Output{
+    ui.last      = ui.mouse;
+    ui.mouse     = geom.Vec2{x: in.mouse.x / ui.scale, y: in.mouse.y / ui.scale};
+    ui.wheel     = in.wheel;
+    ui.screen    = geom.Rect{x: 0.0, y: 0.0, w: w / ui.scale, h: h / ui.scale};
+    ui.typing    = ui.out.ime;
+    ui.tipped    = false;
+    ui.cut.was   = ui.cut.on;
+    ui.cut.on    = false;
+    ui.cut.shown = false;
+    ui.out       = io.Output{
         cursor: io.Cursor.arrow{},
         copy:   nil,
         paste:  false,
@@ -519,6 +557,39 @@ fun draw_ring(ui: *Ui) {
     }
 }
 
+# show the whole text of the cut label the pointer rests on, once the rest is
+# due and no tooltip of a widget's shows
+# ---
+# ui: the ui
+fun draw_cut(ui: *Ui) {
+    val c: *Cut = ?ui.cut;
+    if (!c.on) { ret; }
+
+    # restart the rest on arrival, on another label, or on a move before it is due
+    val r:     geom.Rect = c.rect;
+    val moved: bool      = c.at.x != ui.mouse.x || c.at.y != ui.mouse.y;
+    val other: bool      = c.rest.x != r.x || c.rest.y != r.y || c.rest.w != r.w || c.rest.h != r.h;
+    if (!c.was || other || (moved && ui.time - c.since < TIP_DELAY)) {
+        c.rest  = r;
+        c.since = ui.time;
+        c.at    = ui.mouse;
+    }
+
+    if (ui.time - c.since < TIP_DELAY) {
+        wake_at(ui, c.since + TIP_DELAY);
+        ret;
+    }
+    if (ui.tipped) { ret; }
+
+    val n:  usize     = c.text.len - 1;
+    val sz: geom.Vec2 = tip_size(ui, c.text.data, n);
+    draw.set_layer(?ui.dl, TIP_LAYER);
+    draw.set_clip(?ui.dl, ui.screen);
+    draw.set_alpha(?ui.dl, 1.0);
+    draw_tip(ui, c.text.data, n, tip_rect(ui, sz.x, sz.y));
+    c.shown = true;
+}
+
 # report the stacks the frame left open
 #
 # printed once in a debug build, on the frame they first go wrong.
@@ -551,6 +622,7 @@ fun balance(ui: *Ui) {
 pub fun end(ui: *Ui) io.Output {
     balance(ui);
     draw_ring(ui);
+    draw_cut(ui);
 
     if (!ui.seen)                           { ui.focus = 0; }
     if ((ui.in.down & io.BUTTON_LEFT) == 0) { ui.active = 0; }
@@ -1019,8 +1091,97 @@ pub fun label(ui: *Ui, s: str, p: geom.Vec2, c: color.Color) {
 # r:  the rect
 # c:  its color
 pub fun label_in(ui: *Ui, s: str, r: geom.Rect, c: color.Color) {
-    val y: f32 = r.y + (r.h - line_height(ui)) * 0.5;
-    text.draw_fit_n(?ui.text, ?ui.dl, ui.theme.font, s, shown(s), r.x, y, r.w, c);
+    val n: usize = shown(s);
+    val y: f32   = r.y + (r.h - line_height(ui)) * 0.5;
+    text.draw_fit_n(?ui.text, ?ui.dl, ui.theme.font, s, n, r.x, y, r.w, c);
+    note_cut(ui, s, n, r);
+}
+
+# keep the text of a label its rect cuts when the pointer is on it in the
+# topmost layer there, for the tip end shows
+# ---
+# ui: the ui
+# s:  the label
+# n:  the bytes of it shown
+# r:  the rect it drew in
+fun note_cut(ui: *Ui, s: str, n: usize, r: geom.Rect) {
+    if (ui.hover == 0 || ui.active != 0 || io.held(?ui.in, io.BUTTON_LEFT)) { ret; }
+    if (draw.layer(?ui.dl) != ui.over)                                      { ret; }
+    if (!geom.contains(geom.intersect(r, draw.clip(?ui.dl)), ui.mouse))     { ret; }
+    if (text.width_n(?ui.text, ui.theme.font, ui.scale, s, n) <= r.w)       { ret; }
+
+    val t: *vec.Vector[u8] = ?ui.cut.text;
+    vec.clear[u8](t);
+    val e: res[usize, allo.Error] = vec.ensure[u8](t, n + 1);
+    if (sel e.err) {
+        ui.store.oom = true;
+        ret;
+    }
+
+    memory.copy[u8](t.data, s, n);
+    t.data[n] = 0;
+    t.len     = n + 1;
+
+    ui.cut.rect = r;
+    ui.cut.on   = true;
+}
+
+# an overlay surface over r, as a popup, menu or tooltip draws one: shadowed, filled and bordered
+# ---
+# ui: the ui
+# r:  the surface
+pub fun overlay(ui: *Ui, r: geom.Rect) {
+    val q: geom.Radii = geom.radii(geom.min(ui.theme.radius, geom.min(r.w, r.h) * 0.5));
+
+    draw.shadow(?ui.dl, geom.offset(r, geom.Vec2{x: 0.0, y: 2.0}), ui.theme.radius, 10.0, ui.theme.shadow);
+    draw.round(?ui.dl, r, q, ui.theme.overlay);
+    draw.stroke(?ui.dl, r, q, ui.theme.border_w, ui.theme.border);
+}
+
+# the size of a text tip, its text wrapped at TIP_WIDTH and padded
+# ---
+# ui:  the ui
+# s:   the text
+# n:   how many bytes of it
+# ret: the tip's size
+pub fun tip_size(ui: *Ui, s: str, n: usize) geom.Vec2 {
+    val pad:   f32 = ui.theme.pad * 2.0;
+    val w:     f32 = geom.min(text.width_n(?ui.text, ui.theme.font, ui.scale, s, n), TIP_WIDTH) + 1.0;
+    val lines: f32 = text.lines(?ui.text, ui.theme.font, ui.scale, s, n, w)::f32;
+
+    ret geom.Vec2{x: w + pad, y: lines * line_height(ui) + pad};
+}
+
+# where a w x h tooltip goes beside the pointer
+# ---
+# ui:  the ui whose pointer and screen place it
+# w:   the tooltip's width
+# h:   the tooltip's height
+# ret: the tooltip's rect, on screen and clear of the pointer
+pub fun tip_rect(ui: *Ui, w: f32, h: f32) geom.Rect {
+    val below: geom.Rect = geom.Rect{x: ui.mouse.x + 12.0, y: ui.mouse.y + 18.0, w: w, h: h};
+    var r:     geom.Rect = geom.keep_inside(below, ui.screen);
+
+    # pushed under the pointer, so go above it
+    if (geom.contains(geom.expand(r, 2.0), ui.mouse)) {
+        r.y = ui.mouse.y - h - 6.0;
+        r   = geom.keep_inside(r, ui.screen);
+    }
+
+    ret r;
+}
+
+# draw a text tip in r, as tip_size measured it
+# ---
+# ui: the ui
+# s:  the text
+# n:  how many bytes of it
+# r:  the tip
+pub fun draw_tip(ui: *Ui, s: str, n: usize, r: geom.Rect) {
+    val pad: f32 = ui.theme.pad;
+
+    overlay(ui, r);
+    text.draw_wrapped(?ui.text, ?ui.dl, ui.theme.font, s, n, r.x + pad, r.y + pad, r.w - pad * 2.0, ui.theme.text);
 }
 
 # draw the shown part of a label centred in r
@@ -1116,6 +1277,47 @@ test interact__topmost_claim_wins_and_tab_moves_focus {
     val b2: Response = interact(?ui, 2, r, k);
     end(?ui);
     if (!a2.focused || b2.focused) { ret 3; }
+
+    val fe: err[allo.Error] = free(?ui);
+    if (sel fe.err) { ret 1; }
+}
+
+# one frame of a claimed rect w wide drawing s, the pointer at x, y
+#[testing]
+fun cut_frame(ui: *Ui, t: f64, x: f32, w: f32, s: str, down: u8) {
+    begin(ui, click_input(t, x, 10.0, 0, 0, down), 300.0, 100.0);
+    val r: geom.Rect = geom.rect(0.0, 0.0, w, 20.0);
+    interact(ui, 7, r, Sense{});
+    label_in(ui, s, r, ui.theme.text);
+    end(ui);
+}
+
+# a label its rect cuts shows its whole shown text once the pointer rests on it
+test label_in__a_cut_label_shows_its_text_after_a_rest {
+    var a:    allo.Allocator;
+    val made: err[allo.Error] = page.make(?a);
+    if (sel made.err) { ret 1; }
+
+    var ui: Ui;
+    val ie: err[allo.Error] = init(?ui, ?a);
+    if (sel ie.err) { ret 1; }
+
+    cut_frame(?ui, 0.0, 10.0, 30.0, "a long label##id", 0);
+    cut_frame(?ui, 0.1, 10.0, 30.0, "a long label##id", 0);
+    if (!ui.cut.on || ui.cut.shown || ui.out.wake <= 0.1) { ret 2; }
+
+    cut_frame(?ui, 0.7, 10.0, 30.0, "a long label##id", 0);
+    if (!ui.cut.shown)                                 { ret 3; }
+    if (!str_equals(ui.cut.text.data, "a long label")) { ret 4; }
+
+    # never while the button is held, nor off the label, nor when it fits
+    cut_frame(?ui, 0.8, 10.0, 30.0, "a long label##id", io.BUTTON_LEFT);
+    if (ui.cut.on) { ret 5; }
+    cut_frame(?ui, 0.9, 200.0, 30.0, "a long label##id", 0);
+    if (ui.cut.on) { ret 6; }
+    cut_frame(?ui, 1.0, 10.0, 200.0, "a long label##id", 0);
+    cut_frame(?ui, 1.6, 10.0, 200.0, "a long label##id", 0);
+    if (ui.cut.on || ui.cut.shown) { ret 7; }
 
     val fe: err[allo.Error] = free(?ui);
     if (sel fe.err) { ret 1; }
