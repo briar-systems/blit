@@ -1310,6 +1310,10 @@ test label_in__a_cut_label_shows_its_text_after_a_rest {
     if (!ui.cut.shown)                                 { ret 3; }
     if (!str_equals(ui.cut.text.data, "a long label")) { ret 4; }
 
+    # the tip is the last thing drawn, above every layer
+    val sp: usize = ui.dl.spans.len;
+    if (sp == 0 || ui.dl.spans.data[sp - 1].layer != TIP_LAYER || ui.dl.spans.data[sp - 1].count == 0) { ret 8; }
+
     # never while the button is held, nor off the label, nor when it fits
     cut_frame(?ui, 0.8, 10.0, 30.0, "a long label##id", io.BUTTON_LEFT);
     if (ui.cut.on) { ret 5; }
