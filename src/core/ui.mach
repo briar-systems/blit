@@ -691,6 +691,14 @@ pub fun unfocus(ui: *Ui) {
     ui.focus = 0;
 }
 
+# end the left button's grab on an id, so it reads as not held until its next press
+# ---
+# ui: the ui
+# id: the id that may hold the grab
+pub fun release(ui: *Ui, id: u64) {
+    if (ui.active == id) { ui.active = 0; }
+}
+
 # whether an id holds the keyboard focus
 # ---
 # ui:  the ui
