@@ -114,6 +114,9 @@ pub fun begin(u: *ui.Ui, id: u64, o: Order, r: geom.Rect) Layer {
         if (sel o.pinned) { z = z | PIN_BIT; }
     }
 
+    # a widget's tooltip takes the place of a cut label's
+    if (sel o.tooltip) { u.tipped = true; }
+
     # tier, then z, then open order
     u.seq = u.seq + 1;
     val key: u64 = (tier << 56) | ((z & 0xFFFFFFFF) << 24) | (u.seq::u64 & 0xFFFFFF);

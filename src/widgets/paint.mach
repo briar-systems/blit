@@ -197,8 +197,7 @@ pub fun surface(u: *ui.Ui, r: geom.Rect) {
 # u: the ui to draw into
 # r: the surface's rect
 pub fun overlay(u: *ui.Ui, r: geom.Rect) {
-    draw.shadow(?u.dl, geom.offset(r, geom.Vec2{x: 0.0, y: 2.0}), u.theme.radius, 10.0, u.theme.shadow);
-    fill(u, r, u.theme.overlay);
+    ui.overlay(u, r);
 }
 
 # the title bar across the top unit of a floating surface r, inside its border, its title clear of left and right

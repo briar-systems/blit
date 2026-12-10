@@ -23,8 +23,8 @@ use blit.widgets.paint;
 use blit.widgets.probe;
 use allo: std.allocator;
 
-pub val DELAY: f64 = 0.5;    # seconds the pointer rests before a tooltip shows
-pub val WIDTH: f32 = 280.0;  # widest a text tooltip grows before it wraps
+pub val DELAY: f64 = ui.TIP_DELAY;  # seconds the pointer rests before a tooltip shows
+pub val WIDTH: f32 = ui.TIP_WIDTH;  # widest a text tooltip grows before it wraps
 
 # an open or closed custom tooltip, passed from begin to end
 # ---
@@ -85,25 +85,6 @@ pub fun due(u: *ui.Ui, rs: ui.Response) bool {
     ret true;
 }
 
-# where a w x h tooltip goes beside the pointer
-# ---
-# u:   the ui whose pointer and screen place it
-# w:   the tooltip's width
-# h:   the tooltip's height
-# ret: the tooltip's rect, on screen and clear of the pointer
-fun near(u: *ui.Ui, w: f32, h: f32) geom.Rect {
-    val below: geom.Rect = geom.Rect{x: u.mouse.x + 12.0, y: u.mouse.y + 18.0, w: w, h: h};
-    var r:     geom.Rect = geom.keep_inside(below, u.screen);
-
-    # pushed under the pointer, so go above it
-    if (geom.contains(geom.expand(r, 2.0), u.mouse)) {
-        r.y = u.mouse.y - h - 6.0;
-        r   = geom.keep_inside(r, u.screen);
-    }
-
-    ret r;
-}
-
 # open custom tooltip content for the widget rs once due, as a padded column
 # ---
 # u:   the ui to draw into
@@ -115,7 +96,7 @@ pub fun begin(u: *ui.Ui, rs: ui.Response) Tip {
     if (!due(u, rs)) { ret t; }
 
     val k: *Kept     = ui.get[Kept](u, t.id);
-    val r: geom.Rect = near(u, k.size.x, k.size.y);
+    val r: geom.Rect = ui.tip_rect(u, k.size.x, k.size.y);
     t.open  = true;
     t.rect  = r;
     t.layer = layer.begin(u, t.id, layer.Order.tooltip{}, r);
@@ -159,18 +140,11 @@ pub fun end(u: *ui.Ui, t: Tip) {
 pub fun show(u: *ui.Ui, rs: ui.Response, s: str) bool {
     if (!due(u, rs)) { ret false; }
 
-    # measure the wrapped text
-    val n:     usize = str_len(s);
-    val k:     f32   = u.scale;
-    val pad:   f32   = u.theme.pad;
-    val w:     f32   = geom.min(text.width_n(?u.text, u.theme.font, k, s, n), WIDTH);
-    val lines: f32   = text.lines(?u.text, u.theme.font, k, s, n, w + 1.0)::f32;
-    val h:     f32   = lines * ui.line_height(u);
-
-    val r: geom.Rect   = near(u, w + pad * 2.0 + 1.0, h + pad * 2.0);
-    val l: layer.Layer = layer.begin(u, bid.of(rs.id, "tip"), layer.Order.tooltip{}, r);
-    paint.overlay(u, r);
-    text.draw_wrapped(?u.text, ?u.dl, u.theme.font, s, n, r.x + pad, r.y + pad, w + 1.0, u.theme.text);
+    val n:  usize       = str_len(s);
+    val sz: geom.Vec2   = ui.tip_size(u, s, n);
+    val r:  geom.Rect   = ui.tip_rect(u, sz.x, sz.y);
+    val l:  layer.Layer = layer.begin(u, bid.of(rs.id, "tip"), layer.Order.tooltip{}, r);
+    ui.draw_tip(u, s, n, r);
     layer.end(u, l);
 
     ret true;
@@ -208,4 +182,33 @@ test tooltip__shows_after_a_rest {
     val s3: bool = scene(?u);
     ui.end(?u);
     if (s3) { ret 4; }
+}
+
+# a widget's own tooltip takes the place of its cut label's
+#[testing]
+fun cut_scene(u: *ui.Ui) bool {
+    val r:  geom.Rect   = layout.next(u, layout.px(30.0), layout.px(20.0));
+    val rs: ui.Response = ui.interact(u, ui.id(u, "w"), r, ui.Sense{});
+    ui.label_in(u, "a long label", r, u.theme.text);
+
+    ret show(u, rs, "help");
+}
+
+test tooltip__takes_the_place_of_a_cut_label_tip {
+    var a: allo.Allocator;
+    var u: ui.Ui;
+    if (!probe.open(?u, ?a)) { ret 1; }
+
+    probe.begin(?u, 0.0, probe.at(10.0, 10.0));
+    cut_scene(?u);
+    ui.end(?u);
+
+    probe.begin(?u, 0.1, probe.at(10.0, 10.0));
+    cut_scene(?u);
+    ui.end(?u);
+
+    probe.begin(?u, 0.7, probe.at(10.0, 10.0));
+    val s2: bool = cut_scene(?u);
+    ui.end(?u);
+    if (!s2 || !u.cut.on || u.cut.shown) { ret 2; }
 }
