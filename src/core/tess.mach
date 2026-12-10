@@ -51,7 +51,7 @@ pub val JOIN_MITER: u8 = 0;
 pub val JOIN_BEVEL: u8 = 1;
 pub val JOIN_ROUND: u8 = 2;
 
-val VERT_MAX: usize = 0xFFFFFFFF; # the most vertices a mesh holds, so every index fits a u32
+val VERT_MAX: usize = 0xFFFFFFFF;  # the most vertices a mesh holds, so every index fits a u32
 
 # set up empty buffers with some room reserved
 # ---
@@ -337,11 +337,11 @@ pub fun alpha(v: Vert) f32 {
     ret (v.c >> 24)::f32 / 255.0;
 }
 
-pub val TOLERANCE:   f32 = 0.25; # the farthest a flattened curve or arc strays from the true one, in pixels
-pub val FEATHER:     f32 = 1.0; # the width of the antialiasing feather across every edge, in pixels
-pub val MITER_LIMIT: f32 = 4.0; # the longest a miter join reaches, in half stroke widths, before it bevels
+pub val TOLERANCE:   f32 = 0.25;  # the farthest a flattened curve or arc strays from the true one, in pixels
+pub val FEATHER:     f32 = 1.0;   # the width of the antialiasing feather across every edge, in pixels
+pub val MITER_LIMIT: f32 = 4.0;   # the longest a miter join reaches, in half stroke widths, before it bevels
 
-val SEGMENTS_MAX: usize = 1024; # the most segments one curve or arc is cut into
+val SEGMENTS_MAX: usize = 1024;  # the most segments one curve or arc is cut into
 
 # pi and a quarter turn, in radians
 val PI:      f32 = 3.141592653589793::f32;

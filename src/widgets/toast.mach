@@ -27,8 +27,8 @@ use std.memory;
 pub val COUNT: usize = 8;
 pub val TEXT:  usize = 128;
 
-pub val FADE:  f64 = 0.25; # seconds a toast takes to fade in and out
-pub val WIDTH: f32 = 320.0; # widest a toast grows before its text wraps
+pub val FADE:  f64 = 0.25;   # seconds a toast takes to fade in and out
+pub val WIDTH: f32 = 320.0;  # widest a toast grows before its text wraps
 
 # one posted notice
 # ---
