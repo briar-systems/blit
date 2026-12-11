@@ -1,7 +1,7 @@
 [project]
 id      = "blit"
-version = "0.17.0"
-mach    = "^7"
+version = "0.17.1"
+mach    = "^8"
 src     = "src"
 work    = "out/{target.name}/{profile.name}"
 
@@ -54,3 +54,4 @@ need    = []
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
 version = "^10.5.0"
+pin = "2f7223e7c4b5ad71385fc4a26095371c84450762"

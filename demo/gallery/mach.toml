@@ -1,7 +1,7 @@
 [project]
 id      = "gallery"
 version = "0.1.0"
-mach    = "^7"
+mach    = "^8"
 src     = "src"
 work    = "out/{target.name}/{profile.name}"
 
@@ -35,11 +35,14 @@ path = "../.."
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
 version = "^10.5.0"
+pin = "2f7223e7c4b5ad71385fc4a26095371c84450762"
 
 [dep.glfw]
 git = "https://github.com/briar-systems/mach-glfw"
-version = "^0.12.1"
+version = "^0.13.0"
+pin = "618e9a9e5e2a134cc153186c73169ebd97c5674e"
 
 [dep.gl]
 git = "https://github.com/briar-systems/mach-gl"
-version = "^0.8.1"
+version = "^0.9.0"
+pin = "595cb9ffc7e1741f55e1391440a840078cf135eb"
