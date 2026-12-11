@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-11
+
+### Changed
+- Requires mach 8 and builds against std 10.9.0 (briar-systems/mach#5311). `[project].mach` moves from `^7` to `^8` in the library and `demo/gallery`, and every pin lives in its `mach.toml` as `pin`, where the root had a `dep/std` gitlink. `.gitmodules` is gone and `dep/` is ignored, so `mach dep pull .` realizes it. The API is unchanged.
+- `demo/gallery` builds against glfw 0.13.0 and gl 0.9.0, whose callback and loaded-pointer types are called by the platform's C convention.
+
 ## [0.17.0] - 2026-12-10
 
 ### Added
