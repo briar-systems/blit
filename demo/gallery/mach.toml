@@ -34,15 +34,15 @@ path = "../.."
 
 [dep.std]
 git = "https://github.com/briar-systems/mach-std"
-version = "^10.5.0"
-pin = "2f7223e7c4b5ad71385fc4a26095371c84450762"
+version = "^11.0.0"
+pin = "e0f0c11ebc45d0d873631be79ccfefc2a09d21bf"
 
 [dep.glfw]
 git = "https://github.com/briar-systems/mach-glfw"
-version = "^0.13.0"
-pin = "618e9a9e5e2a134cc153186c73169ebd97c5674e"
+version = "^0.14.0"
+pin = "ff0c9d699397b77167c9c4225ee5a55e9afbfe3e"
 
 [dep.gl]
 git = "https://github.com/briar-systems/mach-gl"
-version = "^0.9.0"
-pin = "595cb9ffc7e1741f55e1391440a840078cf135eb"
+version = "^0.10.0"
+pin = "501ded73745705e0a6ff982aeaec55c16b208a2a"
